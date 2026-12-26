@@ -2,7 +2,10 @@ from dataclasses import dataclass
 from math import cos, isfinite, pi, radians, sin
 from pathlib import Path
 import csv
-from io import StringIO
+from io import BytesIO, StringIO
+import ssl
+from urllib.error import HTTPError
+from xml.etree import ElementTree
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -20,9 +23,11 @@ GAIA_COLUMNS = (
     "phot_g_mean_mag", "teff_gspphot", "radius_gspphot", "ref_epoch",
 )
 GAIA_SERVICES = (
-    ("ARI Heidelberg", "https://gaia.ari.uni-heidelberg.de/tap/sync", False),
-    ("CDS VizieR", "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync", True),
-    ("ESA Gaia Archive", "https://gea.esac.esa.int/tap-server/tap/sync", False),
+    ("GAVO Data Center", "https://dc.g-vo.org/tap/sync", "gavo"),
+    ("NOIRLab Astro Data Lab", "https://datalab.noirlab.edu/tap/sync", "noirlab"),
+    ("ARI Heidelberg", "https://gaia.ari.uni-heidelberg.de/tap/sync", "esa"),
+    ("CDS VizieR", "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync", "vizier"),
+    ("ESA Gaia Archive", "https://gea.esac.esa.int/tap-server/tap/sync", "esa"),
 )
 GAIA_BATCHES = (
     (10000, "{p} >= 10 AND {g} < 14", "{p} DESC"),
@@ -34,9 +39,9 @@ GAIA_BATCHES = (
 GAIA_REQUIRED = tuple(key for key in GAIA_COLUMNS if key not in ("teff_gspphot", "radius_gspphot"))
 
 
-def gaia_query(batch, vizier=False):
+def gaia_query(batch, schema="esa"):
     limit, selection, ordering = batch
-    if vizier:
+    if schema == "vizier":
         columns = (
             '"Source" AS source_id, "RA_ICRS" AS ra, "DE_ICRS" AS dec, '
             '"Plx" AS parallax, "pmRA" AS pmra, "pmDE" AS pmdec, '
@@ -48,17 +53,21 @@ def gaia_query(batch, vizier=False):
         snr = '"e_Plx" > 0 AND "Plx" >= 10 * "e_Plx"'
         motion = '"pmRA" IS NOT NULL AND "pmDE" IS NOT NULL AND "RV" IS NOT NULL'
     else:
-        columns = ", ".join(GAIA_COLUMNS)
-        table = "gaiadr3.gaia_source"
         p, g = "parallax", "phot_g_mean_mag"
-        snr = "parallax_over_error >= 10"
         motion = "pmra IS NOT NULL AND pmdec IS NOT NULL AND radial_velocity IS NOT NULL"
+        if schema == "gavo":
+            columns = ", ".join(key for key in GAIA_REQUIRED if key != "ref_epoch")
+            table = "gaia.dr3lite"
+            snr = "parallax_error > 0 AND parallax >= 10 * parallax_error"
+        else:
+            columns = ", ".join(GAIA_COLUMNS)
+            table = "gaia_dr3.gaia_source" if schema == "noirlab" else "gaiadr3.gaia_source"
+            snr = "parallax_over_error >= 10"
     return (
         f"SELECT TOP {limit} {columns} FROM {table} "
         f"WHERE {p} > 0 AND {snr} AND {motion} AND {g} IS NOT NULL "
         f"AND {selection.format(p=p, g=g)} ORDER BY {ordering.format(p=p, g=g)}"
     )
-
 
 
 def sexagesimal(ra, dec):
@@ -236,31 +245,90 @@ class StarCatalog:
         return partial[0] if len(partial) == 1 else None
 
 
+def _gaia_ssl_context():
+    context = ssl.create_default_context()
+    try:
+        import certifi
+    except ImportError:
+        pass
+    else:
+        context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
+def _tap_error_detail(payload):
+    try:
+        root = ElementTree.fromstring(payload)
+        for node in root.iter():
+            if node.tag.rsplit("}", 1)[-1] == "INFO" and node.get("name", "").upper() == "QUERY_STATUS":
+                if node.get("value", "").upper() == "ERROR":
+                    return " ".join("".join(node.itertext()).split())[:600] or "TAP query error"
+    except ElementTree.ParseError:
+        pass
+    text = " ".join(payload.decode("utf-8", errors="replace").split())
+    return text[:600]
+
+
+def _gaia_rows(payload):
+    if payload.lstrip(b"\xef\xbb\xbf \r\n\t").startswith(b"<"):
+        from astropy.io.votable import parse
+        try:
+            xml = parse(BytesIO(payload))
+        except Exception as error:
+            raise RuntimeError(f"Invalid TAP VOTable: {_tap_error_detail(payload)}") from error
+        resources = list(xml.resources)
+        infos = list(xml.infos)
+        while resources:
+            resource = resources.pop()
+            infos.extend(resource.infos)
+            resources.extend(resource.resources)
+        for info in infos:
+            if info.name == "QUERY_STATUS" and info.value == "ERROR":
+                raise RuntimeError(info.content or "TAP query error")
+            if info.name == "QUERY_STATUS" and info.value == "OVERFLOW":
+                raise RuntimeError("TAP result exceeded its row limit")
+        table = xml.get_first_table().to_table(use_names_over_ids=True)
+        return table.colnames, (
+            {key: "" if np.ma.is_masked(row[key]) else str(row[key]) for key in table.colnames}
+            for row in table
+        )
+    reader = csv.DictReader(StringIO(payload.decode("utf-8-sig")), strict=True)
+    return reader.fieldnames or (), reader
+
+
 def _gaia_request(service, batch):
-    name, url, vizier = service
-    query = gaia_query(batch, vizier)
+    name, url, schema = service
+    query = gaia_query(batch, schema)
     parameters = urlencode({
-        "REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv",
+        "REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "votable",
         "MAXREC": batch[0], "QUERY": query,
     }).encode("ascii")
     request = Request(url, data=parameters, headers={
         "User-Agent": "Universe-Simulator/0.1 (Gaia DR3 catalogue importer)",
-        "Accept": "text/csv, text/plain;q=0.9, */*;q=0.1",
+        "Accept": "application/x-votable+xml, application/xml, text/csv;q=0.8, */*;q=0.1",
         "Content-Type": "application/x-www-form-urlencoded",
     })
-    with urlopen(request, timeout=90) as response:
-        payload = response.read().decode("utf-8-sig")
-    reader = csv.DictReader(StringIO(payload), strict=True)
-    names = {field.strip().casefold() for field in (reader.fieldnames or ())}
+    try:
+        with urlopen(request, timeout=90, context=_gaia_ssl_context()) as response:
+            payload = response.read()
+    except HTTPError as error:
+        try:
+            detail = _tap_error_detail(error.read(16384))
+        except Exception:
+            detail = ""
+        raise RuntimeError(f"HTTP {error.code} {error.reason}: {detail}".rstrip(": ")) from error
+    headers, rows = _gaia_rows(payload)
+    names = {field.strip().casefold() for field in headers}
     required = set(GAIA_REQUIRED)
-    if vizier:
+    fixed_epoch = schema in ("vizier", "gavo")
+    if fixed_epoch:
         required.remove("ref_epoch")
     if not required.issubset(names):
-        raise RuntimeError(f"{name} returned no valid Gaia CSV header")
+        raise RuntimeError(f"{name} returned incompatible columns; missing {', '.join(sorted(required-names))}")
     records = {}
-    for raw_row in reader:
+    for raw_row in rows:
         row = {key.strip().casefold(): value for key, value in raw_row.items() if key is not None}
-        if vizier:
+        if fixed_epoch:
             row["ref_epoch"] = "2016.0"
         record = {key: (row.get(key) or "").strip() for key in GAIA_COLUMNS}
         if gaia_star(record) is not None:

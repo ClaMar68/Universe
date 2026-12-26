@@ -3,6 +3,8 @@ from tempfile import TemporaryDirectory
 from io import BytesIO, StringIO
 from urllib.error import HTTPError
 from urllib.parse import parse_qs
+import ssl
+from astropy.table import Table
 from unittest import TestCase
 from unittest.mock import patch
 import csv
@@ -14,7 +16,7 @@ from universe.astronomy.galaxy import (
 )
 from universe.astronomy.stellar_catalog import (
     StarCatalog, SEED_STARS, GAIA_COLUMNS, GAIA_BATCHES, GAIA_SERVICES,
-    gaia_star, download_gaia, gaia_query,
+    gaia_star, download_gaia, gaia_query, _gaia_request, _gaia_ssl_context,
 )
 from universe.navigation.travel import LIGHT_YEAR_M
 
@@ -92,11 +94,13 @@ class StarCatalogTests(TestCase):
     def test_download_filters_deduplicates_and_preserves_old_cache_on_failure(self):
         row = sample_row()
         invalid = dict(sample_row("3"), radial_velocity="")
-        def response(request, timeout):
+        def response(request, timeout, context):
             self.assertEqual(timeout, 90)
             parameters = parse_qs(request.data.decode("ascii"))
-            self.assertEqual(parameters["FORMAT"], ["csv"])
-            self.assertIn("parallax_over_error >= 10", parameters["QUERY"][0])
+            self.assertEqual(parameters["FORMAT"], ["votable"])
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(context.check_hostname)
+            self.assertIn("parallax >= 10 * parallax_error", parameters["QUERY"][0])
             return csv_response([row, row, invalid])
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/"catalog.csv"
@@ -114,7 +118,7 @@ class StarCatalogTests(TestCase):
         del row["ref_epoch"]
         del row["radius_gspphot"]
         attempted = []
-        def response(request, timeout):
+        def response(request, timeout, context):
             attempted.append(request.full_url)
             if request.full_url == GAIA_SERVICES[0][1]:
                 raise HTTPError(request.full_url, 500, "Internal Server Error", None, None)
@@ -125,9 +129,10 @@ class StarCatalogTests(TestCase):
             return csv_response([row])
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/"catalog.csv"
-            with patch("universe.astronomy.stellar_catalog.urlopen", side_effect=response):
+            with patch("universe.astronomy.stellar_catalog.GAIA_SERVICES", (GAIA_SERVICES[0], GAIA_SERVICES[3])), \
+                 patch("universe.astronomy.stellar_catalog.urlopen", side_effect=response):
                 self.assertEqual(download_gaia(path), 0)
-            self.assertEqual(attempted, [GAIA_SERVICES[0][1]] + [GAIA_SERVICES[1][1]]*len(GAIA_BATCHES))
+            self.assertEqual(attempted, [GAIA_SERVICES[0][1]] + [GAIA_SERVICES[3][1]]*len(GAIA_BATCHES))
             catalog = StarCatalog(path)
             star = catalog.stars[catalog.find(row["source_id"])]
             self.assertEqual(star.epoch, 2016)
@@ -140,7 +145,7 @@ class StarCatalogTests(TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/"catalog.csv"
             with patch("universe.astronomy.stellar_catalog.urlopen",
-                       side_effect=[csv_response([original])]+[TimeoutError("offline")]*3):
+                       side_effect=[csv_response([original])]+[TimeoutError("offline")]*len(GAIA_SERVICES)):
                 self.assertEqual(download_gaia(path), 1)
             self.assertEqual(len(StarCatalog(path)), len(SEED_STARS)+1)
             newer = dict(original, radius_gspphot="", teff_gspphot="")
@@ -166,7 +171,34 @@ class StarCatalogTests(TestCase):
         for batch in GAIA_BATCHES:
             self.assertLessEqual(batch[0], 10000)
             self.assertIn("parallax_over_error >= 10", gaia_query(batch))
-            self.assertIn('"e_Plx" > 0', gaia_query(batch, True))
+            self.assertIn('"e_Plx" > 0', gaia_query(batch, "vizier"))
+
+    def test_gavo_votable_preserves_64_bit_ids_and_epoch(self):
+        row = sample_row()
+        for key in ("teff_gspphot", "radius_gspphot", "ref_epoch"):
+            del row[key]
+        table = Table({k: [int(v) if k == "source_id" else float(v)] for k, v in row.items()})
+        buffer = BytesIO()
+        table.write(buffer, format="votable")
+        with patch("universe.astronomy.stellar_catalog.urlopen", return_value=BytesIO(buffer.getvalue())):
+            records = _gaia_request(GAIA_SERVICES[0], GAIA_BATCHES[0])
+        self.assertIn(row["source_id"], records)
+        self.assertEqual(records[row["source_id"]]["ref_epoch"], "2016.0")
+        self.assertEqual(records[row["source_id"]]["radius_gspphot"], "")
+        self.assertIn("FROM gaia.dr3lite", gaia_query(GAIA_BATCHES[0], "gavo"))
+        self.assertIn("FROM gaia_dr3.gaia_source", gaia_query(GAIA_BATCHES[0], "noirlab"))
+
+    def test_http_400_carries_server_diagnostic(self):
+        payload = b'<VOTABLE><RESOURCE><INFO name="QUERY_STATUS" value="ERROR">Unknown column</INFO></RESOURCE></VOTABLE>'
+        error = HTTPError(GAIA_SERVICES[0][1], 400, "Bad Request", None, BytesIO(payload))
+        with patch("universe.astronomy.stellar_catalog.urlopen", side_effect=error):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 400 Bad Request: Unknown column"):
+                _gaia_request(GAIA_SERVICES[0], GAIA_BATCHES[0])
+
+    def test_ssl_verification_remains_enabled(self):
+        context = _gaia_ssl_context()
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
 
     def test_cli_reports_incomplete_download(self):
         from universe.__main__ import main

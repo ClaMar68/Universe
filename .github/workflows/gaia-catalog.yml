@@ -1,0 +1,44 @@
+name: Gaia DR3 Catalog
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/gaia-catalog.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gaia-catalog
+  cancel-in-progress: false
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Install catalog dependencies
+        run: python -m pip install numpy astropy certifi
+
+      - name: Download Gaia DR3 from public archives
+        env:
+          PYTHONPATH: src
+        run: python -c "from universe.astronomy.stellar_catalog import download_gaia; raise SystemExit(download_gaia())"
+
+      - name: Publish available Gaia catalog
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gaia-dr3-catalog
+          path: data/stars/gaia_dr3.csv
+          if-no-files-found: warn
+          retention-days: 30

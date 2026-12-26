@@ -48,20 +48,25 @@ from the SIMBAD astronomical database (CDS). The precise source
 URLs are in the seed records. Photosphere parameters are representative
 and the seed motions are approximations.
 
-The Gaia DR3 downloader queries public TAP services (ARI Heidelberg,
-CDS VizieR, and ESA) in five smaller distance/brightness batches, trying
+The Gaia DR3 downloader queries public TAP services (GAVO, NOIRLab,
+ARI Heidelberg, CDS VizieR, and ESA) in five smaller distance/brightness batches, trying
 another service on request or data failure. It only admits sources with
 finite six-dimensional astrometric input and positive high-SNR parallax.
 The CSV cache is atomically updated after each successful batch and
 merged by exact source ID. If every service fails, the importer stops
 and retains earlier results; it reports an incomplete download via
-exit status 1. VizieR has equivalent core astrometry at epoch 2016.0;
-its import leaves unavailable physical values blank. No missing radial
+exit status 1. TAP VOTable responses preserve integer source identifiers,
+provide server diagnostic messages, and are retrieved with verified TLS.
+GAVO and VizieR have equivalent core astrometry at epoch 2016.0;
+their imports leave unavailable physical values blank. The optional GitHub Actions catalog workflow provides a downloadable CSV
+artifact for users whose local network cannot reach the sources. No missing radial
 or transverse velocities are fabricated. Missing radius and temperature
 are illustrative defaults; all close views are approximate.
 
 - NASA Milky Way dimensions and solar location:
   https://imagine.gsfc.nasa.gov/science/featured_science/milkyway/
+- GAVO Gaia DR3 lite: https://dc.g-vo.org/tableinfo/gaia.dr3lite
+- NOIRLab Gaia DR3: https://datalab.noirlab.edu/data-explorer?showTable=gaia_dr3.gaia_source
 - ARI Heidelberg Gaia DR3 TAP: https://gaia.ari.uni-heidelberg.de/dr3_tap.html
 - CDS VizieR Gaia DR3 catalogue: https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=I/355
 - ESA Gaia archive: https://gea.esac.esa.int/archive/

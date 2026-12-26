@@ -254,17 +254,21 @@ The importer sends five smaller public synchronous TAP/ADQL queries
 The first three cover nearby distance ranges; the last two sample bright
 stars farther away. Every source must have positive parallax with
 signal-to-noise at least 10 and measured proper motion and radial velocity.
-It tries ARI Heidelberg, CDS VizieR and the ESA Gaia Archive automatically,
+It tries GAVO, NOIRLab, ARI Heidelberg, CDS VizieR and the ESA Gaia Archive automatically,
 preferring the last successful service for subsequent batches. Each HTTP
-attempt uses a 90-second socket timeout and prints its status. The
+attempt uses a 90-second socket timeout and prints its status, including
+TAP server error details when available. It requests standard VOTable
+results, preserves exact 64-bit Gaia IDs, and validates TLS certificates
+using the operating system trust store plus the installed certifi bundle. The
 successful batches are merged by source ID and saved immediately to the
 git-ignored `data/stars/gaia_dr3.csv`; a later failure leaves the cache
 usable. Re-running retries the queries and merges the results without
 duplicates. An incomplete download returns a nonzero exit code.
 The viewer uses the local file at startup and never queries Gaia while
-rendering. VizieR coordinates use the catalogue's J2016.0 epoch; radius
-is not retrieved from that mirror and missing physical values remain
-model estimates. Gaia DR3 positions are
+rendering. GAVO and VizieR coordinates use the catalogue's J2016.0 epoch;
+GAVO supplies the measured positions and motions, not stellar radii or
+temperatures. VizieR supplies temperatures when available. Missing
+physical values remain model estimates. Gaia DR3 positions are
 propagated from each row's reference epoch. The Gaia identifiers are
 stored as decimal strings, not floating point. Close matches to the
 seed stars are deduplicated. Inverting high-quality parallax is an
@@ -281,8 +285,18 @@ See the data model:
 https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_main_source_catalogue/ssec_dm_gaia_source.html
 
 Public catalogue services:
+- GAVO Gaia DR3 lite: https://dc.g-vo.org/tableinfo/gaia.dr3lite
+- NOIRLab Astro Data Lab: https://datalab.noirlab.edu/data-explorer?showTable=gaia_dr3.gaia_source
 - ARI Heidelberg: https://gaia.ari.uni-heidelberg.de/dr3_tap.html
 - CDS VizieR (I/355/gaiadr3): https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=I/355
+
+Alternative when local internet access fails: open GitHub Actions,
+select the `Gaia DR3 Catalog` workflow and run it manually. When at least
+one batch is available, download the `gaia-dr3-catalog` ZIP artifact from
+the workflow run and extract `gaia_dr3.csv` into `data/stars/` in this
+checkout. If the run failed after downloading some batches, the artifact
+can still contain a usable partial catalog. An existing locally downloaded
+catalog should not be overwritten unless the replacement is preferred.
 
 Milky Way context:
 https://imagine.gsfc.nasa.gov/science/featured_science/milkyway/
