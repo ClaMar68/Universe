@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "universe-simulator"
+version = "0.1.0"
+description = "Scientific three-dimensional universe simulation"
+requires-python = ">=3.14,<3.15"
+
+dependencies = [
+    "numpy",
+    "scipy",
+    "astropy",
+    "astroquery",
+    "duckdb",
+    "pyarrow",
+    "rebound",
+    "panda3d",
+    "pybind11"
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "ruff"
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
