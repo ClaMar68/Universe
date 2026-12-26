@@ -18,6 +18,11 @@ MOON_PARAMETERS = Provenance(
     DataQuality.MEASURED,
     "https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html",
 )
+PLUTO_PARAMETERS = Provenance(
+    "NASA NSSDCA Pluto Fact Sheet",
+    DataQuality.MEASURED,
+    "https://nssdc.gsfc.nasa.gov/planetary/factsheet/plutofact.html",
+)
 ROTATION_SOURCE = Provenance(
     "NASA JPL NAIF pck00011.tpc, secular orientation terms only",
     DataQuality.INFERRED,
@@ -98,4 +103,6 @@ PHYSICAL_BODIES = {
                     (0.05, 0.16, 0.17), (0.49, 0.80, 0.82)),
     "neptune": _body(24622, 102.4092, RotationModel(299.36, 43.46, 249.978, 541.1397757),
                      (0.06, 0.13, 0.24), (0.32, 0.51, 0.88)),
+    "pluto": _body(1188, 0.01303, RotationModel(132.993, -6.163, 302.695, 56.3625225),
+                   (0.015, 0.03, 0.07), (0.76, 0.65, 0.57), PLUTO_PARAMETERS),
 }

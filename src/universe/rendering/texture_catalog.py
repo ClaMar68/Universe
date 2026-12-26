@@ -98,6 +98,13 @@ TEXTURE_SOURCES = (
         "NASA, ESA, A. Simon (GSFC), M.H. Wong (UC Berkeley) and the OPAL team",
         kind="photo",
     ),
+    TextureSource(
+        "pluto", "pluto-new-horizons.jpg",
+        "https://images-assets.nasa.gov/image/PIA11707/PIA11707~large.jpg",
+        Provenance("New Horizons 2015 (color mosaic, uneven coverage)", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/pluto-color-map/"),
+        "NASA/Johns Hopkins University Applied Physics Laboratory/Southwest Research Institute",
+    ),
 )
 
 

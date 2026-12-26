@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from universe.astronomy.physical import PHYSICAL_BODIES
+from universe.astronomy.pluto import PLUTO_ORBIT_SOURCE, pluto_heliocentric_state
 from universe.core.celestial_object import (
     CelestialObject,
     DataQuality,
@@ -36,6 +37,7 @@ BODY_DEFINITIONS = (
     ("saturn", "Saturn", ObjectKind.PLANET, "sun"),
     ("uranus", "Uranus", ObjectKind.PLANET, "sun"),
     ("neptune", "Neptune", ObjectKind.PLANET, "sun"),
+    ("pluto", "Pluto", ObjectKind.DWARF_PLANET, "sun"),
     ("earth-moon-barycenter", "Earth-Moon barycenter", ObjectKind.BARYCENTER, None),
 )
 
@@ -67,6 +69,8 @@ class AstropyEphemeris:
         with iers.conf.set_temp("auto_download", False):
             time = Time(epoch_utc, scale="utc").tdb
             for body in bodies:
+                if body == "pluto":
+                    continue
                 position, velocity = get_body_barycentric_posvel(
                     body, time, ephemeris="builtin"
                 )
@@ -76,6 +80,27 @@ class AstropyEphemeris:
                     frame=SOLAR_SYSTEM_FRAME,
                     epoch_utc=epoch_utc,
                     provenance=ASTROPY_SOURCE,
+                )
+
+            if "pluto" in bodies:
+                sun = result.get("sun")
+                if sun is None:
+                    sun_position, sun_velocity = get_body_barycentric_posvel(
+                        "sun", time, ephemeris="builtin"
+                    )
+                    origin = tuple(sun_position.xyz.to_value(u.m))
+                    origin_velocity = tuple(sun_velocity.xyz.to_value(u.m / u.s))
+                else:
+                    origin = sun.position_m
+                    origin_velocity = sun.velocity_m_s
+                tdb_days = (float(time.jd1) - 2451545.0) + float(time.jd2)
+                position, velocity = pluto_heliocentric_state(tdb_days)
+                result["pluto"] = StateVector(
+                    position_m=tuple(a + b for a, b in zip(origin, position, strict=True)),
+                    velocity_m_s=tuple(a + b for a, b in zip(origin_velocity, velocity, strict=True)),
+                    frame=SOLAR_SYSTEM_FRAME,
+                    epoch_utc=epoch_utc,
+                    provenance=PLUTO_ORBIT_SOURCE,
                 )
 
         return result

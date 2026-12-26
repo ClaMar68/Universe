@@ -18,7 +18,8 @@ from universe.rendering.texture_catalog import (
 
 class PhysicalPropertiesTests(TestCase):
     def test_known_sizes_and_masses(self):
-        self.assertEqual(len(PHYSICAL_BODIES), 10)
+        self.assertEqual(len(PHYSICAL_BODIES), 11)
+        self.assertEqual(PHYSICAL_BODIES["pluto"].radius_m.value, 1188000)
         self.assertAlmostEqual(PHYSICAL_BODIES["earth"].radius_m.value, 6371008.4)
         self.assertAlmostEqual(PHYSICAL_BODIES["moon"].mass_kg.value / 1e24, 0.07346)
         self.assertGreater(PHYSICAL_BODIES["jupiter"].radius_m.value, PHYSICAL_BODIES["earth"].radius_m.value)
@@ -88,7 +89,7 @@ class TextureTests(TestCase):
         self.assertFalse(np.array_equal(first, procedural_surface("saturn", 128, 64)))
 
     def test_observation_types_are_kept_separate(self):
-        for body in ("earth", "moon", "mercury", "mars", "jupiter"):
+        for body in ("earth", "moon", "mercury", "mars", "jupiter", "pluto"):
             self.assertEqual(asset_source(body).kind, "map")
         for body in ("venus", "saturn", "uranus", "neptune"):
             self.assertIsNone(asset_source(body))

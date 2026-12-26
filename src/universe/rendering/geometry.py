@@ -71,3 +71,25 @@ def ring_node(name: str, segments: int = 128) -> GeomNode:
     node = GeomNode(name)
     node.addGeom(geom)
     return node
+
+
+def region_guide_node(name: str, color: tuple[float, float, float, float],
+                      spherical: bool = False, segments: int = 128) -> GeomNode:
+    from panda3d.core import LineSegs
+    from universe.astronomy.pluto import ecliptic_to_equatorial
+
+    lines = LineSegs(name)
+    lines.setThickness(1)
+    lines.setColor(*color)
+    planes = ((0, 1), (0, 2), (1, 2)) if spherical else ((0, 1),)
+    for first, second in planes:
+        for i in range(segments + 1):
+            angle = 2 * pi * i / segments
+            vector = [0.0, 0.0, 0.0]
+            vector[first], vector[second] = cos(angle), sin(angle)
+            point = ecliptic_to_equatorial(tuple(vector))
+            if i == 0:
+                lines.moveTo(*point)
+            else:
+                lines.drawTo(*point)
+    return lines.create()

@@ -10,7 +10,7 @@ from universe.astronomy.solar_system import (
     SolarSystem,
     solar_id,
 )
-from universe.core.celestial_object import DataQuality, Provenance, StateVector
+from universe.core.celestial_object import DataQuality, ObjectKind, Provenance, StateVector
 from universe.core.relations import RelationKind
 from universe.navigation.travel import (
     ASTRONOMICAL_UNIT_M,
@@ -94,6 +94,15 @@ class AstropyIntegrationTests(TestCase):
             a - b for a, b in zip(earth.velocity_m_s, sun.velocity_m_s, strict=True)
         )
         self.assertTrue(28_000 < hypot(*relative_velocity) < 32_000)
+
+    def test_pluto_approximate_position_and_provenance(self):
+        snapshot = SolarSystem().snapshot(EPOCH)
+        sun = snapshot.get_object(solar_id("sun")).state
+        pluto = snapshot.get_object(solar_id("pluto"))
+        self.assertEqual(pluto.kind, ObjectKind.DWARF_PLANET)
+        self.assertEqual(pluto.state.provenance.quality, DataQuality.INFERRED)
+        self.assertIn("Standish/JPL", pluto.state.provenance.source)
+        self.assertTrue(29 < sun.distance_to_m(pluto.state) / ASTRONOMICAL_UNIT_M < 50)
 
     def test_position_changes_with_epoch(self):
         system = SolarSystem()

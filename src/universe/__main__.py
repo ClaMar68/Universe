@@ -18,7 +18,7 @@ def format_report(model: UniverseModel) -> str:
 
     lines = [
         f"UTC: {sun.epoch_utc.isoformat(timespec='milliseconds')}",
-        f"Ephemeris: {sun.provenance.source}",
+        f"Ephemeris: {sun.provenance.source}; Pluto: approximate JPL fit",
         "Frame: ICRS; positions and velocities relative to the Sun",
         "",
         f"{'Body':<23}{'X [AU]':>14}{'Y [AU]':>14}{'Z [AU]':>14}"
@@ -53,7 +53,7 @@ def main(args: list[str] | None = None) -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--watch", action="store_true", help="Refresh once per second")
     mode.add_argument("--view", action="store_true", help="Open the 3D solar system")
-    mode.add_argument("--download-textures", action="store_true", help="Download NASA Earth and Moon maps")
+    mode.add_argument("--download-textures", action="store_true", help="Download observational planetary maps and reference photos")
     options = parser.parse_args([] if args is None else args)
 
     if options.download_textures:

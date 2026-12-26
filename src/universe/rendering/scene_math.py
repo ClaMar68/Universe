@@ -57,7 +57,7 @@ class ViewState:
         if not isfinite(factor) or factor <= 0:
             raise ValueError("Zoom factor must be finite and positive")
         minimum = radius_m * 1.12
-        self.distance_m = max(minimum, min(OVERVIEW_DISTANCE_M * 2, self.distance_m * factor))
+        self.distance_m = max(minimum, min(1e30, self.distance_m * factor))
 
     def focus_on(self, body: str, radius_m: float) -> None:
         self.focus = body

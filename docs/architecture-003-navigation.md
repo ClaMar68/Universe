@@ -1,0 +1,77 @@
+# Universe: phase 3 — free flight and outer solar-system navigation
+
+## Coordinates and clocks
+
+The navigation model stores the camera's position in the same barycentric
+ICRS-axis coordinate frame and SI metres as the solar system. Motion uses
+the full monotonic elapsed time of the real-time clock sample in seconds.
+The independent UTC wall clock continues to determine the astronomical
+epoch. Increasing the ship speed does not accelerate the universe's time
+or alter its ephemerides. Flight is kinematic: no simulated acceleration,
+gravity acting on the vehicle, collisions or relativistic time dilation.
+Superluminal travel is a fictional simulation option.
+
+Orbit/inspection mode retains the original target-relative camera and
+direct target selection. Entering flight preserves the camera's current
+position. Leaving flight re-centres the camera direction on the selected
+body (or the Sun for a region); Home is an explicit reset to the overview.
+Very near/inside a body, the orbit camera's safety minimum distance applies.
+
+In flight, the camera is the scene origin. Scale depends on the distance
+to the nearest modelled body; source positions remain independent of
+render scale. Distant small-body markers may be placed on the camera
+direction at a finite render depth, without modifying their real position
+or range. Marker exaggeration is clearly designated and may be disabled.
+
+The speed entry accepts nonnegative multiples of the defined speed of light
+up to 1e12 (one trillion c). The upper bound avoids impractical jumps at
+this development stage. Page Up/Down and wheel select speed steps. The
+autopilot steers towards the current destination, caps its per-frame
+movement to the remaining distance and holds its arrival offset relative
+to the moving target. Its ETA is an estimate based on current separation.
+Manual flight or the Space key cancel the autopilot/hold.
+
+## Pluto and regions
+
+Pluto's heliocentric position is calculated from the JPL/Standish Table 1
+Keplerian elements and rates fitted for 1800–2050, using the current TDB
+epoch. A centred 60-second difference provides the heliocentric velocity.
+The J2000 mean ecliptic vector is rotated to equatorial axes approximately
+aligned with ICRS, then the Astropy Sun barycentric position and velocity
+are added. This is a lower-accuracy Pluto-system approximation, not a
+precision ephemeris of Pluto relative to Charon.
+
+- Orbital elements: E. M. Standish, JPL/Caltech, *Keplerian Elements for
+  Approximate Positions of the Major Planets*, Table 1
+  (historical paper mirrored at https://www.rschr.de/PRPDF/aprx_pos_planets.pdf).
+- Formulae/current JPL reference: https://ssd.jpl.nasa.gov/planets/approx_pos.html
+- Pluto physical parameters: https://nssdc.gsfc.nasa.gov/planetary/factsheet/plutofact.html
+- Pluto rotation: https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/pck00011.tpc
+- Pluto color mosaic PIA11707: https://science.nasa.gov/photojournal/pluto-color-map/
+  Credit: NASA/Johns Hopkins University Applied Physics Laboratory/Southwest Research Institute.
+  Historical New Horizons images, with markedly lower resolution on the
+  non-encounter hemisphere and incomplete observational coverage.
+
+Region waypoints are fixed heliocentric offsets determined on selection.
+Disk region waypoints lie in the mean ecliptic; Oort cloud waypoints use
+the current radial direction. They follow the Sun's barycentric position.
+These are navigational coordinates, not individually discovered objects.
+
+| Region | Approximate extent | Selected navigation distance |
+| --- | --- | --- |
+| Main asteroid belt | 2.2–3.2 AU | 2.7 AU |
+| Main Kuiper belt | 30–50 AU | 40 AU |
+| Scattered disk | Extends to nearly 1,000 AU and beyond | 100 AU |
+| Oort cloud | Hypothesized ~5,000–100,000 AU | 5,000 / 100,000 AU |
+
+Sources:
+- https://science.nasa.gov/mission/dawn/faq/
+- https://science.nasa.gov/solar-system/kuiper-belt/facts/
+- https://science.nasa.gov/solar-system/oort-cloud/facts/
+
+The renderer shows optional approximate ecliptic boundary circles and
+great-circle guides for the hypothesized spherical Oort cloud, not solid
+rings, observed object densities or fabricated comet positions. The
+navigation map is a linear ecliptic projection with a dynamic range;
+objects above or below the plane have projected positions, not true
+three-dimensional distances. The flight HUD reports the true 3D range.

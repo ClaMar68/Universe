@@ -2,7 +2,7 @@
 
 Scientific three-dimensional universe simulation in development.
 
-Version: 0.1.0 — time, ephemeris and first interactive 3D view.
+Version: 0.1.0 — real-time solar system, free flight and outer-region navigation.
 
 ## Start on Windows
 
@@ -18,12 +18,13 @@ Show the solar system positions and velocities once per refresh until Ctrl+C:
 .\.venv\Scripts\python.exe -m universe --watch
 ```
 
-The current console output includes the Sun, eight planets, the Moon and the
+The current console output includes the Sun, eight planets, the Moon, Pluto and the
 Earth-Moon barycenter at the real current UTC epoch. It shows heliocentric
 ICRS-axis positions in AU, distance from Earth and heliocentric speed.
 The underlying state vectors are barycentric ICRS position (m) and velocity
 (m/s). Astropy's built-in ephemeris is an approximate analytical source, not a
-live measurement or a high-precision JPL kernel.
+live measurement or a high-precision JPL kernel. Pluto uses a historical
+JPL/Standish Keplerian approximation for 1800–2050.
 
 ## 3D viewer
 
@@ -36,19 +37,50 @@ in an ICRS-aligned, target-relative coordinate frame. Small bodies are shown
 as explicitly marked, enlarged indicators; at close range the spheres have
 their measured mean radii. Press M to disable the exaggerated markers.
 
+### Navigation
+
+The viewer begins in orbit/inspection mode. Select Earth with 3, then press F
+to enter free flight at the current camera position. Select a destination
+with 0–9 or F1–F6, press B to set a speed in multiples of c (for example
+3, 100000, or 0.00001), then G to engage autopilot. The autopilot pursues
+the destination's current position and stops at a viewing distance or the
+selected region waypoint. It holds that relative position on arrival.
+The astronomical epoch continues at UTC in real time regardless of speed.
+
 | Control | Action |
 | --- | --- |
-| 0 | Focus Sun |
-| 1–8 | Focus Mercury through Neptune |
-| 9 | Focus Moon |
-| Arrow keys | Orbit camera |
-| Mouse wheel or W/S | Zoom |
-| Home | Return to overview |
-| M | Toggle enlarged markers |
+| F | Toggle free flight / orbit inspection |
+| 0–8 | Sun and planets (direct inspection in orbit mode; destination in flight mode) |
+| 9 | Moon |
+| F1 | Pluto |
+| F2 | Main asteroid belt (2.7 AU waypoint) |
+| F3 | Kuiper belt (40 AU waypoint) |
+| F4 | Scattered disk (100 AU waypoint) |
+| F5 | Hypothesized inner Oort cloud (5,000 AU waypoint) |
+| F6 | Hypothesized outer Oort cloud (100,000 AU waypoint) |
+| Arrow keys | Steer in flight / rotate camera in orbit mode |
+| W/S | Forward/backward in flight / zoom in orbit mode |
+| A/D | Lateral movement in flight |
+| Q/E | Down/up in flight |
+| C | Toggle cruise in the current direction |
+| B | Set arbitrary numerical speed in multiples of c (0–1e12) |
+| Page Up / Page Down, mouse wheel | Change speed in flight / wheel zoom in orbit |
+| G | Autopilot to selected destination |
+| Space | Stop travel, cancel autopilot and target hold |
+| Home | Explicitly return to solar-system overview |
+| H | Toggle schematic region boundary guides |
+| M | Toggle enlarged navigation markers |
 | L | Toggle marker labels |
-| P | Open/close the original source image of the focused body |
+| P | Open/close the original source image of the selected body |
 | V | Switch Venus between illustrative clouds and measured radar surface |
-| Esc | Exit |
+| Esc | Close reference image / speed entry, or exit |
+
+The lower-right map uses a linear, top-down ecliptic projection.
+The cyan marker is the spacecraft, amber is the destination. Region
+waypoints are navigational coordinates, not cataloged astronomical objects.
+The Oort cloud is hypothesized; its boundaries are approximate. No
+invented asteroids or comets are shown. The line guides are not solid rings.
+Outside the planetary system there is not yet a stellar background catalogue.
 
 To download the observational maps and reference photographs from NASA, JPL
 and ESA/Hubble, run this from the project directory before starting the viewer:
@@ -68,6 +100,7 @@ and ESA/Hubble, run this from the project directory before starting the viewer:
 | Uranus | Illustrative clouds | Hubble OPAL 2021 photo |
 | Neptune | Illustrative clouds | Hubble OPAL 2021 photo |
 | Moon | NASA LRO color map | Global mosaic |
+| Pluto | New Horizons 2015 color mosaic (uneven coverage) | Global mosaic |
 | Sun | Illustrative | Not yet available |
 
 The files are cached in the git-ignored `data/textures/` directory and their
@@ -89,15 +122,19 @@ and geographic alignment is approximate.
 - Real UTC simulation epoch and separate monotonic elapsed time.
 - Validated astronomical objects, SI state vectors and relationships.
 - Solar system snapshot evaluated on demand, including after a restart.
-- Navigation speed and travel-time primitives independent of astronomical time.
+- Real-time free flight in barycentric metres, independent of astronomical time;
+  direct-destination autopilot, speed presets/custom input, and target hold.
+- Pluto's fitted elliptical orbit and outer solar-system navigation waypoints.
 - Explicit source and data-quality metadata.
 - JPL/NASA mean radii and masses, secular IAU spin model, target-relative 3D drawing,
   solar illumination, illustrative rings/atmospheric rim, and observational map/photo import.
 
-Unrestricted user-controlled flight, high-precision ephemerides/orientations,
-terrain, physical atmospheric scattering, complete observed planet maps,
+High-precision ephemerides/orientations, collision avoidance, spacecraft
+gravity/acceleration, registered minor-body and comet catalogues, terrain, physical atmospheric scattering, complete observed planet maps,
 stellar catalogues and extragalactic coordinates are not implemented yet.
 
 See [architecture](docs/architecture-001.md) for design rules and references.
 
 See [3D viewer and texture credits](docs/architecture-002-viewer.md).
+
+See [navigation and outer solar system](docs/architecture-003-navigation.md).

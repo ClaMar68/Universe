@@ -57,6 +57,7 @@ def procedural_surface(body: str, width: int = 512, height: int = 256) -> np.nda
             "moon": (0.52, 0.51, 0.49),
             "mercury": (0.58, 0.54, 0.49),
             "mars": (0.70, 0.36, 0.18),
+            "pluto": (0.70, 0.59, 0.49),
         }.get(body, (0.5, 0.5, 0.5))
         image = color(base, 0.91 + 0.72 * noise)
 

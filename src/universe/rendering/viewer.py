@@ -1,19 +1,24 @@
-from math import hypot
+from math import asin, cos, degrees, hypot, pi, sin
 
+from direct.gui.DirectButton import DirectButton
+from direct.gui.DirectEntry import DirectEntry
 from direct.gui.OnscreenImage import OnscreenImage
 from direct.gui.OnscreenText import OnscreenText
 from direct.showbase.ShowBase import ShowBase
 from direct.task import Task
 from panda3d.core import (
-    ClockObject, Filename, Mat3, NodePath, Point2, Point3, Quat, Shader,
-    TextNode, Texture, TexturePool, Vec3, loadPrcFileData,
+    CardMaker, Filename, LineSegs, Mat3, NodePath, Point2, Point3, Quat, Shader,
+    TextNode, Texture, TexturePool, TransparencyAttrib, Vec3, loadPrcFileData,
 )
 
 from universe.astronomy.physical import PHYSICAL_BODIES
+from universe.astronomy.pluto import equatorial_to_ecliptic
 from universe.astronomy.solar_system import SolarSystem, solar_id
 from universe.core.universe_clock import UniverseClock
-from universe.navigation.travel import ASTRONOMICAL_UNIT_M
-from universe.rendering.geometry import ring_node, sphere_node
+from universe.navigation.flight import FlightState, add, angles, arrival_radius, scale, subtract
+from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
+from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
+from universe.rendering.geometry import region_guide_node, ring_node, sphere_node
 from universe.rendering.procedural import procedural_surface
 from universe.rendering.scene_math import ViewState, local_direction, marker_radius, relative_units, unit_direction
 from universe.rendering.texture_catalog import (
@@ -23,7 +28,39 @@ from universe.rendering.texture_catalog import (
 KEY_TARGETS = {
     "0": "sun", "1": "mercury", "2": "venus", "3": "earth", "4": "mars",
     "5": "jupiter", "6": "saturn", "7": "uranus", "8": "neptune", "9": "moon",
+    "f1": "pluto",
 }
+
+KEY_REGIONS = {
+    "f2": "asteroid-belt",
+    "f3": "kuiper-belt",
+    "f4": "scattered-disk",
+    "f5": "oort-inner",
+    "f6": "oort-outer",
+}
+
+REGION_GUIDES = (
+    (2.2, (0.32, 0.27, 0.18, 1.0), False),
+    (3.2, (0.32, 0.27, 0.18, 1.0), False),
+    (30.0, (0.16, 0.36, 0.44, 1.0), False),
+    (50.0, (0.16, 0.36, 0.44, 1.0), False),
+    (1000.0, (0.21, 0.24, 0.33, 1.0), False),
+    (5000.0, (0.28, 0.23, 0.39, 1.0), True),
+    (100000.0, (0.28, 0.23, 0.39, 1.0), True),
+)
+
+
+def duration_label(seconds: float) -> str:
+    if seconds < 60:
+        return f"{seconds:.1f} s"
+    if seconds < 3600:
+        return f"{seconds / 60:.1f} min"
+    if seconds < 86400:
+        return f"{seconds / 3600:.2f} h"
+    if seconds < 365.25 * 86400:
+        return f"{seconds / 86400:.2f} days"
+    return f"{seconds / (365.25 * 86400):.2f} years"
+
 
 VERTEX_SHADER = """
 #version 130
@@ -127,7 +164,6 @@ class SolarSystemViewer(ShowBase):
         self.view = ViewState()
         self.universe_clock = UniverseClock()
         self.solar_system = SolarSystem()
-        self.frame_clock = ClockObject.getGlobalClock()
         self.states = {}
         self.snapshot_epoch = None
         self.snapshot_tdb = 0.0
@@ -137,6 +173,18 @@ class SolarSystemViewer(ShowBase):
         self.markers = {}
         self.labels = {}
         self.surface_sources = {}
+        self.positions = {}
+        self.flight = None
+        self.flight_speed_c = 1.0
+        self.flight_target = "sun"
+        self.waypoint_offset = None
+        self.guides_visible = True
+        self.speed_entry = None
+        self.speed_prompt = None
+        self.speed_cancel = None
+        self.guides = []
+        self.nav_map_last = -100.0
+        self.nav_map_geometry = None
         self.venus_radar = False
         self.reference_image = None
         self.reference_caption = None
@@ -181,6 +229,23 @@ class SolarSystemViewer(ShowBase):
         self.rings.setTextureOff()
         self.rings.setTwoSided(True)
 
+        for radius_au, color, spherical in REGION_GUIDES:
+            guide = self.render.attachNewNode(region_guide_node(
+                f"region-{radius_au:g}-au", color, spherical
+            ))
+            guide.setLightOff()
+            self.guides.append((radius_au * ASTRONOMICAL_UNIT_M, guide))
+        self.waypoint_marker = marker_mesh.copyTo(self.render)
+        self.waypoint_marker.setColor(1.0, 0.78, 0.22, 1.0)
+        self.waypoint_marker.setLightOff()
+        self.waypoint_marker.hide()
+        self.waypoint_label = OnscreenText(
+            text="", parent=self.aspect2d, pos=(0, 0), scale=0.035,
+            fg=(1.0, 0.82, 0.40, 1), align=TextNode.ALeft, mayChange=True,
+            shadow=(0, 0, 0, 1),
+        )
+        self.waypoint_label.hide()
+
     def _create_hud(self) -> None:
         self.title_text = OnscreenText(
             text="UNIVERSE  /  SOLAR SYSTEM", parent=self.a2dTopLeft,
@@ -189,26 +254,124 @@ class SolarSystemViewer(ShowBase):
         )
         self.info = OnscreenText(
             text="", parent=self.a2dTopLeft, pos=(0.055, -0.155),
-            align=TextNode.ALeft, scale=0.043, fg=(0.85, 0.91, 0.98, 1),
+            align=TextNode.ALeft, scale=0.038, fg=(0.85, 0.91, 0.98, 1),
             mayChange=True,
         )
         self.keys_text = OnscreenText(
             text="TARGET\n 0   Sun\n 1   Mercury\n 2   Venus\n 3   Earth\n 4   Mars\n 5   Jupiter\n"
-                 " 6   Saturn\n 7   Uranus\n 8   Neptune\n 9   Moon",
-            parent=self.a2dTopRight, pos=(-0.055, -0.09), scale=0.042,
+                 " 6   Saturn\n 7   Uranus\n 8   Neptune\n 9   Moon\n F1   Pluto\n"
+                 " F2   Asteroid belt\n F3   Kuiper belt\n F4   Scattered disk\n"
+                 " F5   Inner Oort cloud\n F6   Outer Oort cloud",
+            parent=self.a2dTopRight, pos=(-0.055, -0.09), scale=0.037,
             align=TextNode.ARight, fg=(0.76, 0.86, 0.99, 1),
         )
         self.help_text = OnscreenText(
-            text="Arrows: orbit  |  Wheel / W,S: zoom  |  Home: overview  |  M: markers  |  L: labels\n"
-                 "P: original image  |  V: Venus cloud / radar  |  Esc: exit",
-            parent=self.a2dBottomLeft, pos=(0.055, 0.10), scale=0.034,
+            text="",
+            parent=self.a2dBottomLeft, pos=(0.055, 0.15), scale=0.032, mayChange=True,
             align=TextNode.ALeft, fg=(0.72, 0.83, 0.97, 1),
         )
+
+        self.nav_map = self.a2dBottomRight.attachNewNode("navigation-map")
+        self.nav_map.setPos(-0.43, 0, 0.43)
+        background = CardMaker("navigation-background")
+        background.setFrame(-0.37, 0.37, -0.30, 0.31)
+        panel = self.nav_map.attachNewNode(background.generate())
+        panel.setColor(0.018, 0.027, 0.044, 0.92)
+        panel.setTransparency(TransparencyAttrib.MAlpha)
+        panel.setDepthTest(False)
+        panel.setDepthWrite(False)
+        panel.setBin("fixed", 1)
+        self.nav_map_title = OnscreenText(
+            text="ECLIPTIC NAVIGATION MAP", parent=self.nav_map, pos=(0, 0.255),
+            scale=0.031, fg=(0.80, 0.90, 1, 1), sort=2,
+        )
+        self.nav_map_scale = OnscreenText(
+            text="", parent=self.nav_map, pos=(0, -0.258), scale=0.029,
+            fg=(0.74, 0.84, 0.95, 1), sort=3, mayChange=True,
+        )
+        self.nav_map.hide()
+        self.crosshair = OnscreenText(
+            text="+", parent=self.aspect2d, pos=(0, -0.016), scale=0.06,
+            fg=(0.75, 0.86, 0.96, 0.8), shadow=(0, 0, 0, 1), sort=3,
+        )
+        self.crosshair.hide()
+
+    def _update_nav_map(self, sample, positions) -> None:
+        if self.flight is None:
+            self.nav_map.hide()
+            self.crosshair.hide()
+            self.nav_map_last = -100.0
+            return
+        self.nav_map.show()
+        self.crosshair.show()
+        if sample.session_elapsed_seconds - self.nav_map_last < 0.15:
+            return
+        self.nav_map_last = sample.session_elapsed_seconds
+        sun = positions["sun"]
+        observer = equatorial_to_ecliptic(subtract(self.flight.position_m, sun))
+        target = equatorial_to_ecliptic(subtract(self._target_position(positions), sun))
+        range_au = max(50.0, hypot(*observer) / ASTRONOMICAL_UNIT_M * 1.15,
+                       hypot(*target) / ASTRONOMICAL_UNIT_M * 1.15)
+        extent = 0.212
+        map_scale = extent / (range_au * ASTRONOMICAL_UNIT_M)
+
+        def project(vector):
+            return (vector[0] * map_scale, 0, vector[1] * map_scale - 0.01)
+
+        def mark(x, z, color, size=0.005):
+            lines.setColor(*color)
+            lines.moveTo(x-size, 0, z)
+            lines.drawTo(x+size, 0, z)
+            lines.moveTo(x, 0, z-size)
+            lines.drawTo(x, 0, z+size)
+
+        lines = LineSegs("navigation-map-lines")
+        lines.setThickness(1)
+        lines.setColor(0.25, 0.32, 0.42, 1)
+        for radius_au, color, _ in REGION_GUIDES:
+            r = radius_au / range_au * extent
+            if not 0.006 <= r <= extent:
+                continue
+            lines.setColor(*color)
+            for i in range(65):
+                angle = 2*pi*i/64
+                point = (r*cos(angle), 0, r*sin(angle)-0.01)
+                if i == 0:
+                    lines.moveTo(*point)
+                else:
+                    lines.drawTo(*point)
+        for key, position in positions.items():
+            x, _, z = project(equatorial_to_ecliptic(subtract(position, sun)))
+            color = (*PHYSICAL_BODIES[key].marker_color, 1)
+            mark(x, z, color, 0.009 if key == "sun" else 0.0045)
+        x, _, z = project(observer)
+        tx, _, tz = project(target)
+        lines.setColor(0.95, 0.72, 0.29, 1)
+        lines.moveTo(x, 0, z)
+        lines.drawTo(tx, 0, tz)
+        mark(tx, tz, (0.95, 0.72, 0.29, 1), 0.012)
+        heading = equatorial_to_ecliptic(self.flight.direction)
+        h = hypot(heading[0], heading[1])
+        if h > 1e-6:
+            dx, dz = heading[0] / h * 0.032, heading[1] / h * 0.032
+            lines.setColor(0.52, 0.93, 1.0, 1)
+            lines.moveTo(x, 0, z)
+            lines.drawTo(x+dx, 0, z+dz)
+        mark(x, z, (0.52, 0.93, 1.0, 1), 0.011)
+        if self.nav_map_geometry is not None:
+            self.nav_map_geometry.removeNode()
+        self.nav_map_geometry = self.nav_map.attachNewNode(lines.create())
+        self.nav_map_geometry.setDepthTest(False)
+        self.nav_map_geometry.setDepthWrite(False)
+        self.nav_map_geometry.setBin("fixed", 2)
+        self.nav_map_scale.setText(f"Linear +/-{range_au:,.0f} AU  |  cyan: ship  amber: target")
 
     def _bind_controls(self) -> None:
         for key, target in KEY_TARGETS.items():
             self.accept(key, self.focus_on, [target])
-        for key in ("arrow_left", "arrow_right", "arrow_up", "arrow_down", "w", "s"):
+        for key, target in KEY_REGIONS.items():
+            self.accept(key, self.select_region, [target])
+        for key in ("arrow_left", "arrow_right", "arrow_up", "arrow_down", "w", "s", "a", "d", "q", "e"):
             self.accept(key, self._press, [key])
             self.accept(f"{key}-up", self._release, [key])
         self.accept("wheel_up", self.zoom, [0.78])
@@ -218,23 +381,181 @@ class SolarSystemViewer(ShowBase):
         self.accept("l", self._toggle_labels)
         self.accept("p", self._toggle_reference)
         self.accept("v", self._toggle_venus_radar)
-        self.accept("escape", self.userExit)
+        self.accept("f", self._toggle_flight)
+        self.accept("g", self._start_autopilot)
+        self.accept("c", self._toggle_cruise)
+        self.accept("space", self._stop_flight)
+        self.accept("page_up", self._change_speed, [True])
+        self.accept("page_down", self._change_speed, [False])
+        self.accept("b", self._open_speed_entry)
+        self.accept("h", self._toggle_guides)
+        self.accept("escape", self._escape)
 
     def _press(self, key: str) -> None:
-        self.held.add(key)
+        if self.speed_entry is None:
+            self.held.add(key)
 
     def _release(self, key: str) -> None:
         self.held.discard(key)
 
     def _toggle_markers(self) -> None:
+        if self.speed_entry is not None:
+            return
         self.view.markers = not self.view.markers
 
     def _toggle_labels(self) -> None:
+        if self.speed_entry is not None:
+            return
         self.view.labels = not self.view.labels
 
     def _overview(self) -> None:
+        if self.speed_entry is not None:
+            return
         self._clear_reference()
+        if self.flight is not None:
+            self.flight_speed_c = self.flight.speed.light_speed_multiple
+            self.flight = None
+        self.held.clear()
         self.view.overview()
+
+    def _active_body(self) -> str:
+        return self.view.focus if self.flight is None else self.flight_target
+
+    def _toggle_guides(self) -> None:
+        if self.speed_entry is None:
+            self.guides_visible = not self.guides_visible
+
+    def _enter_flight(self) -> None:
+        if self.flight is not None or not self.positions:
+            return
+        self._clear_reference()
+        camera_offset = scale(self.view.camera_position, self.view.meters_per_unit)
+        self.flight = FlightState(add(self.positions[self.view.focus], camera_offset))
+        self.flight.orient(scale(camera_offset, -1.0))
+        self.flight.set_speed(self.flight_speed_c)
+        self.flight_target = self.view.focus
+        self.waypoint_offset = None
+        self.held.clear()
+
+    def _toggle_flight(self) -> None:
+        if self.speed_entry is not None:
+            return
+        if self.flight is None:
+            self._enter_flight()
+            return
+        body = self.flight_target if self.flight_target in PHYSICAL_BODIES else "sun"
+        offset = subtract(self.flight.position_m, self.positions[body])
+        self.view.focus = body
+        self.view.distance_m = max(
+            PHYSICAL_BODIES[body].radius_m.value * 1.12, hypot(*offset)
+        )
+        yaw, pitch = angles(offset)
+        self.view.yaw_deg = yaw
+        self.view.pitch_deg = max(-88.0, min(88.0, pitch))
+        self.flight_speed_c = self.flight.speed.light_speed_multiple
+        self.flight = None
+        self.held.clear()
+        self._clear_reference()
+
+    def select_region(self, key: str) -> None:
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is None:
+            return
+        self._clear_reference()
+        self.flight.stop()
+        self.flight_target = key
+        self.waypoint_offset = REGION_WAYPOINTS[key].offset_from_sun(
+            subtract(self.flight.position_m, self.positions["sun"])
+        )
+
+    def _target_position(self, positions):
+        if self.flight_target in PHYSICAL_BODIES:
+            return positions[self.flight_target]
+        return add(positions["sun"], self.waypoint_offset)
+
+    def _stop_radius(self) -> float:
+        if self.flight_target in PHYSICAL_BODIES:
+            return arrival_radius(self.flight_target, PHYSICAL_BODIES[self.flight_target].radius_m.value)
+        return 0.0
+
+    def _target_name(self) -> str:
+        if self.flight_target in REGION_WAYPOINTS:
+            return REGION_WAYPOINTS[self.flight_target].name + " waypoint"
+        return self.flight_target.title()
+
+    def _start_autopilot(self) -> None:
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is not None:
+            self.held.clear()
+            self.flight.start_autopilot()
+
+    def _toggle_cruise(self) -> None:
+        if self.speed_entry is not None or self.flight is None:
+            return
+        cruising = not self.flight.cruise
+        self.flight.stop()
+        self.flight.cruise = cruising
+
+    def _stop_flight(self) -> None:
+        if self.speed_entry is None and self.flight is not None:
+            self.flight.stop()
+            self.held.clear()
+
+    def _change_speed(self, increase: bool) -> None:
+        if self.speed_entry is None and self.flight is not None:
+            self.flight.change_speed(increase)
+
+    def _open_speed_entry(self) -> None:
+        if self.flight is None or self.speed_entry is not None:
+            return
+        self.held.clear()
+        self.speed_prompt = OnscreenText(
+            text=f"Set speed in multiples of c (0 to 1e12)\nCurrent: {self.flight.speed.light_speed_multiple:g} c  |  Enter: apply",
+            parent=self.aspect2d, pos=(0, 0.28), scale=0.05, fg=(1, 1, 1, 1),
+            bg=(0.025, 0.035, 0.055, 1), mayChange=True, sort=60,
+        )
+        self.speed_entry = DirectEntry(
+            parent=self.aspect2d, pos=(-0.58, 0, 0.06), scale=0.065,
+            width=12, numLines=1, initialText="",
+            focus=1, command=self._apply_speed, suppressKeys=1, sortOrder=61,
+        )
+        self.speed_cancel = DirectButton(
+            text="Cancel", parent=self.aspect2d, pos=(0.44, 0, 0.06),
+            scale=0.052, command=self._close_speed_entry, sortOrder=62,
+        )
+
+    def _apply_speed(self, text: str) -> None:
+        try:
+            self.flight.set_speed(float(text.strip().replace(",", ".")))
+        except ValueError:
+            self.speed_prompt.setText("Invalid speed. Use a number from 0 to 1e12 c.\nEnter: apply")
+            self.speed_entry["focus"] = 1
+            return
+        self._close_speed_entry()
+
+    def _close_speed_entry(self) -> None:
+        if self.speed_entry is not None:
+            self.speed_entry.destroy()
+            self.speed_entry = None
+        if self.speed_prompt is not None:
+            self.speed_prompt.destroy()
+            self.speed_prompt = None
+        if self.speed_cancel is not None:
+            self.speed_cancel.destroy()
+            self.speed_cancel = None
+
+    def _escape(self) -> None:
+        if self.speed_entry is not None:
+            self._close_speed_entry()
+        elif self.reference_image is not None or self.reference_caption is not None:
+            self._clear_reference()
+        else:
+            self.userExit()
+
 
     def _clear_reference(self) -> None:
         if self.reference_image is not None:
@@ -245,11 +566,13 @@ class SolarSystemViewer(ShowBase):
             self.reference_caption = None
 
     def _toggle_reference(self) -> None:
+        if self.speed_entry is not None:
+            return
         if self.reference_image is not None or self.reference_caption is not None:
             self._clear_reference()
             return
 
-        body = self.view.focus
+        body = self._active_body()
         source = asset_source(body, "photo") or asset_source(body)
         texture = load_asset(source) if source is not None else None
         if texture is None:
@@ -282,7 +605,7 @@ class SolarSystemViewer(ShowBase):
         )
 
     def _toggle_venus_radar(self) -> None:
-        if self.view.focus != "venus":
+        if self.speed_entry is not None or self._active_body() != "venus":
             return
         source = asset_source("venus", "radar")
         if not self.venus_radar and (source is None or load_asset(source) is None):
@@ -299,11 +622,23 @@ class SolarSystemViewer(ShowBase):
         self.surface_sources["venus"] = description
 
     def focus_on(self, key: str) -> None:
+        if self.speed_entry is not None:
+            return
         self._clear_reference()
-        self.view.focus_on(key, PHYSICAL_BODIES[key].radius_m.value)
+        if self.flight is not None:
+            self.flight.stop()
+            self.flight_target = key
+            self.waypoint_offset = None
+        else:
+            self.view.focus_on(key, PHYSICAL_BODIES[key].radius_m.value)
 
     def zoom(self, factor: float) -> None:
-        self.view.zoom(factor, PHYSICAL_BODIES[self.view.focus].radius_m.value)
+        if self.speed_entry is not None:
+            return
+        if self.flight is not None:
+            self.flight.change_speed(factor < 1)
+        else:
+            self.view.zoom(factor, PHYSICAL_BODIES[self.view.focus].radius_m.value)
 
     def _refresh(self, sample) -> None:
         model = self.solar_system.snapshot(sample.utc)
@@ -319,7 +654,7 @@ class SolarSystemViewer(ShowBase):
         self.last_refresh = sample.session_elapsed_seconds
 
     def _image_hint(self) -> str:
-        body = self.view.focus
+        body = self._active_body()
         if asset_source(body, "photo") is not None:
             return "P: historical spacecraft / telescope photograph" + (
                 "  |  V: radar" if body == "venus" else ""
@@ -327,6 +662,144 @@ class SolarSystemViewer(ShowBase):
         if asset_source(body) is not None:
             return "P: original image mosaic"
         return "No observational image in catalogue"
+
+    def _project_label(self, label, center: tuple[float, float, float]) -> None:
+        projected = Point2()
+        point = self.cam.getRelativePoint(self.render, Point3(*center))
+        if self.view.labels and self.camLens.project(point, projected):
+            x = projected.x * self.getAspectRatio() + 0.025
+            y = projected.y + 0.018
+            box = (x, x + max(0.06, len(label.getText()) * 0.019), y - 0.027, y + 0.027)
+            if not any(
+                box[0] < other[1] and box[1] > other[0] and
+                box[2] < other[3] and box[3] > other[2]
+                for other in self.label_regions
+            ):
+                self.label_regions.append(box)
+                label.setPos(x, y)
+                label.show()
+                return
+        label.hide()
+
+    def _marker_center(self, center, camera):
+        displacement = subtract(center, camera)
+        distance = hypot(*displacement)
+        if distance > 8000:
+            return add(camera, scale(displacement, 8000 / distance)), 8000.0
+        return center, distance
+
+    def _update_guides(self, positions, origin, meters_per_unit, camera) -> None:
+        center = relative_units(positions["sun"], origin, meters_per_unit)
+        sun_distance = hypot(*subtract(center, camera))
+        for radius_m, guide in self.guides:
+            radius = radius_m / meters_per_unit
+            if (self.guides_visible and 0.035 <= radius <= 90000
+                    and radius <= 4 * max(sun_distance, 1.0) and hypot(*center) < 190000):
+                guide.setPos(*center)
+                guide.setScale(radius)
+                guide.show()
+            else:
+                guide.hide()
+
+    def _update_waypoint(self, positions, origin, meters_per_unit, camera) -> None:
+        self.waypoint_marker.hide()
+        self.waypoint_label.hide()
+        if self.flight is None or self.flight_target not in REGION_WAYPOINTS or not self.view.markers:
+            return
+        center = relative_units(self._target_position(positions), origin, meters_per_unit)
+        center, distance = self._marker_center(center, camera)
+        if distance < 0.06:
+            return
+        self.waypoint_marker.setPos(*center)
+        self.waypoint_marker.setScale(marker_radius(distance) * 1.4)
+        self.waypoint_marker.show()
+        self.waypoint_label.setText(self._target_name())
+        self._project_label(self.waypoint_label, center)
+
+    def _orbit_hud(self, sample) -> None:
+        physical = PHYSICAL_BODIES[self.view.focus]
+        diameter_km = 2 * physical.radius_m.value / 1000
+        altitude_km = max(0.0, self.view.distance_m - physical.radius_m.value) / 1000
+        radius_note = "Markers ON (small bodies enlarged)" if self.view.markers else "True spherical radii"
+        self.info.setText(
+            f"{sample.utc.strftime('%Y-%m-%d  %H:%M:%S')} UTC  |  REAL TIME 1:1\n"
+            f"ORBIT / OVERVIEW  |  Focus: {self.view.focus.title()}\n"
+            f"Diameter: {diameter_km:,.0f} km  |  Mass: {physical.mass_kg.value:.3e} kg\n"
+            f"Rotation: {physical.rotation.period_seconds / 3600:,.2f} h"
+            f"{' (negative rotation rate)' if physical.rotation.retrograde else ''}\n"
+            f"Camera distance: {self.view.distance_m / ASTRONOMICAL_UNIT_M:.6f} AU\n"
+            f"Height above mean radius: {altitude_km:,.0f} km\n"
+            f"{radius_note}\n"
+            f"Surface: {self.surface_sources[self.view.focus]}\n"
+            f"{self._image_hint()}\n"
+            "Approximate ephemeris / mean orientation"
+        )
+        self.help_text.setText(
+            "F: free flight  |  Arrows: orbit  |  Wheel / W,S: zoom  |  Home: overview\n"
+            "M: markers  |  L: labels  |  H: schematic regions  |  P: original image  |  V: Venus radar\n"
+            "0-9 / F1: direct inspection  |  F2-F6: enter flight and select region  |  Esc: exit"
+        )
+
+    def _flight_hud(self, sample, positions, moved_m: float) -> None:
+        flight = self.flight
+        target = self._target_position(positions)
+        distance = hypot(*subtract(target, flight.position_m))
+        remaining = flight.remaining_m(target, self._stop_radius())
+        from_sun = subtract(flight.position_m, positions["sun"])
+        sun_distance = hypot(*from_sun)
+        ecliptic = equatorial_to_ecliptic(from_sun)
+        latitude = degrees(asin(max(-1.0, min(1.0, ecliptic[2] / sun_distance)))) if sun_distance else 0.0
+        region = heliocentric_region(sun_distance / ASTRONOMICAL_UNIT_M, latitude)
+        selected_speed = flight.speed.light_speed_multiple
+        actual = moved_m / sample.elapsed_seconds / LIGHT_SPEED_M_S if sample.elapsed_seconds else 0.0
+        if remaining == 0 or flight.arrived:
+            eta = "arrived"
+        elif selected_speed == 0:
+            eta = "stationary"
+        else:
+            try:
+                eta = duration_label(flight.speed.travel_time_seconds(remaining))
+            except ValueError:
+                eta = "outside numerical range"
+        if flight.arrived:
+            status = "ARRIVED / TARGET HOLD"
+        elif flight.autopilot:
+            status = "AUTOPILOT"
+        elif flight.cruise:
+            status = "CRUISE"
+        elif actual > 0:
+            status = "MANUAL FLIGHT"
+        else:
+            status = "STATIONARY"
+        altitude_detail = ""
+        if self.flight_target in PHYSICAL_BODIES and distance < 0.01 * ASTRONOMICAL_UNIT_M:
+            altitude = max(0.0, distance - PHYSICAL_BODIES[self.flight_target].radius_m.value)
+            altitude_detail = f"Target altitude: {altitude / 1000:,.1f} km\n"
+        target_detail = (
+            REGION_WAYPOINTS[self.flight_target].description
+            if self.flight_target in REGION_WAYPOINTS else
+            f"Surface: {self.surface_sources[self.flight_target]}"
+        )
+        self.info.setText(
+            f"{sample.utc.strftime('%Y-%m-%d  %H:%M:%S')} UTC  |  REAL TIME 1:1\n"
+            f"FLIGHT  |  {status}\n"
+            f"Destination: {self._target_name()}\n"
+            f"Set speed: {selected_speed:.8g} c  |  {flight.speed.meters_per_second / 1000:,.3g} km/s\n"
+            f"Relative travel speed: {actual:.5g} c\n"
+            f"Target distance: {distance / ASTRONOMICAL_UNIT_M:,.6f} AU\n"
+            f"{altitude_detail}"
+            f"Remaining: {remaining / ASTRONOMICAL_UNIT_M:,.6f} AU  |  ETA approx.: {eta}\n"
+            f"Sun distance: {sun_distance / ASTRONOMICAL_UNIT_M:,.5f} AU"
+            f"  ({sun_distance / LIGHT_YEAR_M:.5g} ly)\n"
+            f"{region}\n"
+            f"{target_detail}\n"
+            "Schematic region guides; not mapped objects"
+        )
+        self.help_text.setText(
+            "Arrows: steer  |  W/S: forward/back  |  A/D: lateral  |  Q/E: down/up  |  C: cruise\n"
+            "B: enter speed (c)  |  PgUp/PgDn or wheel: speed  |  G: autopilot  |  Space: stop\n"
+            "0-9 / F1-F6: targets  |  F: orbit  |  H: guides  |  M/L: markers/labels  |  P/V: images  |  Home: overview"
+        )
 
     def update(self, task):
         sample = self.universe_clock.sample()
@@ -348,80 +821,87 @@ class SolarSystemViewer(ShowBase):
             ))
             for key, state in self.states.items()
         }
+        self.positions = positions
         orientation_days = self.snapshot_tdb + wall_delta / 86400.0
-        dt = min(self.frame_clock.getDt(), 0.1)
+        dt = min(sample.elapsed_seconds, 0.1)
+        if self.win is not None and hasattr(self.win, "getProperties") and not self.win.getProperties().getForeground():
+            self.held.clear()
         yaw = 75 * dt * (("arrow_right" in self.held) - ("arrow_left" in self.held))
         pitch = 75 * dt * (("arrow_up" in self.held) - ("arrow_down" in self.held))
-        self.view.orbit(yaw, pitch)
-        if "w" in self.held:
-            self.zoom(0.18 ** dt)
-        if "s" in self.held:
-            self.zoom(5.5 ** dt)
+        moved_m = 0.0
+        if self.flight is None:
+            self.view.orbit(yaw, pitch)
+            if "w" in self.held:
+                self.zoom(0.18 ** dt)
+            if "s" in self.held:
+                self.zoom(5.5 ** dt)
+            origin = positions[self.view.focus]
+            meters_per_unit = self.view.meters_per_unit
+            camera = self.view.camera_position
+            self.camera.setPos(*camera)
+            self.camera.lookAt(0, 0, 0)
+        else:
+            flight = self.flight
+            if yaw or pitch:
+                if flight.autopilot:
+                    flight.stop()
+                flight.steer(-yaw, pitch)
+            manual = flight.manual_direction(
+                ("w" in self.held) - ("s" in self.held),
+                ("d" in self.held) - ("a" in self.held),
+                ("e" in self.held) - ("q" in self.held),
+            )
+            moved_m = flight.advance(sample.elapsed_seconds, self._target_position(positions),
+                                     self._stop_radius(), manual)
+            origin = flight.position_m
+            camera = (0.0, 0.0, 0.0)
+            meters_per_unit = max(1.0, min(
+                hypot(*subtract(center, origin)) for center in positions.values()
+            ) / 10.0)
+            self.camera.setPos(0, 0, 0)
+            self.camera.lookAt(Point3(*flight.direction), Vec3(*flight.manual_direction(0, 0, 1)))
 
-        self.camera.setPos(*self.view.camera_position)
-        self.camera.lookAt(0, 0, 0)
-        origin = positions[self.view.focus]
-        meters_per_unit = self.view.meters_per_unit
-        for key, body in self.bodies.items():
+        self._update_guides(positions, origin, meters_per_unit, camera)
+        self.label_regions = []
+        for key, body in sorted(self.bodies.items(), key=lambda item: item[0] != self._active_body()):
             physical = PHYSICAL_BODIES[key]
             center = relative_units(positions[key], origin, meters_per_unit)
             radius = physical.radius_m.value / meters_per_unit
-            camera_distance = hypot(*(a - b for a, b in zip(center, self.view.camera_position, strict=True)))
+            camera_distance = hypot(*subtract(center, camera))
             marker = self.markers[key]
             label = self.labels[key]
 
-            if camera_distance - radius > 95000:
-                body.hide()
-                marker.hide()
-                label.hide()
-                continue
-
+            too_far = camera_distance - radius > 95000
             visible_marker = self.view.markers and radius < marker_radius(camera_distance)
             if visible_marker:
                 body.hide()
-                marker.setPos(*center)
-                marker.setScale(marker_radius(camera_distance))
+                marker_center, marker_distance = self._marker_center(center, camera)
+                marker.setPos(*marker_center)
+                marker.setScale(marker_radius(marker_distance))
                 marker.show()
-            else:
-                marker.hide()
-                body.setPos(*center)
-                body.setScale(radius)
-                basis = physical.rotation.basis(orientation_days)
-                rotation = Quat()
-                rotation.setFromMatrix(Mat3(*(value for axis in basis for value in axis)))
-                body.setQuat(rotation)
-                direction = unit_direction(positions[key], positions["sun"])
-                body.setShaderInput("sunlight", Vec3(*local_direction(direction, basis)))
-                body.show()
+                self._project_label(label, marker_center)
+                continue
+            marker.hide()
+            label.hide()
+            if too_far:
+                body.hide()
+                continue
+            body.setPos(*center)
+            body.setScale(radius)
+            basis = physical.rotation.basis(orientation_days)
+            rotation = Quat()
+            rotation.setFromMatrix(Mat3(*(value for axis in basis for value in axis)))
+            body.setQuat(rotation)
+            direction = unit_direction(positions[key], positions["sun"])
+            body.setShaderInput("sunlight", Vec3(*local_direction(direction, basis)))
+            body.show()
 
-            projected = Point2()
-            point = self.cam.getRelativePoint(self.render, Point3(*center))
-            if self.view.labels and visible_marker and self.camLens.project(point, projected):
-                label.setPos(
-                    projected.x * self.getAspectRatio() + 0.025,
-                    projected.y + 0.018,
-                )
-                label.show()
-            else:
-                label.hide()
-
-        physical = PHYSICAL_BODIES[self.view.focus]
-        diameter_km = 2 * physical.radius_m.value / 1000
-        altitude_km = max(0.0, self.view.distance_m - physical.radius_m.value) / 1000
-        radius_note = "Markers ON (small bodies enlarged)" if self.view.markers else "True spherical radii"
-        self.info.setText(
-            f"{sample.utc.strftime('%Y-%m-%d  %H:%M:%S')} UTC  |  REAL TIME 1:1\n"
-            f"Focus: {self.view.focus.title()}\n"
-            f"Diameter: {diameter_km:,.0f} km  |  Mass: {physical.mass_kg.value:.3e} kg\n"
-            f"Rotation: {physical.rotation.period_seconds / 3600:,.2f} h"
-            f"{' (retrograde)' if physical.rotation.retrograde else ''}\n"
-            f"Camera distance: {self.view.distance_m / ASTRONOMICAL_UNIT_M:.6f} AU\n"
-            f"Height above mean radius: {altitude_km:,.0f} km\n"
-            f"{radius_note}\n"
-            f"Surface: {self.surface_sources[self.view.focus]}\n"
-            f"{self._image_hint()}\n"
-            "Approximate ephemeris / mean orientation"
-        )
+        self._update_waypoint(positions, origin, meters_per_unit, camera)
+        self._update_nav_map(sample, positions)
+        if self.flight is None:
+            self._orbit_hud(sample)
+        else:
+            self._flight_hud(sample, positions, moved_m)
         return task.cont
 
 
