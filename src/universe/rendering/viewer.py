@@ -25,7 +25,7 @@ from universe.astronomy.physical import PHYSICAL_BODIES
 from universe.astronomy.pluto import equatorial_to_ecliptic
 from universe.astronomy.solar_system import SolarSystem, solar_id
 from universe.core.universe_clock import UniverseClock
-from universe.navigation.flight import FlightState, add, angles, arrival_radius, scale, subtract
+from universe.navigation.flight import FlightState, add, angles, approach_duration, arrival_radius, scale, subtract
 from universe.navigation.radar import RadarFrame, local_radar_range
 from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
@@ -33,7 +33,7 @@ from universe.rendering.geometry import ring_node, sphere_node
 from universe.rendering.minor_field import MinorField
 from universe.rendering.galaxy_field import GalaxyField
 from universe.rendering.procedural import procedural_surface
-from universe.rendering.scene_math import ViewState, local_direction, marker_radius, relative_units, unit_direction
+from universe.rendering.scene_math import ViewState, local_direction, marker_radius, pixel_radius_ratio, projected_sphere, relative_units, unit_direction
 from universe.rendering.texture_catalog import (
     TextureSource, asset_source, recorded_source, texture_directory, valid_texture,
 )
@@ -1016,6 +1016,11 @@ class SolarSystemViewer(ShowBase):
             return LIGHT_YEAR_M*.05
         return 0.0
 
+    def _smooth_approach(self) -> bool:
+        return self.flight_target in PHYSICAL_BODIES or self.flight_target in (
+            "minor-object", "catalog-star", "model-star",
+        )
+
     def _target_name(self) -> str:
         if self.flight_target == "catalog-star":
             return self.star_catalog.stars[self.stellar_target_index].name
@@ -1276,6 +1281,10 @@ class SolarSystemViewer(ShowBase):
         center, distance = self._marker_center(center, camera)
         if distance < 0.06:
             return
+        if self.flight_target == "minor-object" and self.minor_target_index in self.minor_field.detailed_indices:
+            self.waypoint_label.setText(self._target_name())
+            self._project_label(self.waypoint_label, center)
+            return
         if self.flight_target in ("minor-object", "catalog-star", "model-star"):
             true_distance = hypot(*subtract(self._target_position(positions),
                                             add(origin, scale(camera, meters_per_unit))))
@@ -1337,13 +1346,16 @@ class SolarSystemViewer(ShowBase):
             eta = "stationary"
         else:
             try:
-                eta = duration_label(flight.speed.travel_time_seconds(remaining))
+                eta = duration_label(approach_duration(distance, self._stop_radius(), flight.speed.meters_per_second)
+                                     if flight.autopilot and self._smooth_approach()
+                                     else flight.speed.travel_time_seconds(remaining))
             except ValueError:
                 eta = "outside numerical range"
         if flight.arrived:
             status = "ARRIVED / TARGET HOLD"
         elif flight.autopilot:
-            status = "AUTOPILOT"
+            status = ("AUTOPILOT / APPROACH BRAKING" if self._smooth_approach() and
+                      sample.elapsed_seconds > 0 and actual < selected_speed*.995 else "AUTOPILOT")
         elif flight.cruise:
             status = "CRUISE"
         elif actual > 0:
@@ -1394,6 +1406,7 @@ class SolarSystemViewer(ShowBase):
             f"  ({sun_distance / LIGHT_YEAR_M:.5g} ly)\n"
             f"{region}\n"
             f"{target_detail}\n"
+            f"Small bodies: {self._minor_status()}\n"
             f"Stars: {len(self.star_catalog):,} catalogue | {len(self.galaxy_model):,} model (T)"
         )
         self.help_text.setText(
@@ -1408,7 +1421,8 @@ class SolarSystemViewer(ShowBase):
             return "hidden (H)"
         if not self.view.markers:
             return "simulated, true angular size (M)"
-        return "simulated point markers (M/H)"
+        return (f"{len(self.minor_field.detailed_indices)} nearby 3D bodies | visual assist (M/H)"
+                if self.flight is not None else "simulated point markers (M/H)")
 
     def update(self, task):
         sample = self.universe_clock.sample()
@@ -1464,7 +1478,7 @@ class SolarSystemViewer(ShowBase):
                 if "s" in self.held:
                     self.zoom(5.5 ** dt)
             moved_m = flight.advance(sample.elapsed_seconds, self._target_position(positions),
-                                     self._stop_radius(), manual)
+                                     self._stop_radius(), manual, smooth_approach=self._smooth_approach())
             origin = flight.position_m
             camera = (0.0, 0.0, 0.0)
             nearest_major = min(hypot(*subtract(center, origin)) for center in positions.values())
@@ -1497,6 +1511,7 @@ class SolarSystemViewer(ShowBase):
             self.minor_positions_m, positions["sun"], origin, meters_per_unit, camera,
             orientation_days, self.minor_visible and not is_interstellar and not self.galaxy_overview,
             self.view.markers, self.minor_target_index,
+            self.flight.direction if self.flight is not None and not self.galaxy_overview else None,
         )
         self.galaxy_field.update(self.star_positions_m, self.galaxy_positions_m,
                                  origin, meters_per_unit, camera, self.galaxy_overview,
@@ -1540,23 +1555,27 @@ class SolarSystemViewer(ShowBase):
             marker = self.markers[key]
             label = self.labels[key]
 
-            too_far = camera_distance - radius > 95000
-            visible_marker = self.view.markers and radius < marker_radius(camera_distance)
-            if visible_marker:
-                body.hide()
-                marker_center, marker_distance = self._marker_center(center, camera)
-                marker.setPos(*marker_center)
-                marker.setScale(marker_radius(marker_distance))
-                marker.show()
-                self._project_label(label, marker_center)
-                continue
+            if self.flight is None:
+                visible_marker = self.view.markers and radius < marker_radius(camera_distance)
+                if visible_marker:
+                    body.hide()
+                    marker_center, marker_distance = self._marker_center(center, camera)
+                    marker.setPos(*marker_center)
+                    marker.setScale(marker_radius(marker_distance))
+                    marker.show()
+                    self._project_label(label, marker_center)
+                    continue
             marker.hide()
             label.hide()
-            if too_far:
-                body.hide()
-                continue
-            body.setPos(*center)
-            body.setScale(radius)
+            height = self.win.getYSize() if self.win is not None else 800
+            floor_ratio = pixel_radius_ratio(2.0, self.camLens.getFov()[1], height) if self.view.markers else 0.0
+            projected_center, projected_radius, ratio = projected_sphere(
+                center, camera, radius, floor_ratio if self.flight is not None else 0.0,
+            )
+            if self.flight is not None and ratio < .035:
+                self._project_label(label, projected_center)
+            body.setPos(*projected_center)
+            body.setScale(projected_radius)
             basis = physical.rotation.basis(orientation_days)
             rotation = Quat()
             rotation.setFromMatrix(Mat3(*(value for axis in basis for value in axis)))

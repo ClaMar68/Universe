@@ -55,7 +55,7 @@ class MinorPopulationTests(TestCase):
         self.assertEqual(self.model.spec(outer).key, "oort-cloud")
 
     def test_sizes_and_population_count(self):
-        self.assertEqual(len(MinorPopulation()), 14400)
+        self.assertEqual(len(MinorPopulation()), 15000)
         for spec in POPULATIONS:
             sizes = self.model.radius[self.model.groups[spec.key]] / 1000
             self.assertGreaterEqual(sizes.min(), spec.radius_km[0])
@@ -75,3 +75,31 @@ class MinorGeometryTests(TestCase):
             radii.append(reader.getData3f().length())
         self.assertGreater(max(radii)-min(radii), .3)
         self.assertTrue(all(.35 < radius < 1.3 for radius in radii))
+
+
+@skipUnless(find_spec("panda3d"), "Panda3D unavailable")
+class CometDetailTests(TestCase):
+    def test_local_kuiper_details_are_visible_and_fade_with_range(self):
+        from universe.rendering.minor_field import local_detail_floors
+        model = MinorPopulation(count_scale=.01)
+        offsets = np.full((len(model),3), 10000*ASTRONOMICAL_UNIT_M)
+        bounds = model.groups["kuiper-belt"]
+        offsets[bounds.start] = (.2*ASTRONOMICAL_UNIT_M,0,0)
+        offsets[bounds.start+1] = (2.*ASTRONOMICAL_UNIT_M,0,0)
+        offsets[bounds.start+2] = (6.*ASTRONOMICAL_UNIT_M,0,0)
+        offsets[bounds.start+3] = (-.2*ASTRONOMICAL_UNIT_M,0,0)
+        floors = local_detail_floors(model, offsets, np.linalg.norm(offsets,axis=1),40,(1,0,0))
+        self.assertGreater(floors[bounds.start], .006)
+        self.assertGreater(floors[bounds.start], floors[bounds.start+1])
+        self.assertEqual(floors[bounds.start+2], 0)
+        self.assertEqual(floors[bounds.start+3], 0)
+
+    def test_comets_have_eccentric_orbits_and_tails_only_near_sun(self):
+        from universe.rendering.minor_field import comet_activity, dust_tail_node
+        model = MinorPopulation(count_scale=.1)
+        bounds = model.groups["comets"]
+        self.assertTrue(np.all(model.e[bounds] > .3))
+        self.assertTrue(np.all(model.a[bounds]*(1-model.e[bounds]) < 4.1))
+        self.assertGreater(comet_activity(1), 0)
+        self.assertEqual(comet_activity(40), 0)
+        self.assertGreater(dust_tail_node("test").getGeom(0).getPrimitive(0).getNumPrimitives(), 0)

@@ -29,6 +29,8 @@ POPULATIONS = (
                    (1, 80), (0.31, 0.37, 0.43, 1), 1.2),
     PopulationSpec("oort-cloud", "Oort cloud nucleus", "OC", 5000, (5000, 100000),
                    (0.5, 15), (0.43, 0.46, 0.52, 1), 1.3),
+    PopulationSpec("comets", "Eccentric comet nucleus", "CM", 600, (0.7, 50),
+                   (0.3, 12), (0.64, 0.72, 0.78, 1), 1.8),
 )
 
 CONVERT = np.array([ecliptic_to_equatorial(axis) for axis in
@@ -47,7 +49,13 @@ class MinorPopulation:
             self.groups[spec.key] = slice(start, start + n)
             start += n
             lo, hi = spec.radial_au
-            if spec.key == "scattered-disk":
+            if spec.key == "comets":
+                q = rng.uniform(.7, 4.0, n)
+                Q = np.exp(rng.uniform(np.log(8), np.log(50), n))
+                a = (q + Q)/2
+                e = (Q-q)/(Q+q)
+                inc = np.deg2rad(np.clip(np.abs(rng.normal(12, 12, n)), 0, 70))
+            elif spec.key == "scattered-disk":
                 q = rng.uniform(30, 48, n)
                 Q = np.exp(rng.uniform(np.log(65), np.log(1000), n))
                 a = (q + Q) / 2
@@ -86,8 +94,8 @@ class MinorPopulation:
 
     def positions_m(self, tdb_days: float) -> np.ndarray:
         mean = (self.phase + self.motion * tdb_days + np.pi) % (2*np.pi) - np.pi
-        E = mean + self.e * np.sin(mean)
-        for _ in range(10):
+        E = np.where(self.e < .8, mean + self.e*np.sin(mean), np.where(mean >= 0, np.pi, -np.pi))
+        for _ in range(15):
             E -= (E - self.e*np.sin(E) - mean) / (1 - self.e*np.cos(E))
         x = self.a * (np.cos(E)-self.e)
         y = self.a * self.sqrt_one_minus_e2 * np.sin(E)

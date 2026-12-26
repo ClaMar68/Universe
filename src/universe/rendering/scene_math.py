@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from math import cos, hypot, isfinite, radians, sin
+from math import cos, hypot, isfinite, radians, sin, tan
 
 from universe.core.celestial_object import Vector3
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M
@@ -73,3 +73,16 @@ class ViewState:
 
 def marker_radius(camera_distance_units: float) -> float:
     return max(0.0, camera_distance_units * 0.0032)
+
+
+def pixel_radius_ratio(diameter_pixels: float, vertical_fov_deg: float, viewport_height: int) -> float:
+    return diameter_pixels * tan(radians(vertical_fov_deg) / 2) / max(1, viewport_height)
+
+
+def projected_sphere(center, camera, radius, floor_ratio=0.0, max_distance=6000.0):
+    offset = tuple(a-b for a, b in zip(center, camera, strict=True))
+    distance = hypot(*offset)
+    factor = min(1.0, max_distance / max(distance, 1e-12))
+    projected_center = tuple(a+b*factor for a, b in zip(camera, offset, strict=True))
+    display_radius = hypot(radius, floor_ratio*distance)*factor
+    return projected_center, display_radius, radius/max(distance, 1e-12)

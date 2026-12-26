@@ -19,7 +19,13 @@ Very near/inside a body, the orbit camera's safety minimum distance applies.
 
 In flight, the camera is the scene origin. Scale depends on the distance
 to the nearest modelled body; source positions remain independent of
-render scale. Distant small-body markers may be placed on the camera
+render scale. Flight uses one continuous 3D sphere for every planet, with
+its render radius and center distance scaled by the same factor when needed
+to fit the viewing range. Their ratio preserves physical angular size. A
+smooth two-pixel visibility aid is added in quadrature when markers are
+enabled, and the same effective scaling applies to Saturn’s rings. There is
+no abrupt model/marker replacement in flight. Distant small-body markers
+may be placed on the camera
 direction at a finite render depth, without modifying their real position
 or range. Marker exaggeration is clearly designated and may be disabled.
 
@@ -30,14 +36,19 @@ F7–F12 provide direct 0.1, 0.3, 1, 3, 1,000 and 100,000 c presets.
 The default flight speed is 1 c, but the ship is stationary until a flight
 direction or cruise/autopilot command is active. The actual displayed
 relative travel speed is based on the commanded position change divided
-by elapsed real time; it can be below the selected speed in the final
-arrival frame. The distance counter accumulates only commanded flight
+by elapsed real time; it can be below the selected speed throughout the
+final approach. The distance counter accumulates only commanded flight
 movement, not the motion of the body while holding position relative to it.
 The approach progress is an estimate based on remaining distance versus
 the initial destination separation and can change with target motion. The
 autopilot steers towards the current destination, caps its per-frame
 movement to the remaining distance and holds its arrival offset relative
-to the moving target. Its ETA is an estimate based on current separation.
+to the moving target. For physical destinations it begins an illustrative
+kinematic braking zone within 128 arrival radii. The selected speed remains
+the cap; the additional distance-dependent cap has a 1.15-second time
+constant. Movement is integrated across both regimes over elapsed seconds,
+and the ETA includes the final approach. Manual and cruise motion do not
+use this braking. Universe time is not altered.
 Manual flight or the Space key cancel the autopilot/hold.
 
 ## Input and Windows startup
@@ -94,6 +105,7 @@ These are navigational coordinates, not individually discovered objects.
 Sources:
 - https://science.nasa.gov/mission/dawn/faq/
 - https://science.nasa.gov/solar-system/kuiper-belt/facts/
+- https://science.nasa.gov/solar-system/comets/
 - https://science.nasa.gov/solar-system/oort-cloud/facts/
 
 The renderer no longer shows schematic ecliptic boundary circles and
@@ -111,14 +123,19 @@ synthetic objects, not physical sizes or brightness. The asteroid belt
 and Kuiper belt are inclined disk distributions, the scattered population
 has more eccentric orbits, and the Oort sample has isotropic orbital
 planes. The Oort cloud remains a hypothesis, not a mapped region.
-At small angular separation, a true-position, nominal-size, irregular
-3D body replaces the marker. Local illumination and procedural surfaces
+In flight, up to 32 nearby irregular 3D bodies replace their point markers;
+optional visual amplification fades with camera distance. Actual positions,
+nominal dimensions and navigation distances remain unchanged. The additional
+600 eccentric simulated comet nuclei can show illustrative dust tails
+pointing away from the Sun when within 4 AU. This is not a physical
+outgassing model. Local illumination and procedural surfaces
 are illustrative; cold bodies have no fabricated tails. Near the outer
 cloud, exposure is schematic, not photometry. N selects the nearest
 simulated object in the current selected region; if no region is selected
 it chooses the nearest sample across the populations. The existing
 autopilot then pursues that object's moving position.
-H toggles the synthetic population; M toggles distant location markers.
+H toggles the synthetic population; M toggles the enlarged location
+markers and nearby visual amplification.
 Saturn's physical ring geometry is unaffected.
 
 The local flight radar uses a fixed barycentric origin and plane along the

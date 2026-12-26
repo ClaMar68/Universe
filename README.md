@@ -47,9 +47,11 @@ A Git exit code of zero means the update succeeded. The viewer prints a
 ready message after the first scene update.
 
 The viewer opens with a solar-system overview. Distances use linear scaling
-in an ICRS-aligned, target-relative coordinate frame. Small bodies are shown
-as explicitly marked, enlarged indicators; at close range the spheres have
-their measured mean radii. Press M to disable the exaggerated markers.
+in an ICRS-aligned, target-relative coordinate frame. In flight, planets are continuously rendered as 3D spheres with angular
+sizes calculated from their physical radii and current camera distance.
+Saturn’s rings scale with Saturn. There is no distance-triggered swap from
+a fixed-size point to a planet. M toggles visibility aids, including a smooth
+minimum apparent diameter of about two pixels for distant planets.
 
 ### Navigation
 
@@ -74,7 +76,11 @@ with 0–9 or F1–F6, press B to set a speed in multiples of c (for example
 3, 100000, or 0.00001), then G to engage autopilot. The autopilot pursues
 the destination's current position and stops at a viewing distance or the
 selected region waypoint. It holds that relative position on arrival.
-The astronomical epoch continues at UTC in real time regardless of speed.
+For physical destinations the autopilot smoothly reduces speed on the final
+approach, so the body remains visible while it grows rather than jumping
+directly into the foreground. The selected speed is the upper limit; manual
+flight and cruise still move at the selected speed. The astronomical epoch
+continues at UTC in real time regardless of speed.
 
 | Control | Action |
 | --- | --- |
@@ -106,7 +112,7 @@ The astronomical epoch continues at UTC in real time regardless of speed.
 | Home | Explicitly return to solar-system overview |
 | H | Toggle the illustrative small-body populations |
 | N | Select nearest simulated small body (within selected region if any); G flies to it |
-| M | Toggle enlarged navigation markers |
+| M | Toggle visibility aids (minimum-size planet disks and enlarged small bodies) |
 | L | Toggle marker labels |
 | P | Open/close the original source image of the selected body |
 | V | Switch Venus between illustrative clouds and measured radar surface |
@@ -130,7 +136,7 @@ remain. Saturn's physical rings remain visible.
 
 ### Illustrative minor-body populations
 
-Four distinct, deterministic synthetic populations supplement the measured
+Five distinct, deterministic synthetic populations supplement the measured
 planetary model. They are illustrative samples, not a catalog of observed
 asteroids or comets, nor measured population counts or densities.
 
@@ -140,6 +146,7 @@ asteroids or comets, nor measured population counts or densities.
 | Kuiper belt | 5,200 | Thick disk of icy bodies, 30–50 AU |
 | Scattered disk | 1,200 | Eccentric and inclined trans-Neptunian orbits, 30–1,000 AU |
 | Oort cloud | 5,000 | Hypothesized, roughly isotropic icy population, 5,000–100,000 AU |
+| Eccentric comet nuclei | 600 | Simulated eccentric orbits returning from the outer system toward the Sun |
 
 Each model object has a repeatable orbital phase, inclination,
 eccentricity, nominal size and spin period. Positions update from the
@@ -147,9 +154,11 @@ absolute astronomical epoch using independent Kepler orbits, not the
 ship's speed. There are no mutual gravitational interactions, measured
 orbital elements, exact resonances or physical comet outgassing in this
 illustrative model. Distant point markers are intentionally enlarged and
-subsampled at some viewing distances. Press M to hide those markers
-and retain only bodies large enough to resolve at their actual angular
-size; the scene may then look almost empty. H hides or restores the
+subsampled at some viewing distances. In flight, up to 32 nearer bodies
+are rendered as irregular 3D nuclei, with smoothly fading visual enlargement
+to make sparse populations visible. Their locations and navigation distances
+are unchanged. Press M to disable these visibility aids and retain true
+angular sizes; the scene may then look almost empty. H hides or restores the
 entire simulated small-body population. The Oort population's distant
 point indicators appear only when approaching or zooming toward the cloud.
 
@@ -157,10 +166,12 @@ To inspect a modeled object, select a region (F2–F6), select a travel
 speed and press G to reach the original region waypoint. Then press N
 (or click Nearest small body) and G again. The new destination is
 explicitly marked simulated. At close range the renderer draws an
-irregular shaded rock or ice nucleus at its modeled radius. Cold
-outer-system bodies do not have artificial luminous comet tails.
-The shader uses illustrative virtual-camera exposure so the shape
-remains visible even far from the Sun.
+irregular shaded rock or ice nucleus. The added eccentric comet model
+includes an illustrative activity and dust-tail approximation inside 4 AU;
+tails point generally away from the Sun. Cold outer-system bodies do not
+have artificial luminous comet tails. The shader uses illustrative
+virtual-camera exposure so the shape remains visible even far from the Sun.
+All 15,000 objects are generated samples, not observed individual objects.
 
 Region waypoints remain navigational coordinates. Pluto retains its
 independent astronomical model. Saturn's actual rings and all planetary
@@ -168,6 +179,7 @@ maps remain unchanged. Real minor-body and comet catalogue entries are a future 
 The Milky Way extension provides the surrounding stellar field separately.
 
 Scientific context:
+- https://science.nasa.gov/solar-system/comets/
 - https://science.nasa.gov/solar-system/asteroids/facts/
 - https://science.nasa.gov/solar-system/kuiper-belt/facts/
 - https://science.nasa.gov/solar-system/oort-cloud/facts/

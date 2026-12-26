@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from math import asin, atan2, cos, degrees, hypot, isfinite, radians, sin
+from math import asin, atan2, cos, degrees, exp, hypot, isfinite, log, radians, sin
 
 from universe.core.celestial_object import Vector3
 from universe.navigation.travel import NavigationSpeed
@@ -38,6 +38,42 @@ def angles(direction: Vector3) -> tuple[float, float]:
 
 def arrival_radius(body: str, radius_m: float) -> float:
     return radius_m * (7.5 if body == "saturn" else 4.2)
+
+
+APPROACH_WINDOW_FACTOR = 128.0
+APPROACH_TIME_CONSTANT_SECONDS = 1.15
+
+
+def approach_step(distance_m, stop_radius_m, speed_m_s, elapsed_seconds):
+    remaining = max(0.0, distance_m-stop_radius_m)
+    if stop_radius_m <= 0 or speed_m_s <= 0 or remaining == 0:
+        return min(remaining, speed_m_s*elapsed_seconds)
+    free = min(speed_m_s*elapsed_seconds, max(0.0, distance_m-stop_radius_m*APPROACH_WINDOW_FACTOR))
+    distance = distance_m-free
+    elapsed = max(0.0, elapsed_seconds-free/speed_m_s)
+    switch = max(stop_radius_m, speed_m_s*APPROACH_TIME_CONSTANT_SECONDS)
+    linear = min(speed_m_s*elapsed, max(0.0, distance-switch))
+    distance -= linear
+    elapsed = max(0.0, elapsed-linear/speed_m_s)
+    distance = max(stop_radius_m, distance*exp(-elapsed/APPROACH_TIME_CONSTANT_SECONDS))
+    return min(remaining, max(0.0, distance_m-distance))
+
+
+def approach_duration(distance_m, stop_radius_m, speed_m_s):
+    remaining = max(0.0, distance_m-stop_radius_m)
+    if remaining == 0:
+        return 0.0
+    if speed_m_s <= 0:
+        raise ValueError("Stationary")
+    if stop_radius_m <= 0:
+        return remaining/speed_m_s
+    window = stop_radius_m*APPROACH_WINDOW_FACTOR
+    free = max(0.0, distance_m-window)
+    distance = distance_m-free
+    switch = max(stop_radius_m, speed_m_s*APPROACH_TIME_CONSTANT_SECONDS)
+    linear = max(0.0, distance-switch)
+    distance -= linear
+    return (free+linear)/speed_m_s + APPROACH_TIME_CONSTANT_SECONDS*log(distance/stop_radius_m)
 
 
 @dataclass(slots=True)
@@ -120,6 +156,7 @@ class FlightState:
         target_m: Vector3,
         stop_radius_m: float,
         manual: Vector3 = (0.0, 0.0, 0.0),
+        smooth_approach: bool = False,
     ) -> float:
         if not isfinite(stop_radius_m) or stop_radius_m < 0:
             raise ValueError("Invalid stop radius")
@@ -134,7 +171,8 @@ class FlightState:
             remaining = self.remaining_m(target_m, stop_radius_m)
             if self.route_initial_remaining_m is None:
                 self.route_initial_remaining_m = remaining
-            distance = min(distance_budget, remaining)
+            distance = (approach_step(hypot(*offset), stop_radius_m, self.speed.meters_per_second, elapsed_seconds)
+                        if smooth_approach else min(distance_budget, remaining))
             moved = self._move(offset, distance) if distance > 0 else 0.0
             if distance >= remaining:
                 self.autopilot = False

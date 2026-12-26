@@ -180,3 +180,43 @@ class FlightInstrumentationTests(TestCase):
 
         frame = RadarFrame.at((0, 0, 0), (0, 0, 1), 10000)
         self.assertEqual(frame.coordinates((0, 0, 5000)), (0, 0.5, 0))
+
+
+class SmoothArrivalTests(TestCase):
+    def test_very_fast_flight_cannot_skip_visible_saturn_approach(self):
+        from universe.navigation.flight import approach_duration, arrival_radius
+        from universe.astronomy.physical import PHYSICAL_BODIES
+        radius = PHYSICAL_BODIES["saturn"].radius_m.value
+        stop = arrival_radius("saturn", radius)
+        start = stop*10000
+        flight = FlightState((start,0,0))
+        flight.set_speed(100000)
+        flight.start_autopilot()
+        flight.advance(1/60, (0,0,0), stop, smooth_approach=True)
+        self.assertFalse(flight.arrived)
+        self.assertGreater(hypot(*flight.position_m), stop*100)
+        duration = approach_duration(hypot(*flight.position_m), stop, flight.speed.meters_per_second)
+        self.assertGreater(duration, 4)
+        angles = []
+        for _ in range(600):
+            flight.advance(1/60, (0,0,0), stop, smooth_approach=True)
+            if hypot(*flight.position_m) <= stop*128:
+                angles.append(radius/hypot(*flight.position_m))
+            if flight.arrived:
+                break
+        self.assertTrue(flight.arrived)
+        self.assertGreater(len(angles), 200)
+        self.assertLess(max(b/a for a,b in zip(angles,angles[1:])),1.02)
+        self.assertAlmostEqual(hypot(*flight.position_m),stop,places=2)
+
+    def test_approach_integrates_real_elapsed_time(self):
+        from universe.navigation.flight import approach_step, approach_duration
+        initial, stop, speed = 100000., 1000., 1e8
+        whole = approach_step(initial,stop,speed,1)
+        distance = initial
+        for _ in range(60):
+            distance -= approach_step(distance,stop,speed,1/60)
+        self.assertAlmostEqual(initial-whole,distance,places=7)
+        self.assertAlmostEqual(approach_step(initial,stop,speed,approach_duration(initial,stop,speed)+.01),
+                               initial-stop, places=5)
+        self.assertEqual(approach_step(initial,stop,20.,1),20.)

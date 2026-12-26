@@ -154,3 +154,35 @@ class PandaGeometryTests(TestCase):
         self.assertEqual(texture.getYSize(), 256)
         self.assertTrue(texture.hasRamImage())
         self.assertIsNotNone(body_shader())
+
+
+class FlightProjectionTests(TestCase):
+    def test_distant_projection_preserves_angular_radius_and_direction(self):
+        from universe.rendering.scene_math import projected_sphere
+        center, radius, ratio = projected_sphere((1e9,2e9,3e9), (0,0,0), 1e5)
+        self.assertAlmostEqual(hypot(*center), 6000)
+        self.assertAlmostEqual(radius/hypot(*center), ratio, places=14)
+        np.testing.assert_allclose(np.asarray(center)/hypot(*center),
+                                   np.array([1,2,3])/np.sqrt(14))
+
+    def test_saturn_apparent_disk_grows_continuously_with_approach(self):
+        from universe.rendering.scene_math import pixel_radius_ratio, projected_sphere
+        radius_m = PHYSICAL_BODIES["saturn"].radius_m.value
+        floor = pixel_radius_ratio(2, 40, 800)
+        real_angles, display_angles = [], []
+        for distance in np.geomspace(2e13,7.5*radius_m,100):
+            for meters_per_unit in (1e3,1e9,1e12):
+                center, radius, ratio = projected_sphere(
+                    (distance/meters_per_unit,0,0), (0,0,0), radius_m/meters_per_unit, floor)
+                self.assertAlmostEqual(radius/hypot(*center), hypot(radius_m/distance,floor), places=11)
+            real_angles.append(ratio)
+            display_angles.append(radius/hypot(*center))
+        self.assertTrue(np.all(np.diff(display_angles)>0))
+        self.assertGreater(display_angles[-1], display_angles[0]*100)
+        self.assertLess(display_angles[-1]/real_angles[-1], 1.0001)
+
+    def test_pixel_assist_can_be_disabled(self):
+        from universe.rendering.scene_math import projected_sphere
+        center, sphere_radius, ratio = projected_sphere((1e8,0,0), (0,0,0), 10, 0)
+        self.assertAlmostEqual(sphere_radius/hypot(*center), 1e-7)
+        self.assertAlmostEqual(ratio, 1e-7)
