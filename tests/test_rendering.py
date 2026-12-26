@@ -11,7 +11,9 @@ from universe.core.celestial_object import DataQuality
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M
 from universe.rendering.procedural import procedural_surface
 from universe.rendering.scene_math import ViewState, local_direction, relative_units
-from universe.rendering.texture_catalog import TEXTURE_SOURCES, record_source, recorded_source
+from universe.rendering.texture_catalog import (
+    TEXTURE_SOURCES, asset_source, record_source, recorded_source, valid_texture,
+)
 
 
 class PhysicalPropertiesTests(TestCase):
@@ -85,6 +87,17 @@ class TextureTests(TestCase):
         np.testing.assert_array_equal(first, procedural_surface("jupiter", 128, 64))
         self.assertFalse(np.array_equal(first, procedural_surface("saturn", 128, 64)))
 
+    def test_observation_types_are_kept_separate(self):
+        for body in ("earth", "moon", "mercury", "mars", "jupiter"):
+            self.assertEqual(asset_source(body).kind, "map")
+        for body in ("venus", "saturn", "uranus", "neptune"):
+            self.assertIsNone(asset_source(body))
+            self.assertEqual(asset_source(body, "photo").kind, "photo")
+        self.assertEqual(asset_source("venus", "radar").kind, "radar")
+        self.assertEqual(asset_source("mercury").longitude_offset, 0.5)
+        self.assertEqual(len({source.filename for source in TEXTURE_SOURCES}), len(TEXTURE_SOURCES))
+        self.assertTrue(all(source.url.startswith("https://") for source in TEXTURE_SOURCES))
+
     def test_download_metadata_detects_changed_asset(self):
         source = TEXTURE_SOURCES[0]
         with TemporaryDirectory() as tmp:
@@ -99,6 +112,18 @@ class TextureTests(TestCase):
 
 @skipUnless(find_spec("panda3d"), "Panda3D unavailable")
 class PandaGeometryTests(TestCase):
+    def test_map_and_photo_validation(self):
+        from panda3d.core import Filename, PNMImage
+
+        with TemporaryDirectory() as tmp:
+            map_path = Path(tmp) / "map.png"
+            photo_path = Path(tmp) / "photo.png"
+            self.assertTrue(PNMImage(512, 256).write(Filename.fromOsSpecific(str(map_path))))
+            self.assertTrue(PNMImage(512, 512).write(Filename.fromOsSpecific(str(photo_path))))
+            self.assertTrue(valid_texture(map_path))
+            self.assertFalse(valid_texture(photo_path))
+            self.assertTrue(valid_texture(photo_path, photo=True))
+
     def test_sphere_geometry(self):
         from universe.rendering.geometry import sphere_node
 

@@ -46,21 +46,37 @@ their measured mean radii. Press M to disable the exaggerated markers.
 | Home | Return to overview |
 | M | Toggle enlarged markers |
 | L | Toggle marker labels |
+| P | Open/close the original source image of the focused body |
+| V | Switch Venus between illustrative clouds and measured radar surface |
 | Esc | Exit |
 
-To load NASA's observational Earth and Moon maps, optionally run this from
-the project directory before starting the viewer:
+To download the observational maps and reference photographs from NASA, JPL
+and ESA/Hubble, run this from the project directory before starting the viewer:
 
 ```powershell
 .\.venv\Scripts\python.exe -m universe --download-textures
 ```
 
-The command downloads only the two maps from their known NASA URLs into
-the git-ignored `data/textures/` directory and records their source and
-SHA-256 digest. The renderer never downloads automatically. If a map is
-missing, an explicitly labelled procedural surface is shown. Other bodies
-currently use procedural surfaces. The NASA mosaics are static historical
-images, not images of today's weather or cloud patterns.
+| Body | 3D surface | Original source image (P) |
+| --- | --- | --- |
+| Mercury | MESSENGER enhanced-color map | Global mosaic |
+| Venus | Illustrative clouds; V switches to Magellan/Venera/Pioneer radar map | Mariner 10 cloud photo |
+| Earth | NASA Blue Marble | Global mosaic |
+| Mars | Viking/USGS map | Global mosaic |
+| Jupiter | Hubble OPAL 2015 cloud map | Global mosaic |
+| Saturn | Illustrative clouds/rings | Hubble OPAL 2023 photo |
+| Uranus | Illustrative clouds | Hubble OPAL 2021 photo |
+| Neptune | Illustrative clouds | Hubble OPAL 2021 photo |
+| Moon | NASA LRO color map | Global mosaic |
+| Sun | Illustrative | Not yet available |
+
+The files are cached in the git-ignored `data/textures/` directory and their
+source URL, SHA-256 digest and credit are recorded. Existing downloads are
+preserved. The renderer never downloads automatically. Missing maps use
+explicitly labelled procedural textures. A single telescope photograph is
+not a global map and is shown separately rather than stretched over a sphere.
+Maps are processed historical observations, not live planetary weather,
+and geographic alignment is approximate.
 
 ## Tests
 
@@ -76,7 +92,7 @@ images, not images of today's weather or cloud patterns.
 - Navigation speed and travel-time primitives independent of astronomical time.
 - Explicit source and data-quality metadata.
 - JPL/NASA mean radii and masses, secular IAU spin model, target-relative 3D drawing,
-  solar illumination, illustrative rings/atmospheric rim, and Earth/Moon map import.
+  solar illumination, illustrative rings/atmospheric rim, and observational map/photo import.
 
 Unrestricted user-controlled flight, high-precision ephemerides/orientations,
 terrain, physical atmospheric scattering, complete observed planet maps,

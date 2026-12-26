@@ -1,5 +1,6 @@
 from math import hypot
 
+from direct.gui.OnscreenImage import OnscreenImage
 from direct.gui.OnscreenText import OnscreenText
 from direct.showbase.ShowBase import ShowBase
 from direct.task import Task
@@ -15,7 +16,9 @@ from universe.navigation.travel import ASTRONOMICAL_UNIT_M
 from universe.rendering.geometry import ring_node, sphere_node
 from universe.rendering.procedural import procedural_surface
 from universe.rendering.scene_math import ViewState, local_direction, marker_radius, relative_units, unit_direction
-from universe.rendering.texture_catalog import TEXTURE_SOURCES, texture_directory, valid_texture
+from universe.rendering.texture_catalog import (
+    TextureSource, asset_source, recorded_source, texture_directory, valid_texture,
+)
 
 KEY_TARGETS = {
     "0": "sun", "1": "mercury", "2": "venus", "3": "earth", "4": "mars",
@@ -49,6 +52,7 @@ uniform sampler2D p3d_Texture0;
 uniform vec3 sunlight;
 uniform vec3 atmosphere;
 uniform float emissive;
+uniform float longitude_offset;
 in vec3 local_normal;
 in vec3 view_normal;
 in vec3 view_position;
@@ -58,7 +62,7 @@ void main() {
     float daylight = max(dot(normalize(local_normal), normalize(sunlight)), 0.0);
     float lighting = mix(0.13 + 0.87 * daylight, 1.0, emissive);
     float rim = pow(1.0 - max(dot(normalize(view_normal), normalize(-view_position)), 0.0), 3.0);
-    vec3 surface = texture(p3d_Texture0, uv).rgb * lighting;
+    vec3 surface = texture(p3d_Texture0, uv + vec2(longitude_offset, 0.0)).rgb * lighting;
     surface += atmosphere * rim * (0.25 + 0.75 * daylight);
     fragColor = vec4(clamp(surface, 0.0, 1.0), 1.0);
 }
@@ -87,23 +91,29 @@ def configure_texture(texture: Texture) -> Texture:
     return texture
 
 
-def surface_texture(body: str) -> tuple[Texture, str]:
-    for source in TEXTURE_SOURCES:
-        if source.body == body:
-            path = texture_directory() / source.filename
-            if valid_texture(path):
-                texture = TexturePool.loadTexture(Filename.fromOsSpecific(str(path)))
-                if texture is not None:
-                    return configure_texture(texture), source_description(source, path)
-    return procedural_texture(body), "Procedural / illustrative"
+def load_asset(source: TextureSource) -> Texture | None:
+    path = texture_directory() / source.filename
+    if valid_texture(path, photo=source.kind == "photo"):
+        return TexturePool.loadTexture(Filename.fromOsSpecific(str(path)))
+    return None
 
 
-def source_description(source, path) -> str:
-    from universe.rendering.texture_catalog import recorded_source
-
-    if recorded_source(source, path):
+def source_description(source: TextureSource) -> str:
+    if recorded_source(source, texture_directory() / source.filename):
         return source.provenance.source
     return "Local image / source unverified"
+
+
+def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
+    source = asset_source(body, kind)
+    if source is not None:
+        texture = load_asset(source)
+        if texture is not None:
+            offset = source.longitude_offset if recorded_source(
+                source, texture_directory() / source.filename
+            ) else 0.0
+            return configure_texture(texture), source_description(source), offset
+    return procedural_texture(body), "Procedural / illustrative", 0.0
 
 
 class SolarSystemViewer(ShowBase):
@@ -127,6 +137,9 @@ class SolarSystemViewer(ShowBase):
         self.markers = {}
         self.labels = {}
         self.surface_sources = {}
+        self.venus_radar = False
+        self.reference_image = None
+        self.reference_caption = None
         self._create_scene()
         self._create_hud()
         self._bind_controls()
@@ -141,11 +154,12 @@ class SolarSystemViewer(ShowBase):
             body = mesh.copyTo(self.render)
             body.setName(key)
             body.setShader(shader)
-            texture, description = surface_texture(key)
+            texture, description, offset = surface_texture(key)
             body.setTexture(texture)
             body.setShaderInput("sunlight", Vec3(0, 0, 1))
             body.setShaderInput("atmosphere", Vec3(*physical.atmosphere_color))
             body.setShaderInput("emissive", float(key == "sun"))
+            body.setShaderInput("longitude_offset", offset)
             self.bodies[key] = body
             self.surface_sources[key] = description
             marker = marker_mesh.copyTo(self.render)
@@ -185,9 +199,9 @@ class SolarSystemViewer(ShowBase):
             align=TextNode.ARight, fg=(0.76, 0.86, 0.99, 1),
         )
         self.help_text = OnscreenText(
-            text="Arrows: orbit   |   Wheel / W,S: zoom   |   Home: solar system   |   "
-                 "M: markers   |   L: labels   |   Esc: exit",
-            parent=self.a2dBottomLeft, pos=(0.055, 0.065), scale=0.034,
+            text="Arrows: orbit  |  Wheel / W,S: zoom  |  Home: overview  |  M: markers  |  L: labels\n"
+                 "P: original image  |  V: Venus cloud / radar  |  Esc: exit",
+            parent=self.a2dBottomLeft, pos=(0.055, 0.10), scale=0.034,
             align=TextNode.ALeft, fg=(0.72, 0.83, 0.97, 1),
         )
 
@@ -199,9 +213,11 @@ class SolarSystemViewer(ShowBase):
             self.accept(f"{key}-up", self._release, [key])
         self.accept("wheel_up", self.zoom, [0.78])
         self.accept("wheel_down", self.zoom, [1.28])
-        self.accept("home", self.view.overview)
+        self.accept("home", self._overview)
         self.accept("m", self._toggle_markers)
         self.accept("l", self._toggle_labels)
+        self.accept("p", self._toggle_reference)
+        self.accept("v", self._toggle_venus_radar)
         self.accept("escape", self.userExit)
 
     def _press(self, key: str) -> None:
@@ -216,7 +232,74 @@ class SolarSystemViewer(ShowBase):
     def _toggle_labels(self) -> None:
         self.view.labels = not self.view.labels
 
+    def _overview(self) -> None:
+        self._clear_reference()
+        self.view.overview()
+
+    def _clear_reference(self) -> None:
+        if self.reference_image is not None:
+            self.reference_image.destroy()
+            self.reference_image = None
+        if self.reference_caption is not None:
+            self.reference_caption.destroy()
+            self.reference_caption = None
+
+    def _toggle_reference(self) -> None:
+        if self.reference_image is not None or self.reference_caption is not None:
+            self._clear_reference()
+            return
+
+        body = self.view.focus
+        source = asset_source(body, "photo") or asset_source(body)
+        texture = load_asset(source) if source is not None else None
+        if texture is None:
+            self.reference_caption = OnscreenText(
+                text="No source image cached for this body.\nRun --download-textures first.  P: close",
+                parent=self.aspect2d, pos=(0, -0.5), scale=0.043,
+                fg=(1, 1, 1, 1), bg=(0.025, 0.035, 0.055, 0.96), sort=51,
+            )
+            return
+
+        path = texture_directory() / source.filename
+        from panda3d.core import PNMImage
+
+        original = PNMImage()
+        if not original.read(Filename.fromOsSpecific(str(path))):
+            return
+        ratio = original.getXSize() / original.getYSize()
+        half_height = min(0.61, 0.80 * self.getAspectRatio() / ratio)
+        half_width = half_height * ratio
+        self.reference_image = OnscreenImage(
+            image=texture, parent=self.aspect2d, pos=(0, 0, 0.06),
+            scale=(half_width, 1, half_height), sort=50,
+        )
+        credit = source.credit if recorded_source(source, path) else "Source unverified"
+        self.reference_caption = OnscreenText(
+            text=f"{source_description(source)}\n{credit}\nP: close original image",
+            parent=self.aspect2d, pos=(0, 0.06 - half_height - 0.05), scale=0.032,
+            fg=(1, 1, 1, 1), bg=(0.025, 0.035, 0.055, 0.96),
+            wordwrap=48, sort=51,
+        )
+
+    def _toggle_venus_radar(self) -> None:
+        if self.view.focus != "venus":
+            return
+        source = asset_source("venus", "radar")
+        if not self.venus_radar and (source is None or load_asset(source) is None):
+            return
+        self.venus_radar = not self.venus_radar
+        kind = "radar" if self.venus_radar else "map"
+        texture, description, offset = surface_texture("venus", kind)
+        body = self.bodies["venus"]
+        body.setTexture(texture)
+        body.setShaderInput("longitude_offset", offset)
+        body.setShaderInput("atmosphere", Vec3(0, 0, 0) if self.venus_radar else Vec3(
+            *PHYSICAL_BODIES["venus"].atmosphere_color
+        ))
+        self.surface_sources["venus"] = description
+
     def focus_on(self, key: str) -> None:
+        self._clear_reference()
         self.view.focus_on(key, PHYSICAL_BODIES[key].radius_m.value)
 
     def zoom(self, factor: float) -> None:
@@ -234,6 +317,16 @@ class SolarSystemViewer(ShowBase):
             time = sample.astronomical_time().tdb
         self.snapshot_tdb = (float(time.jd1) - 2451545.0) + float(time.jd2)
         self.last_refresh = sample.session_elapsed_seconds
+
+    def _image_hint(self) -> str:
+        body = self.view.focus
+        if asset_source(body, "photo") is not None:
+            return "P: historical spacecraft / telescope photograph" + (
+                "  |  V: radar" if body == "venus" else ""
+            )
+        if asset_source(body) is not None:
+            return "P: original image mosaic"
+        return "No observational image in catalogue"
 
     def update(self, task):
         sample = self.universe_clock.sample()
@@ -326,6 +419,7 @@ class SolarSystemViewer(ShowBase):
             f"Height above mean radius: {altitude_km:,.0f} km\n"
             f"{radius_note}\n"
             f"Surface: {self.surface_sources[self.view.focus]}\n"
+            f"{self._image_hint()}\n"
             "Approximate ephemeris / mean orientation"
         )
         return task.cont
