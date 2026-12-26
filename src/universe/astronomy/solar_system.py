@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from typing import Protocol
 
+from universe.astronomy.physical import PHYSICAL_BODIES
 from universe.core.celestial_object import (
     CelestialObject,
     DataQuality,
@@ -98,6 +99,7 @@ class SolarSystem:
             state = states[key]
             if state.frame != SOLAR_SYSTEM_FRAME or state.epoch_utc != epoch_utc:
                 raise ValueError(f"Inconsistent state frame or epoch: {key}")
+            physical = PHYSICAL_BODIES.get(key)
             model.add_object(
                 CelestialObject(
                     object_id=solar_id(key),
@@ -105,6 +107,8 @@ class SolarSystem:
                     kind=kind,
                     provenance=RELATION_SOURCE,
                     state=state,
+                    radius_m=physical.radius_m if physical else None,
+                    mass_kg=physical.mass_kg if physical else None,
                 )
             )
 
