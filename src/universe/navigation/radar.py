@@ -5,8 +5,11 @@ import numpy as np
 
 from universe.core.celestial_object import Vector3
 from universe.navigation.flight import normalized, subtract
+from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_YEAR_M
 
 RADAR_TRAVEL_SECONDS = 25.0
+RADAR_RANGES_M = (None, 100*LIGHT_YEAR_M, LIGHT_YEAR_M, ASTRONOMICAL_UNIT_M,
+                  1.e9, 1.e7)
 
 
 def dot(a: Vector3, b: Vector3) -> float:
@@ -55,10 +58,24 @@ class RadarFrame:
         return hypot(*self.coordinates(position_m)) >= 0.82
 
 
-def radar_contact_indices(offsets_m, radius_m, limit=250):
+def radar_contacts(offsets_m, radius_m, limit=250):
     offsets = np.asarray(offsets_m, dtype=float)
     squared = np.einsum("ij,ij->i", offsets, offsets)
     indices = np.flatnonzero(squared <= (.97*radius_m)**2)
-    if len(indices) > limit:
-        indices = indices[np.linspace(0, len(indices)-1, limit, dtype=int)]
-    return indices
+    total = len(indices)
+    if limit <= 0:
+        return np.empty(0,dtype=int),total
+    if total > limit:
+        order = np.argsort(squared[indices],kind="stable")
+        nearest_count = max(1,limit//2)
+        nearest = indices[order[:nearest_count]]
+        remaining = np.sort(indices[order[nearest_count:]])
+        extra_count = limit-nearest_count
+        extras = remaining[np.linspace(0,len(remaining)-1,extra_count,dtype=int)]
+        indices = np.sort(np.concatenate((nearest,extras)))
+    return indices,total
+
+
+def radar_contact_indices(offsets_m, radius_m, limit=250):
+    return radar_contacts(offsets_m,radius_m,limit)[0]
+

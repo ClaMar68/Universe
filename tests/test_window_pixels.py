@@ -53,5 +53,21 @@ def test_natural_window_pixels_inside_nebula_and_near_named_comets():
             viewer.eye_adaptation = EyeAdaptation()
             assert np.percentile(sample(),75)>10
             assert index in viewer.minor_field.detailed_indices
+        from universe.navigation.travel import LIGHT_YEAR_M
+        viewer.flight = FlightState(tuple(ORION.center_m*109.9/1300))
+        viewer.flight_target = ORION.key
+        viewer.flight.set_speed(1e9)
+        viewer.flight.start_autopilot()
+        viewer.flight.orient(tuple(ORION.center_m-np.asarray(viewer.flight.position_m)))
+        viewer._reset_encounters()
+        sample()
+        assert len(viewer.closest_passes) == 3
+        assert viewer.closest_passes["minor"].distance_m > 100*LIGHT_YEAR_M
+        assert "Minor" in viewer.nav_map_details.getText()
+        viewer._cycle_radar_range()
+        viewer._cycle_radar_range()
+        assert viewer._radar_radius() == LIGHT_YEAR_M
+        sample()
+        assert "FIXED" in viewer.nav_map_scale.getText()
     finally:
         viewer.destroy()

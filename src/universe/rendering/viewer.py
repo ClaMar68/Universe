@@ -29,7 +29,8 @@ from universe.astronomy.solar_system import SolarSystem, solar_id
 from universe.core.universe_clock import UniverseClock
 from universe.navigation.flight import FlightState, add, angles, approach_duration, arrival_radius, scale, subtract
 from universe.navigation.inspection import sunlit_inspection_offsets
-from universe.navigation.radar import RadarFrame, local_radar_range, radar_contact_indices
+from universe.navigation.radar import RadarFrame, RADAR_RANGES_M, local_radar_range, radar_contacts, radar_contact_indices
+from universe.navigation.encounters import swept_encounters
 from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
 from universe.rendering.geometry import ring_node, sphere_node
@@ -237,7 +238,7 @@ def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
 
 class SolarSystemViewer(ShowBase):
     def __init__(self) -> None:
-        loadPrcFileData("", "window-title Universe Simulator | Optical v6 - Natural Window\nwin-size 1280 800\nshow-frame-rate-meter false")
+        loadPrcFileData("", "window-title Universe Simulator | Optical v7 - Natural Window\nwin-size 1280 800\nshow-frame-rate-meter false")
         super().__init__()
         self.disableMouse()
         self.setBackgroundColor(0, 0, 0, 1)
@@ -297,6 +298,10 @@ class SolarSystemViewer(ShowBase):
         self.nav_map_last = -100.0
         self.nav_map_geometry = None
         self.radar_local = True
+        self.radar_range_index = 0
+        self.closest_passes = {}
+        self.between_frame_disks = set()
+        self.nearest_star = None
         self.radar_frame = None
         self.radar_trail = deque(maxlen=300)
         self.radar_previous = None
@@ -313,7 +318,7 @@ class SolarSystemViewer(ShowBase):
             properties = WindowProperties()
             properties.setForeground(True)
             self.win.requestProperties(properties)
-        print(f"Universe Simulator ready | Optical v6 - Natural Window | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
+        print(f"Universe Simulator ready | Optical v7 - Natural Window | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
         if self.star_catalog.hyg_error:
             print(f"HYG catalogue unavailable: {self.star_catalog.hyg_error}", flush=True)
 
@@ -464,7 +469,7 @@ class SolarSystemViewer(ShowBase):
         self.nav_map = self.a2dBottomRight.attachNewNode("navigation-map")
         self.nav_map.setPos(-0.43, 0, 0.43)
         background = CardMaker("navigation-background")
-        background.setFrame(-0.37, 0.37, -0.30, 0.31)
+        background.setFrame(-0.37, 0.37, -0.335, 0.31)
         panel = self.nav_map.attachNewNode(background.generate())
         panel.setColor(0.018, 0.027, 0.044, 0.92)
         panel.setTransparency(TransparencyAttrib.MAlpha)
@@ -487,6 +492,10 @@ class SolarSystemViewer(ShowBase):
             text="", parent=self.nav_map, pos=(0, -0.275),
             scale=0.027, fg=(0.72, 0.82, 0.94, 1), sort=3, mayChange=True,
         )
+        self.nav_map_legend = OnscreenText(
+            text="", parent=self.nav_map, pos=(0,-0.307), scale=0.023,
+            fg=(0.68,0.78,0.90,1), sort=3, mayChange=True,
+        )
         self.nav_map.hide()
         self.crosshair = OnscreenText(
             text="+", parent=self.aspect2d, pos=(0, -0.016), scale=0.06,
@@ -498,6 +507,7 @@ class SolarSystemViewer(ShowBase):
         self.radar_frame = None
         self.radar_previous = self.flight.position_m if self.flight is not None else None
         if clear_trail:
+            self._reset_encounters()
             self.radar_travelled = 0.0
             self.radar_trail.clear()
             if self.radar_previous is not None:
@@ -508,6 +518,62 @@ class SolarSystemViewer(ShowBase):
         if self.flight is not None and self.speed_entry is None:
             self.radar_local = not self.radar_local
             self._reset_radar()
+
+    def _radar_radius(self):
+        selected = RADAR_RANGES_M[getattr(self,"radar_range_index",0)]
+        return local_radar_range(self.flight.speed.meters_per_second) if selected is None else selected
+
+    def _cycle_radar_range(self):
+        if self.flight is None:
+            self._enter_flight()
+        if self.flight is not None and self.speed_entry is None:
+            self.radar_local = True
+            self.radar_range_index = (getattr(self,"radar_range_index",0)+1)%len(RADAR_RANGES_M)
+            self._reset_radar()
+
+    def _reset_encounters(self):
+        self.closest_passes = {}
+        self.between_frame_disks = set()
+
+    def _record_encounters(self, before, after, previous_sun, sun, previous_fields, min_ratio):
+        datasets = (
+            ("minor",previous_fields[0],self.minor_positions_m,
+             subtract(before,previous_sun),subtract(after,sun),self.minor_population.radius),
+            ("observed star",previous_fields[1],self.star_positions_m,before,after,self.star_catalog.radii_m),
+            ("model star",previous_fields[2],self.galaxy_positions_m,before,after,self.galaxy_model.radii_m),
+        )
+        for kind,old,new,start,end,radii in datasets:
+            if old is None or new is None or (kind == "model star" and not self.galaxy_visible):
+                continue
+            encounter,missed = swept_encounters(old,new,start,end,radii,min_ratio)
+            if encounter is None:
+                continue
+            best = self.closest_passes.get(kind)
+            if best is None or encounter.distance_m < best.distance_m:
+                self.closest_passes[kind] = encounter
+            self.between_frame_disks.update((kind,int(index)) for index in missed)
+
+    def _encounter_name(self,kind,index):
+        if kind == "minor":
+            return self.minor_population.name(index)
+        if kind == "observed star":
+            return self.star_catalog.stars[index].name
+        return self.galaxy_model.name(index)
+
+    def _encounter_status(self):
+        lines = []
+        if self.nearest_star is not None:
+            kind,index,distance = self.nearest_star
+            lines.append(f"Nearest other star (3D): {self._encounter_name(kind,index)} | {distance_label(distance)}")
+        for group, label in ((("minor",), "Closest minor pass"),(("observed star","model star"), "Closest other star pass")):
+            candidates = [(self.closest_passes[kind].distance_m,kind,self.closest_passes[kind].index)
+                          for kind in group if kind in self.closest_passes]
+            if candidates:
+                distance,kind,index = min(candidates)
+                lines.append(f"{label}: {self._encounter_name(kind,index)} | {distance_label(distance)}")
+        if self.between_frame_disks:
+            lines.append(f"Disk-size crossings between frames: {len(self.between_frame_disks)} (geometric, not visibility)")
+        return "\n".join(lines)+("\n" if lines else "")
 
     def _update_nav_map(self, sample, positions, moved_m: float) -> None:
         if self.flight is None:
@@ -548,6 +614,24 @@ class SolarSystemViewer(ShowBase):
             lines.drawTo(*point(x+size, y))
             lines.moveTo(*point(x, y-size))
             lines.drawTo(*point(x, y+size))
+
+        def radar_mark(x,y,depth,kind):
+            weight = 1.-.6*min(abs(depth),1.)
+            colors = {"minor":(.93,.65,.31,1), "catalog":(.66,.84,1.,1), "model":(.68,.68,.73,1)}
+            color = colors[kind]
+            color = tuple(c*weight for c in color[:3])+(1.,)
+            if kind == "catalog":
+                mark(x,y,color,.013)
+                return
+            size = .016 if kind == "minor" else .013
+            lines.setColor(*color)
+            if kind == "minor":
+                vertices = ((x-size,y),(x,y+size),(x+size,y),(x,y-size),(x-size,y))
+            else:
+                vertices = tuple((x+size*cos(i*pi/4),y+size*sin(i*pi/4)) for i in range(9))
+            lines.moveTo(*point(*vertices[0]))
+            for v in vertices[1:]:
+                lines.drawTo(*point(*v))
 
         def circle(radius, color):
             lines.setColor(*color)
@@ -596,29 +680,30 @@ class SolarSystemViewer(ShowBase):
             mark(x, y, (0.52, 0.93, 1.0, 1), 0.055)
 
         if self.radar_local:
-            radius_m = local_radar_range(self.flight.speed.meters_per_second)
+            radius_m = self._radar_radius()
             frame = RadarFrame.at(ship_m, self.flight.direction, radius_m)
             self.radar_frame = frame
 
             project = frame.coordinates
-            self.nav_map_title.setText("LOCAL FLIGHT RADAR (R)")
+            self.nav_map_title.setText("LOCAL NAV RADAR (R)")
             circle(1.0, (0.27, 0.37, 0.46, 1))
             circle(0.5, (0.16, 0.28, 0.36, 1))
             mark(0, 0, (0.30, 0.39, 0.46, 1), 0.022)
+            counts = {"minor":0,"catalog":0,"model":0}
             if self.minor_visible and self.view.markers:
                 offsets = self.minor_positions_m - np.asarray(subtract(frame.anchor_m, positions["sun"]))
-                visible = radar_contact_indices(offsets, frame.radius_m)
+                visible,counts["minor"] = radar_contacts(offsets, frame.radius_m)
                 projected = offsets[visible] @ np.asarray((frame.right, frame.forward, frame.normal)).T / frame.radius_m
-                for index, (bx, by, _) in zip(visible, projected, strict=True):
-                    mark(bx, by, self.minor_population.spec(int(index)).color, .009)
+                for bx,by,bz in projected:
+                    radar_mark(bx,by,bz,"minor")
             for kind, field in (("catalog", self.star_positions_m), ("model", self.galaxy_positions_m)):
                 if kind=="model" and not self.galaxy_visible:
                     continue
                 offsets = field-np.asarray(frame.anchor_m)
-                visible = radar_contact_indices(offsets, frame.radius_m)
+                visible,counts[kind] = radar_contacts(offsets, frame.radius_m)
                 projected = offsets[visible] @ np.asarray((frame.right,frame.forward,frame.normal)).T/frame.radius_m
-                for bx, by, _ in projected:
-                    mark(bx, by, (.68,.79,.96,1) if kind=="catalog" else (.45,.52,.65,1), .016)
+                for bx,by,bz in projected:
+                    radar_mark(bx,by,bz,kind)
             for key, world in positions.items():
                 bx, by, bz = project(world)
                 if hypot(bx, by, bz) <= 0.97:
@@ -631,11 +716,12 @@ class SolarSystemViewer(ShowBase):
                 tx, ty = tx * .97 / planar, ty * .97 / planar
             route(0, 0, tx, ty)
             heading_mark(0, 0, 0, 1)
-            self.nav_map_scale.setText(f"Range: {distance_label(frame.radius_m)}  |  cyan: ship/trail")
+            mode = "AUTO speed" if self.radar_range_index == 0 else "FIXED"
+            self.nav_map_scale.setText(f"Radius: {distance_label(frame.radius_m)} | {mode}")
             self.nav_map_details.setText(
-                f"Target: {distance_label(hypot(*subtract(target_m, ship_m)))}"
-                + (" (off scale)" if beyond_range else "")
+                f"Minor {counts['minor']:,} | Obs. {counts['catalog']:,} | Model {counts['model']:,}"
             )
+            self.nav_map_legend.setText("Amber diamond: minor | Blue cross: star | Gray ring: model")
         else:
             sun = positions["sun"]
             observer = equatorial_to_ecliptic(subtract(ship_m, sun))
@@ -688,6 +774,7 @@ class SolarSystemViewer(ShowBase):
             self.nav_map_scale.setText(f"Linear +/-{range_m/LIGHT_YEAR_M:,.1f} ly" if stellar_scale
                                        else f"Linear +/-{range_au:,.0f} AU")
             self.nav_map_details.setText("Cyan: ship/trail  |  Amber: target")
+            self.nav_map_legend.setText("R: local radar | Shift+R: range")
 
         self.radar_previous = ship_m
         if self.nav_map_geometry is not None:
@@ -705,7 +792,7 @@ class SolarSystemViewer(ShowBase):
         if not self.sensor_enabled or self.flight is None or self.galaxy_overview:
             return
         origin = np.asarray(self.flight.position_m)
-        radius = local_radar_range(self.flight.speed.meters_per_second)
+        radius = self._radar_radius()
         lines = LineSegs("sensor-contact-indicators")
         lines.setThickness(1.)
         aspect = self.getAspectRatio()
@@ -837,6 +924,7 @@ class SolarSystemViewer(ShowBase):
             *((key, self.select_region, (target,)) for key, target in KEY_REGIONS.items()),
             *((key, self._set_preset_speed, (multiple,)) for key, multiple in KEY_SPEEDS.items()),
             ("r", self._toggle_radar, ()),
+            ("shift-r", self._cycle_radar_range, ()) ,
             ("wheel_up", self.zoom, (0.78,)),
             ("wheel_down", self.zoom, (1.28,)),
             ("home", self._overview, ()),
@@ -1335,6 +1423,7 @@ class SolarSystemViewer(ShowBase):
             float(self.minor_population.radius[index]),
         )
         self.inspection_index = index
+        self._reset_encounters()
         self.flight.start_autopilot()
         self.flight.orient(subtract(self._navigation_target(self.positions),self.flight.position_m))
         self.held.clear()
@@ -1365,6 +1454,7 @@ class SolarSystemViewer(ShowBase):
             self.minor_inspection = []
             self.galaxy_overview = False
             self.held.clear()
+            self._reset_encounters()
             self.flight.start_autopilot()
             self.flight.orient(subtract(self._target_position(self.positions), self.flight.position_m))
             self._reset_radar()
@@ -1732,13 +1822,14 @@ class SolarSystemViewer(ShowBase):
             f"{region}\n"
             f"{target_detail}\n"
             f"Small bodies: {self._minor_status()}\n"
+            f"{self._encounter_status()}"
             f"Stars: {self.star_catalog.hyg_count:,} HYG | {self.star_catalog.gaia_count:,} Gaia | {len(self.galaxy_model):,} model (T)\n"
             f"Exposure: {EXPOSURE_MODES[self.exposure_index][0]} (Z) | Sensor: "
             f"{str(self.sensor_count) + ' contacts' if self.sensor_enabled else 'OFF'} (X)"
         )
         self.help_text.setText(
             "Arrows: steer  |  W/S: forward/back  |  A/D: lateral  |  Q/E: down/up  |  C: cruise\n"
-            "B: custom speed  |  PgUp/PgDn or wheel: speed  |  G: autopilot  |  Space: stop  |  R: radar/map\n"
+            "B: custom speed  |  PgUp/PgDn or wheel: speed  |  G: autopilot  |  Space: stop  |  R: radar/map | Shift+R: range\n"
             "F7: 0.1c   F8: 0.3c   F9: 1c   F10: 3c   F11: 1,000c   F12: 100,000c\n"
             "Y: Milky Way | J: stars | O: moons | TAB: comets / nebula | N: minor body | Shift+G: sunlit view | L: labels | X: sensors | Z: optics"
         )
@@ -1772,6 +1863,8 @@ class SolarSystemViewer(ShowBase):
             ))
             for key, state in self.states.items()
         }
+        previous_sun = self.positions.get("sun",positions["sun"])
+        previous_fields = (self.minor_positions_m,self.star_positions_m,self.galaxy_positions_m)
         self.positions = positions
         orientation_days = self.snapshot_tdb + wall_delta / 86400.0
         self.minor_positions_m = self.minor_population.positions_m(orientation_days)
@@ -1805,16 +1898,30 @@ class SolarSystemViewer(ShowBase):
                     self.zoom(.18 ** dt)
                 if "s" in self.held:
                     self.zoom(5.5 ** dt)
+            before = flight.position_m
             moved_m = self._advance_flight(sample.elapsed_seconds, positions, manual)
             origin = flight.position_m
+            if moved_m > 0.:
+                height = self.win.getYSize() if self.win is not None else 800
+                self._record_encounters(before,origin,previous_sun,positions["sun"],previous_fields,
+                    pixel_radius_ratio(1.,self.camLens.getFov()[1],height))
+
             camera = (0.0, 0.0, 0.0)
             nearest_major = min(hypot(*subtract(center, origin)) for center in positions.values())
             minor_offsets = self.minor_positions_m - np.asarray(subtract(origin, positions["sun"]))
             nearest_minor = float(np.sqrt(np.min(np.einsum("ij,ij->i", minor_offsets, minor_offsets))))
             stellar_distances = []
-            for field in (self.star_positions_m, self.galaxy_positions_m):
+            nearest_stars = []
+            for kind,field in (("observed star",self.star_positions_m),("model star",self.galaxy_positions_m)):
                 offsets = field-np.asarray(origin)
-                stellar_distances.append(float(np.sqrt(np.min(np.einsum("ij,ij->i",offsets,offsets)))))
+                distance2 = np.einsum("ij,ij->i",offsets,offsets)
+                index = int(np.argmin(distance2))
+                distance = float(np.sqrt(distance2[index]))
+                stellar_distances.append(distance)
+                if kind != "model star" or self.galaxy_visible:
+                    nearest_stars.append((distance,kind,index))
+            nearest = min(nearest_stars)
+            self.nearest_star = (nearest[1],nearest[2],nearest[0])
             meters_per_unit = max(1., min(nearest_major, nearest_minor, *stellar_distances)/10.)
             self.camera.setPos(0, 0, 0)
             self.camera.lookAt(Point3(*flight.direction), Vec3(*flight.manual_direction(0, 0, 1)))

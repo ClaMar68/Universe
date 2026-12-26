@@ -117,6 +117,7 @@ continues at UTC in real time regardless of speed.
 | F11 | 1,000 c |
 | F12 | 100,000 c |
 | R | Toggle local flight radar / whole-system map |
+| Shift+R | Cycle radar radius: auto by speed, 100 ly, 1 ly, 1 AU, 1 million km, 10,000 km |
 | G | Autopilot to selected destination |
 | Space | Stop travel, cancel autopilot and target hold |
 | Home | Explicitly return to solar-system overview |
@@ -459,3 +460,33 @@ not a collision-avoidance or orbital-insertion simulation. To pass alongside
 after arrival, reduce speed (for example 0.00001 c in B) before moving manually.
 The ordinary G autopilot and the independent X sensor overlay are unchanged.
 Cold Kuiper belt bodies do not artificially acquire glowing tails.
+
+
+## Optical V7: radar contact types and actual close passes
+
+The navigational radar is a geometric catalogue/model display, not a
+physical sensor capable of returning instantaneous radar echoes over
+interstellar distances. Its circle is a radius, not a view through the
+window. The auto radius depends on the selected speed (25 seconds of travel,
+rounded upward); Shift+R cycles fixed radii independently of movement.
+The same radius applies to the optional X sensor overlay.
+
+Amber diamonds are minor bodies, blue crosses are observed catalog stars,
+and gray rings are simulated stars. Contact counts refer to the full 3D
+search radius; the graphics retain a limited sample (including the nearest
+contacts). Contacts behind, above or below the ship can project near its
+center; fading indicates out-of-plane distance. The HUD gives the nearest
+other star's actual 3D distance and the closest minor-body and other-star
+passes since entering flight or starting a new autopilot leg. It measures
+the center-to-center minimum along each frame's continuous linear relative
+trajectory, not the distance on the 2D radar. No extra bodies are spawned.
+
+The diagnostic "Disk-size crossings between frames" counts distinct bodies
+whose physical radius-to-distance ratio was large enough to resolve a
+disk at some instant between two sampled positions even though it was
+below that threshold at both endpoints. It is geometric only: phase,
+brightness, occlusion and viewing direction may still prevent seeing a
+body. The straight relative segment is a numerical approximation to
+motion over a frame. At high fictional FTL speed encounters can be shorter
+than a frame. They are logged rather than rendered at false sizes or
+artificially held in view.

@@ -208,3 +208,18 @@ class ViewerControlsTests(TestCase):
         self.assertGreater(np.dot(-offset/np.linalg.norm(offset),outward),.99)
         self.assertGreater(np.dot(viewer.flight.direction,-offset/np.linalg.norm(offset)),.99)
         self.assertAlmostEqual(np.linalg.norm(offset)/radius,4.2,delta=.1)
+
+
+    def test_radar_range_cycles_independently_of_speed(self):
+        from universe.navigation.travel import LIGHT_YEAR_M
+        viewer = self.viewer
+        self.messenger.send("f9")
+        viewer.flight.set_speed(1e9)
+        automatic = viewer._radar_radius()
+        self.assertGreater(automatic,100*LIGHT_YEAR_M)
+        self.messenger.send("shift-r")
+        self.assertEqual(viewer._radar_radius(),100*LIGHT_YEAR_M)
+        self.messenger.send("shift-r")
+        self.assertEqual(viewer._radar_radius(),LIGHT_YEAR_M)
+        viewer.flight.set_speed(1.)
+        self.assertEqual(viewer._radar_radius(),LIGHT_YEAR_M)
