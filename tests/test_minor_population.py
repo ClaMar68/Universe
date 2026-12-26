@@ -79,20 +79,11 @@ class MinorGeometryTests(TestCase):
 
 @skipUnless(find_spec("panda3d"), "Panda3D unavailable")
 class CometDetailTests(TestCase):
-    def test_local_kuiper_details_are_visible_and_fade_with_range(self):
-        from universe.rendering.minor_field import local_detail_floors
-        model = MinorPopulation(count_scale=.01)
-        offsets = np.full((len(model),3), 10000*ASTRONOMICAL_UNIT_M)
-        bounds = model.groups["kuiper-belt"]
-        offsets[bounds.start] = (.2*ASTRONOMICAL_UNIT_M,0,0)
-        offsets[bounds.start+1] = (2.*ASTRONOMICAL_UNIT_M,0,0)
-        offsets[bounds.start+2] = (6.*ASTRONOMICAL_UNIT_M,0,0)
-        offsets[bounds.start+3] = (-.2*ASTRONOMICAL_UNIT_M,0,0)
-        floors = local_detail_floors(model, offsets, np.linalg.norm(offsets,axis=1),40,(1,0,0))
-        self.assertGreater(floors[bounds.start], .006)
-        self.assertGreater(floors[bounds.start], floors[bounds.start+1])
-        self.assertEqual(floors[bounds.start+2], 0)
-        self.assertEqual(floors[bounds.start+3], 0)
+    def test_local_kuiper_objects_require_actual_angular_size(self):
+        from universe.rendering.minor_field import resolved_minor_indices
+        indices = resolved_minor_indices(np.array([1000., 1000., 1e5]),
+                                        np.array([1e5, 1e10, 1e7]), .0005)
+        np.testing.assert_array_equal(indices, [0, 2])
 
     def test_comets_have_eccentric_orbits_and_tails_only_near_sun(self):
         from universe.rendering.minor_field import comet_activity, dust_tail_node

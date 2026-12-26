@@ -104,6 +104,43 @@ class AstropyIntegrationTests(TestCase):
         self.assertIn("Standish/JPL", pluto.state.provenance.source)
         self.assertTrue(29 < sun.distance_to_m(pluto.state) / ASTRONOMICAL_UNIT_M < 50)
 
+    def test_all_new_moons_have_measured_radii_parent_and_movement(self):
+        from universe.astronomy.satellites import SATELLITES
+        from universe.astronomy.physical import PHYSICAL_BODIES
+        from collections import Counter
+        self.assertEqual(Counter(m.parent for m in SATELLITES.values()),
+                         {"mars":2,"jupiter":9,"saturn":16,"uranus":5,"neptune":8,"pluto":5})
+        first = SolarSystem().snapshot(EPOCH)
+        second = SolarSystem().snapshot(EPOCH+timedelta(seconds=30))
+        for name, moon in SATELLITES.items():
+            body = first.get_object(solar_id(name))
+            parent = first.get_object(solar_id(moon.parent))
+            self.assertEqual(body.kind, ObjectKind.MOON)
+            self.assertEqual(body.radius_m.value, moon.radius_km*1000)
+            self.assertEqual(body.radius_m.provenance.quality, DataQuality.MEASURED)
+            self.assertEqual(body.state.provenance.quality, DataQuality.INFERRED)
+            distance = body.state.distance_to_m(parent.state)
+            self.assertGreaterEqual(distance, moon.semimajor_km*1000*(1-moon.eccentricity)-1)
+            self.assertLessEqual(distance, moon.semimajor_km*1000*(1+moon.eccentricity)+1)
+            self.assertGreater(distance, parent.radius_m.value+body.radius_m.value)
+            self.assertTrue(any(r.target_id == solar_id(moon.parent) and r.kind == RelationKind.ORBITS
+                                for r in first.relations_for(solar_id(name))))
+            later = second.get_object(solar_id(name)).state
+            later_parent = second.get_object(solar_id(moon.parent)).state
+            before_offset = tuple(a-b for a,b in zip(body.state.position_m,parent.state.position_m))
+            after_offset = tuple(a-b for a,b in zip(later.position_m,later_parent.position_m))
+            self.assertNotEqual(before_offset, after_offset)
+        self.assertGreater(PHYSICAL_BODIES["ganymede"].radius_m.value,
+                           PHYSICAL_BODIES["mercury"].radius_m.value)
+        self.assertIsNone(PHYSICAL_BODIES["nereid"].mass_kg)
+
+    def test_satellite_relative_orbit_repeats_at_its_period(self):
+        from universe.astronomy.satellites import SATELLITES
+        for moon in SATELLITES.values():
+            a = moon.position_m(1000)
+            b = moon.position_m(1000+moon.period_days)
+            self.assertLess(hypot(*(x-y for x,y in zip(a,b))), .1)
+
     def test_position_changes_with_epoch(self):
         system = SolarSystem()
         first = system.snapshot(EPOCH).get_object(solar_id("earth")).state

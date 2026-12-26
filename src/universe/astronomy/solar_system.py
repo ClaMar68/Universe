@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from universe.astronomy.physical import PHYSICAL_BODIES
+from universe.astronomy.satellites import SATELLITES, SATELLITE_ORBITS
 from universe.astronomy.pluto import PLUTO_ORBIT_SOURCE, pluto_heliocentric_state
 from universe.core.celestial_object import (
     CelestialObject,
@@ -39,6 +40,7 @@ BODY_DEFINITIONS = (
     ("neptune", "Neptune", ObjectKind.PLANET, "sun"),
     ("pluto", "Pluto", ObjectKind.DWARF_PLANET, "sun"),
     ("earth-moon-barycenter", "Earth-Moon barycenter", ObjectKind.BARYCENTER, None),
+    *((name, name.title(), ObjectKind.MOON, moon.parent) for name, moon in SATELLITES.items()),
 )
 
 
@@ -68,8 +70,9 @@ class AstropyEphemeris:
 
         with iers.conf.set_temp("auto_download", False):
             time = Time(epoch_utc, scale="utc").tdb
-            for body in bodies:
-                if body == "pluto":
+            required = tuple(dict.fromkeys((*bodies, *(SATELLITES[key].parent for key in bodies if key in SATELLITES))))
+            for body in required:
+                if body == "pluto" or body in SATELLITES:
                     continue
                 position, velocity = get_body_barycentric_posvel(
                     body, time, ephemeris="builtin"
@@ -82,7 +85,8 @@ class AstropyEphemeris:
                     provenance=ASTROPY_SOURCE,
                 )
 
-            if "pluto" in bodies:
+            tdb_days = (float(time.jd1) - 2451545.0) + float(time.jd2)
+            if "pluto" in required:
                 sun = result.get("sun")
                 if sun is None:
                     sun_position, sun_velocity = get_body_barycentric_posvel(
@@ -93,7 +97,6 @@ class AstropyEphemeris:
                 else:
                     origin = sun.position_m
                     origin_velocity = sun.velocity_m_s
-                tdb_days = (float(time.jd1) - 2451545.0) + float(time.jd2)
                 position, velocity = pluto_heliocentric_state(tdb_days)
                 result["pluto"] = StateVector(
                     position_m=tuple(a + b for a, b in zip(origin, position, strict=True)),
@@ -103,7 +106,19 @@ class AstropyEphemeris:
                     provenance=PLUTO_ORBIT_SOURCE,
                 )
 
-        return result
+            for key in bodies:
+                if key not in SATELLITES:
+                    continue
+                satellite = SATELLITES[key]
+                parent = result[satellite.parent]
+                position, velocity = satellite.state_m(tdb_days)
+                result[key] = StateVector(
+                    position_m=tuple(a+b for a,b in zip(parent.position_m, position, strict=True)),
+                    velocity_m_s=tuple(a+b for a,b in zip(parent.velocity_m_s, velocity, strict=True)),
+                    frame=SOLAR_SYSTEM_FRAME, epoch_utc=epoch_utc, provenance=SATELLITE_ORBITS,
+                )
+
+        return {key: result[key] for key in bodies}
 
 
 class SolarSystem:

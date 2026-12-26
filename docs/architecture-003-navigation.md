@@ -21,13 +21,17 @@ In flight, the camera is the scene origin. Scale depends on the distance
 to the nearest modelled body; source positions remain independent of
 render scale. Flight uses one continuous 3D sphere for every planet, with
 its render radius and center distance scaled by the same factor when needed
-to fit the viewing range. Their ratio preserves physical angular size. A
-smooth two-pixel visibility aid is added in quadrature when markers are
-enabled, and the same effective scaling applies to Saturn’s rings. There is
-no abrupt model/marker replacement in flight. Distant small-body markers
-may be placed on the camera
-direction at a finite render depth, without modifying their real position
-or range. Marker exaggeration is clearly designated and may be disabled.
+to fit the viewing range. Their ratio preserves physical angular size.
+Planets and moons are culled below a one-pixel projected diameter
+(Saturn’s ring extent counts separately). There is no minimum rendered size,
+artificial point marker or label for an unresolved planet, moon or nucleus.
+The solar and stellar points of light are a photometric approximation:
+Gaia/seed absolute magnitudes or model luminosity estimates determine
+apparent magnitude by the distance modulus, with a fade to zero at 6.5.
+No distance-independent minimum brightness is used. Stellar photospheres
+use physical angular radii once resolved. Galactic overview and radar are
+explicit schematic navigation displays, not optical renderings.
+
 
 The speed entry accepts nonnegative multiples of the defined speed of light
 up to 1e12 (one trillion c). The upper bound avoids impractical jumps at
@@ -118,14 +122,14 @@ absolute TDB epoch; Kepler's equation yields heliocentric coordinates
 in the fixed ICRS-aligned axes. No perturbations, actual comet catalog
 elements, or physical population-density estimates are inferred.
 
-The belt markers are distant location indicators showing a subset of
-synthetic objects, not physical sizes or brightness. The asteroid belt
+The radar belt markers indicate synthetic locations independently of optical
+resolution. The asteroid belt
 and Kuiper belt are inclined disk distributions, the scattered population
 has more eccentric orbits, and the Oort sample has isotropic orbital
 planes. The Oort cloud remains a hypothesis, not a mapped region.
-In flight, up to 32 nearby irregular 3D bodies replace their point markers;
-optional visual amplification fades with camera distance. Actual positions,
-nominal dimensions and navigation distances remain unchanged. The additional
+Up to 32 sufficiently resolved irregular bodies/tails are rendered without
+visual amplification; unresolved bodies are not drawn in the optical view.
+Actual positions, nominal dimensions and navigation distances remain unchanged. The additional
 600 eccentric simulated comet nuclei can show illustrative dust tails
 pointing away from the Sun when within 4 AU. This is not a physical
 outgassing model. Local illumination and procedural surfaces
@@ -134,8 +138,7 @@ cloud, exposure is schematic, not photometry. N selects the nearest
 simulated object in the current selected region; if no region is selected
 it chooses the nearest sample across the populations. The existing
 autopilot then pursues that object's moving position.
-H toggles the synthetic population; M toggles the enlarged location
-markers and nearby visual amplification.
+H toggles the synthetic population; M toggles its radar markers only.
 Saturn's physical ring geometry is unaffected.
 
 The local flight radar uses a fixed barycentric origin and plane along the
@@ -149,3 +152,23 @@ switch to the whole-system navigation map, a linear ecliptic projection
 with a dynamic range;
 objects above or below the plane have projected positions, not true
 three-dimensional distances. The flight HUD reports the true 3D range.
+
+
+## Moon catalogue
+
+The satellite dataset joins the selected JPL physical-parameter and
+mean-element tables for 45 additional moons. Every body is an independent
+solar-system object with a measured equivalent mean radius, host relation
+and independently advancing state vector. We add its planet-centric
+Keplerian position and velocity to the host's approximate barycentric
+state. Frame alignment uses the listed local Laplace-pole direction,
+host equatorial pole (Uranus prograde orbital pole), or ecliptic.
+The reference epoch and published sidereal periods are used; frozen
+orbital elements neglect precession and perturbations, so current
+orbital phases are approximate and must not be used as precision ephemerides.
+Unknown masses are retained as unknown, not invented. Spin and geometry
+are illustrative. The O panel exposes all 46 available moons including
+Earth's Moon, using the existing focus/autopilot paths. 
+- https://ssd.jpl.nasa.gov/sats/phys_par/
+- https://ssd.jpl.nasa.gov/sats/elem/sep.html
+- https://ssd.jpl.nasa.gov/sats/orbits.html

@@ -60,6 +60,13 @@ def procedural_surface(body: str, width: int = 512, height: int = 256) -> np.nda
     else:
         base = {
             "moon": (0.52, 0.51, 0.49),
+            "io": (.78,.65,.25), "europa": (.80,.76,.62),
+            "ganymede": (.52,.46,.39), "callisto": (.35,.31,.28),
+            "titan": (.72,.51,.24), "enceladus": (.84,.87,.89),
+            "triton": (.66,.73,.75), "charon": (.59,.57,.53),
+            "phobos": (.36,.32,.29), "deimos": (.44,.39,.33),
+            "iapetus": (.53,.50,.46), "phoebe": (.26,.24,.22),
+            "mimas": (.63,.64,.65), "tethys": (.71,.73,.73),
             "minor-rock": (0.32, 0.28, 0.24),
             "minor-ice": (0.26, 0.25, 0.23),
             "mercury": (0.58, 0.54, 0.49),

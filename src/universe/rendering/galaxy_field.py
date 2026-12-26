@@ -5,6 +5,19 @@ from panda3d.core import (
 
 from universe.astronomy.stellar_catalog import PARSEC_M
 from universe.rendering.geometry import sphere_node
+from universe.rendering.scene_math import projected_sphere
+
+LIMITING_MAGNITUDE = 6.5
+
+
+def apparent_magnitude(absolute_mag, distance_m):
+    return np.asarray(absolute_mag) + 5*np.log10(np.maximum(np.asarray(distance_m)/PARSEC_M, 1e-15)/10)
+
+
+def star_brightness(apparent_mag):
+    m = np.asarray(apparent_mag)
+    return np.clip(10**(-.16*(m-1)), 0, 1) * np.clip((LIMITING_MAGNITUDE-m)/1.5, 0, 1)
+
 
 POINT_DTYPE = np.dtype([("position", np.float32, 3), ("color", np.uint8, 4)])
 
@@ -45,8 +58,11 @@ class GalaxyField:
         self.catalog = catalog
         self.model = model
         self.root = root.attachNewNode("milky-way-star-field")
-        self.catalog_points = StarPoints(self.root, "catalogue-stars", len(catalog), 1.8)
-        self.model_points = StarPoints(self.root, "illustrative-stars", len(model), 1.3)
+        self.catalog_points = StarPoints(self.root, "catalogue-stars", len(catalog), 1.0)
+        self.model_points = StarPoints(self.root, "illustrative-stars", len(model), 1.0)
+        self.sun_point = StarPoints(self.root, "unresolved-sun", 1, 1.0)
+        self.sun_point.node.hide()
+        self.visible_catalog = np.zeros(len(catalog), dtype=bool)
         self.meshes = []
         self.textures = textures
         for i in range(6):
@@ -72,9 +88,11 @@ class GalaxyField:
         return coords*factor[:, None]+camera, offsets, distance
 
     def update(self, catalog_m, model_m, origin, scale_m, camera, overview, model_visible,
-               selected_kind=None, selected_index=None):
+               selected_kind=None, selected_index=None, min_ratio=.0009):
         camera = np.asarray(camera, dtype=float)
         eye_m = np.asarray(origin)+camera*scale_m
+        self.sun_point.node.hide()
+        self.visible_catalog[:] = False
         for mesh in self.meshes:
             mesh.hide()
         if overview:
@@ -97,23 +115,37 @@ class GalaxyField:
                 continue
             coords, offsets, distances = self._project(positions, eye_m, camera, scale_m)
             ratios = data.radii_m/np.maximum(distances, 1.)
-            indices = np.flatnonzero(ratios >= .0009)
+            indices = np.flatnonzero(ratios >= min_ratio)
             if len(indices):
                 shortlist = indices[np.argsort(ratios[indices])[-6:]]
                 for i in shortlist:
                     close.append((float(ratios[i]), kind, int(i), offsets[i]/scale_m+camera, data))
                 coords[indices] = camera
             if kind == "catalog-star":
-                apparent = data.absolute_mag + 5*np.log10(np.maximum(distances/PARSEC_M, 1e-10)/10)
-                brightness = np.clip(10**(-.13*(apparent-2)), .015, 1.)
-                color = data.colors*brightness[:, None]
+                absolute = data.absolute_mag
             else:
-                brightness = data.luminance * .65
-                color = data.colors * brightness[:, None]
+                luminosity = (data.radii_m/6.957e8)**2 * (data.temperature_k/5772.)**4
+                absolute = 4.83-2.5*np.log10(np.maximum(luminosity, 1e-12))
+            apparent = apparent_magnitude(absolute, distances)
+            brightness = star_brightness(apparent)
+            if kind == "catalog-star":
+                self.visible_catalog[:] = (brightness > 0) | (ratios >= min_ratio)
+            coords[brightness <= 0] = camera
+            color = data.colors*brightness[:, None]
             points.fill(coords, color)
         close.sort(key=lambda c: (c[1] == selected_kind and c[2] == selected_index, c[0]), reverse=True)
         for mesh, (_, kind, index, center, data) in zip(self.meshes, close):
-            mesh.setPos(*map(float, center))
-            mesh.setScale(float(data.radii_m[index]/scale_m))
+            projected, radius, _ = projected_sphere(center, camera, float(data.radii_m[index]/scale_m))
+            mesh.setPos(*map(float, projected))
+            mesh.setScale(radius)
             mesh.setTexture(self.mesh_texture(data.temperature_k[index]))
             mesh.show()
+
+
+    def show_unresolved_sun(self, center, camera, distance_m):
+        brightness = float(star_brightness(apparent_magnitude(4.83, distance_m)))
+        if brightness <= 0:
+            return False
+        projected, _, _ = projected_sphere(center, camera, 1., max_distance=8000.)
+        self.sun_point.fill(np.array([projected]), np.array([[brightness, brightness*.94, brightness*.77]]))
+        return True

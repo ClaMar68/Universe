@@ -18,8 +18,8 @@ Show the solar system positions and velocities once per refresh until Ctrl+C:
 .\.venv\Scripts\python.exe -m universe --watch
 ```
 
-The current console output includes the Sun, eight planets, the Moon, Pluto and the
-Earth-Moon barycenter at the real current UTC epoch. It shows heliocentric
+The current console output includes the Sun, eight planets, Pluto, 46 moons
+(including Earth’s Moon) and the Earth-Moon barycenter at the real current UTC epoch. It shows heliocentric
 ICRS-axis positions in AU, distance from Earth and heliocentric speed.
 The underlying state vectors are barycentric ICRS position (m) and velocity
 (m/s). Astropy's built-in ephemeris is an approximate analytical source, not a
@@ -46,12 +46,18 @@ $LASTEXITCODE
 A Git exit code of zero means the update succeeded. The viewer prints a
 ready message after the first scene update.
 
-The viewer opens with a solar-system overview. Distances use linear scaling
-in an ICRS-aligned, target-relative coordinate frame. In flight, planets are continuously rendered as 3D spheres with angular
-sizes calculated from their physical radii and current camera distance.
-Saturn’s rings scale with Saturn. There is no distance-triggered swap from
-a fixed-size point to a planet. M toggles visibility aids, including a smooth
-minimum apparent diameter of about two pixels for distant planets.
+The viewer opens in solar-system overview mode. Distances use linear scaling
+in an ICRS-aligned, target-relative coordinate frame. The optical 3D view
+uses actual angular size: a planet or moon is not drawn or labelled until
+its projected diameter reaches about one screen pixel. Angular size then
+grows continuously without a minimum size or exaggerated marker. Saturn’s
+rings scale with Saturn and may resolve before its disk. The field of view
+and window resolution determine the threshold. Unresolved luminous stars
+may be visible as points of light, but only when sufficiently bright
+(approximate dark-sky limiting magnitude 6.5); fainter sources are hidden.
+M affects the radar's minor-body markers only, never optical sizes. The
+view may be sparse: the catalog and simulated galaxy are incomplete and
+there is no diffuse Milky Way background or atmospheric exposure model.
 
 ### Navigation
 
@@ -86,7 +92,8 @@ continues at UTC in real time regardless of speed.
 | --- | --- |
 | F | Toggle free flight / orbit inspection |
 | 0–8 | Sun and planets (direct inspection in orbit mode; destination in flight mode) |
-| 9 | Moon |
+| 9 | Earth’s Moon |
+| O | Select a moon in the moon navigation panel |
 | F1 | Pluto |
 | F2 | Main asteroid belt (2.7 AU waypoint) |
 | F3 | Kuiper belt (40 AU waypoint) |
@@ -112,8 +119,8 @@ continues at UTC in real time regardless of speed.
 | Home | Explicitly return to solar-system overview |
 | H | Toggle the illustrative small-body populations |
 | N | Select nearest simulated small body (within selected region if any); G flies to it |
-| M | Toggle visibility aids (minimum-size planet disks and enlarged small bodies) |
-| L | Toggle marker labels |
+| M | Toggle minor-body radar/map markers; optical sizes are unchanged |
+| L | Toggle labels of optically visible bodies |
 | P | Open/close the original source image of the selected body |
 | V | Switch Venus between illustrative clouds and measured radar surface |
 | Esc | Close reference image / speed entry, or exit |
@@ -134,6 +141,30 @@ The old schematic orbital and region boundary lines are no longer drawn.
 Local radar range circles and the spacecraft's course and target bearing
 remain. Saturn's physical rings remain visible.
 
+### Planetary satellites
+
+The moon selector (O) lists 46 moons, including Earth’s Moon. The 45
+additions are Mars (2), Jupiter (9), Saturn (16), Uranus (5), Neptune (8)
+and Pluto (5). They are the objects with physical radii and matching orbital
+elements in the selected JPL tables, not all discovered moons. Select a moon
+in flight and press G for the moving target, or select it in orbit mode for
+direct inspection. Each moon's radius is its published mean radius;
+small bodies use illustrative irregular geometry. Masses are derived from
+published GM where available and unknown where no usable value is given.
+
+Positions use fixed elliptical Keplerian approximations advancing at the
+published periods from the reference TDB epoch in the specified Laplace,
+equatorial or ecliptic frame. They track the host planet’s position.
+Exact current orbital phases, resonances, precession, mutual interactions,
+and spin/orientation are not reproduced. Moon surfaces and rotation are
+illustrative unless a cached observational map is available. The moons
+move with the same real-time UTC clock as the rest of the system.
+
+Sources:
+- https://ssd.jpl.nasa.gov/sats/phys_par/
+- https://ssd.jpl.nasa.gov/sats/elem/sep.html
+- https://ssd.jpl.nasa.gov/sats/orbits.html
+
 ### Illustrative minor-body populations
 
 Five distinct, deterministic synthetic populations supplement the measured
@@ -153,14 +184,12 @@ eccentricity, nominal size and spin period. Positions update from the
 absolute astronomical epoch using independent Kepler orbits, not the
 ship's speed. There are no mutual gravitational interactions, measured
 orbital elements, exact resonances or physical comet outgassing in this
-illustrative model. Distant point markers are intentionally enlarged and
-subsampled at some viewing distances. In flight, up to 32 nearer bodies
-are rendered as irregular 3D nuclei, with smoothly fading visual enlargement
-to make sparse populations visible. Their locations and navigation distances
-are unchanged. Press M to disable these visibility aids and retain true
-angular sizes; the scene may then look almost empty. H hides or restores the
-entire simulated small-body population. The Oort population's distant
-point indicators appear only when approaching or zooming toward the cloud.
+illustrative model. Optical sizes are never exaggerated: up to 32
+resolved irregular nuclei or resolved comet tails are drawn. A distant
+unresolved nucleus remains invisible even when selected. The belt is
+therefore mostly empty in the optical view; radar can still show the
+locations of the simulated objects. H hides or restores the entire
+simulated population, and M toggles its radar markers.
 
 To inspect a modeled object, select a region (F2–F6), select a travel
 speed and press G to reach the original region waypoint. Then press N
@@ -202,7 +231,10 @@ and ESA/Hubble, run this from the project directory before starting the viewer:
 | Saturn | Illustrative clouds/rings | Hubble OPAL 2023 photo |
 | Uranus | Illustrative clouds | Hubble OPAL 2021 photo |
 | Neptune | Illustrative clouds | Hubble OPAL 2021 photo |
-| Moon | NASA LRO color map | Global mosaic |
+| Earth’s Moon | NASA LRO color map | Global mosaic |
+| Triton | Voyager 2 reconstructed global color map (if compatible and cached) | Original map |
+| Io, Europa, Ganymede, Callisto, Titan, Enceladus, Charon | Illustrative | NASA spacecraft reference image |
+| Other new moons | Illustrative | Not yet available |
 | Pluto | New Horizons 2015 color mosaic (uneven coverage) | Global mosaic |
 | Sun | Illustrative | Not yet available |
 

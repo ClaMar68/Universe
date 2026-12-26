@@ -105,6 +105,62 @@ TEXTURE_SOURCES = (
                    "https://science.nasa.gov/photojournal/pluto-color-map/"),
         "NASA/Johns Hopkins University Applied Physics Laboratory/Southwest Research Institute",
     ),
+    TextureSource(
+        "io", "io-galileo-photo.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia02/pia02308/PIA02308.jpg?fit=clip&h=1536&w=1536",
+        Provenance("Galileo true-color mosaic", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/global-image-of-io-true-color"),
+        "NASA/JPL/University of Arizona", kind="photo",
+    ),
+    TextureSource(
+        "europa", "europa-galileo-photo.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia01/pia01295/PIA01295.jpg?fit=clip&h=260&w=520",
+        Provenance("Galileo natural and enhanced color comparison", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/pj-europa-global-views-in-natural-and-enhanced-colors"),
+        "NASA/JPL/University of Arizona", kind="photo",
+    ),
+    TextureSource(
+        "ganymede", "ganymede-galileo-photo.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia00/pia00716/PIA00716.jpg?fit=clip&h=800&w=800",
+        Provenance("Galileo natural color image", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/ganymede-color-global"),
+        "NASA/JPL", kind="photo",
+    ),
+    TextureSource(
+        "callisto", "callisto-galileo-photo.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia03/pia03456/PIA03456.jpg?fit=clip&h=753&w=740",
+        Provenance("Galileo global color image", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/global-callisto-in-color"),
+        "NASA/JPL/DLR", kind="photo",
+    ),
+    TextureSource(
+        "titan", "titan-cassini-photo.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia06/pia06230/PIA06230.jpg?fit=clip&h=766&w=758",
+        Provenance("Cassini natural color composite", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/cassinis-view-of-titan-natural-color-composite"),
+        "NASA/JPL/Space Science Institute", kind="photo",
+    ),
+    TextureSource(
+        "enceladus", "enceladus-cassini-photo.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia18/pia18435/PIA18435.jpg?fit=clip&h=640&w=1280",
+        Provenance("Cassini global color mosaic set", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/color-maps-of-enceladus-2014"),
+        "NASA/JPL-Caltech/Space Science Institute/Lunar and Planetary Institute", kind="photo",
+    ),
+    TextureSource(
+        "triton", "triton-voyager-map.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia18/pia18668/PIA18668.jpg?fit=clip&h=640&w=1280",
+        Provenance("Voyager 2 reconstructed global color map", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/map-of-triton"),
+        "NASA/JPL-Caltech/Lunar & Planetary Institute", kind="map",
+    ),
+    TextureSource(
+        "charon", "charon-new-horizons-photo.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia19/pia19968/PIA19968.jpg?fit=clip&h=1536&w=1536",
+        Provenance("New Horizons enhanced color image", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/charon-in-enhanced-color"),
+        "NASA/Johns Hopkins University Applied Physics Laboratory/Southwest Research Institute", kind="photo",
+    ),
 )
 
 

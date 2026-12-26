@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from math import cos, radians, sin
 
+from universe.astronomy.satellites import SATELLITES, SATELLITE_PARAMETERS
 from universe.core.celestial_object import DataQuality, Measurement, Provenance, Vector3
 
 JPL_PARAMETERS = Provenance(
@@ -66,7 +67,7 @@ class RotationModel:
 @dataclass(frozen=True, slots=True)
 class PhysicalBody:
     radius_m: Measurement
-    mass_kg: Measurement
+    mass_kg: Measurement | None
     rotation: RotationModel
     atmosphere_color: Vector3
     marker_color: Vector3
@@ -106,3 +107,17 @@ PHYSICAL_BODIES = {
     "pluto": _body(1188, 0.01303, RotationModel(132.993, -6.163, 302.695, 56.3625225),
                    (0.015, 0.03, 0.07), (0.76, 0.65, 0.57), PLUTO_PARAMETERS),
 }
+
+
+for key, satellite in SATELLITES.items():
+    host = PHYSICAL_BODIES[satellite.parent]
+    ra = satellite.pole_ra_deg if satellite.pole_ra_deg is not None else host.rotation.pole_ra_deg
+    dec = satellite.pole_dec_deg if satellite.pole_dec_deg is not None else host.rotation.pole_dec_deg
+    PHYSICAL_BODIES[key] = PhysicalBody(
+        Measurement(satellite.radius_km*1000, SATELLITE_PARAMETERS),
+        Measurement(satellite.gm_km3_s2*1e9/6.67430e-11, SATELLITE_PARAMETERS)
+        if satellite.gm_km3_s2 is not None else None,
+        RotationModel(ra, dec, satellite.mean_anomaly_deg, 360/satellite.period_days),
+        (.22,.12,.04) if key == "titan" else (0.,0.,0.),
+        (.78,.65,.42) if key in ("io", "titan") else (.66,.69,.72),
+    )

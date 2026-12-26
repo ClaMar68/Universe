@@ -163,3 +163,18 @@ class ViewerControlsTests(TestCase):
         self.assertFalse(viewer.galaxy_overview)
         self.assertGreater(viewer.flight.remaining_m(viewer._target_position(viewer.positions),
                                                     viewer._stop_radius()),20000*LIGHT_YEAR_M)
+
+
+    def test_moon_selection_uses_existing_target_and_autopilot(self):
+        viewer = self.viewer
+        viewer.positions["titan"] = (1.4e12, 1e9, 0)
+        viewer._select_moon("titan")
+        self.assertEqual(viewer.view.focus, "titan")
+        self.assertEqual(viewer._active_body(), "titan")
+        self.messenger.send("f9")
+        viewer._select_moon("titan")
+        self.assertEqual(viewer.flight_target, "titan")
+        self.messenger.send("g")
+        self.assertTrue(viewer.flight.autopilot)
+        self.assertEqual(viewer._target_position(viewer.positions), viewer.positions["titan"])
+        self.assertAlmostEqual(viewer._stop_radius(), PHYSICAL_BODIES["titan"].radius_m.value*4.2)
