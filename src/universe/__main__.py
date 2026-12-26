@@ -61,10 +61,12 @@ def main(args: list[str] | None = None) -> None:
         from universe.astronomy.stellar_catalog import download_gaia
 
         try:
-            download_gaia()
+            status = download_gaia()
         except Exception as error:
             print(f"Gaia download failed: {error}", flush=True)
             raise SystemExit(1) from error
+        if status:
+            raise SystemExit(status)
         return
     if options.download_textures:
         from universe.rendering.texture_catalog import download_textures

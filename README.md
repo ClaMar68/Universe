@@ -249,14 +249,22 @@ To import a larger, measured selection, run once from the repository root:
 cmd.exe /d /c ".venv\Scripts\python.exe -m universe --download-stars 2>&1"
 ```
 
-The importer performs two asynchronous ESA Gaia Archive ADQL queries:
-up to 30,000 nearby stars and up to 15,000 bright stars, each with a
-positive parallax of signal-to-noise at least 10 and measured proper
-motion and radial velocity. The returned unique valid rows (at most
-45,000, not a guaranteed count) are saved to git-ignored
-`data/stars/gaia_dr3.csv`. The app uses the local file at the next
-startup; it never queries Gaia while rendering. The importer keeps an
-existing cache intact if the download fails. Gaia DR3 positions are
+The importer sends five smaller public synchronous TAP/ADQL queries
+(up to 10,000 rows each; at most 45,000 per run, not a guaranteed count).
+The first three cover nearby distance ranges; the last two sample bright
+stars farther away. Every source must have positive parallax with
+signal-to-noise at least 10 and measured proper motion and radial velocity.
+It tries ARI Heidelberg, CDS VizieR and the ESA Gaia Archive automatically,
+preferring the last successful service for subsequent batches. Each HTTP
+attempt uses a 90-second socket timeout and prints its status. The
+successful batches are merged by source ID and saved immediately to the
+git-ignored `data/stars/gaia_dr3.csv`; a later failure leaves the cache
+usable. Re-running retries the queries and merges the results without
+duplicates. An incomplete download returns a nonzero exit code.
+The viewer uses the local file at startup and never queries Gaia while
+rendering. VizieR coordinates use the catalogue's J2016.0 epoch; radius
+is not retrieved from that mirror and missing physical values remain
+model estimates. Gaia DR3 positions are
 propagated from each row's reference epoch. The Gaia identifiers are
 stored as decimal strings, not floating point. Close matches to the
 seed stars are deduplicated. Inverting high-quality parallax is an
@@ -271,6 +279,10 @@ processed by the Gaia Data Processing and Analysis Consortium (DPAC).
 Gaia Collaboration et al., 2023, A&A 674, A1, Gaia Data Release 3.
 See the data model:
 https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_main_source_catalogue/ssec_dm_gaia_source.html
+
+Public catalogue services:
+- ARI Heidelberg: https://gaia.ari.uni-heidelberg.de/dr3_tap.html
+- CDS VizieR (I/355/gaiadr3): https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=I/355
 
 Milky Way context:
 https://imagine.gsfc.nasa.gov/science/featured_science/milkyway/

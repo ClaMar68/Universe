@@ -48,16 +48,22 @@ from the SIMBAD astronomical database (CDS). The precise source
 URLs are in the seed records. Photosphere parameters are representative
 and the seed motions are approximations.
 
-The optional Gaia DR3 downloader uses public asynchronous ADQL queries
-and only admits sources with finite six-dimensional astrometric input
-and positive, high-SNR parallax. It stores a CSV cache locally, with
-identifiers preserved as strings, and replaces the cache only after
-both queries produce valid results. It avoids fabricating missing
-radial or transverse velocities. Missing radius and temperature are
-illustrative defaults; all close views are approximate.
+The Gaia DR3 downloader queries public TAP services (ARI Heidelberg,
+CDS VizieR, and ESA) in five smaller distance/brightness batches, trying
+another service on request or data failure. It only admits sources with
+finite six-dimensional astrometric input and positive high-SNR parallax.
+The CSV cache is atomically updated after each successful batch and
+merged by exact source ID. If every service fails, the importer stops
+and retains earlier results; it reports an incomplete download via
+exit status 1. VizieR has equivalent core astrometry at epoch 2016.0;
+its import leaves unavailable physical values blank. No missing radial
+or transverse velocities are fabricated. Missing radius and temperature
+are illustrative defaults; all close views are approximate.
 
 - NASA Milky Way dimensions and solar location:
   https://imagine.gsfc.nasa.gov/science/featured_science/milkyway/
+- ARI Heidelberg Gaia DR3 TAP: https://gaia.ari.uni-heidelberg.de/dr3_tap.html
+- CDS VizieR Gaia DR3 catalogue: https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=I/355
 - ESA Gaia archive: https://gea.esac.esa.int/archive/
 - Gaia DR3 data model (ICRS, reference epoch and proper motion):
   https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_main_source_catalogue/ssec_dm_gaia_source.html

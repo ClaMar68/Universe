@@ -2,6 +2,9 @@ from dataclasses import dataclass
 from math import cos, isfinite, pi, radians, sin
 from pathlib import Path
 import csv
+from io import StringIO
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 import numpy as np
 
@@ -16,15 +19,46 @@ GAIA_COLUMNS = (
     "source_id", "ra", "dec", "parallax", "pmra", "pmdec", "radial_velocity",
     "phot_g_mean_mag", "teff_gspphot", "radius_gspphot", "ref_epoch",
 )
-BASE_QUERY = """
-SELECT TOP {limit} source_id, ra, dec, parallax, pmra, pmdec, radial_velocity,
-    phot_g_mean_mag, teff_gspphot, radius_gspphot, ref_epoch
-FROM gaiadr3.gaia_source
-WHERE parallax > 0 AND parallax_over_error >= 10
-    AND pmra IS NOT NULL AND pmdec IS NOT NULL AND radial_velocity IS NOT NULL
-    AND phot_g_mean_mag IS NOT NULL AND {selection}
-ORDER BY {ordering}
-"""
+GAIA_SERVICES = (
+    ("ARI Heidelberg", "https://gaia.ari.uni-heidelberg.de/tap/sync", False),
+    ("CDS VizieR", "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync", True),
+    ("ESA Gaia Archive", "https://gea.esac.esa.int/tap-server/tap/sync", False),
+)
+GAIA_BATCHES = (
+    (10000, "{p} >= 10 AND {g} < 14", "{p} DESC"),
+    (10000, "{p} >= 5 AND {p} < 10 AND {g} < 14", "{p} DESC"),
+    (10000, "{p} >= 2 AND {p} < 5 AND {g} < 14", "{p} DESC"),
+    (5000, "{p} >= 0.1 AND {p} < 2 AND {g} < 7", "{g} ASC"),
+    (10000, "{p} >= 0.1 AND {p} < 2 AND {g} >= 7 AND {g} < 9", "{g} ASC"),
+)
+GAIA_REQUIRED = tuple(key for key in GAIA_COLUMNS if key not in ("teff_gspphot", "radius_gspphot"))
+
+
+def gaia_query(batch, vizier=False):
+    limit, selection, ordering = batch
+    if vizier:
+        columns = (
+            '"Source" AS source_id, "RA_ICRS" AS ra, "DE_ICRS" AS dec, '
+            '"Plx" AS parallax, "pmRA" AS pmra, "pmDE" AS pmdec, '
+            '"RV" AS radial_velocity, "Gmag" AS phot_g_mean_mag, '
+            '"Teff" AS teff_gspphot'
+        )
+        table = '"I/355/gaiadr3"'
+        p, g = '"Plx"', '"Gmag"'
+        snr = '"e_Plx" > 0 AND "Plx" >= 10 * "e_Plx"'
+        motion = '"pmRA" IS NOT NULL AND "pmDE" IS NOT NULL AND "RV" IS NOT NULL'
+    else:
+        columns = ", ".join(GAIA_COLUMNS)
+        table = "gaiadr3.gaia_source"
+        p, g = "parallax", "phot_g_mean_mag"
+        snr = "parallax_over_error >= 10"
+        motion = "pmra IS NOT NULL AND pmdec IS NOT NULL AND radial_velocity IS NOT NULL"
+    return (
+        f"SELECT TOP {limit} {columns} FROM {table} "
+        f"WHERE {p} > 0 AND {snr} AND {motion} AND {g} IS NOT NULL "
+        f"AND {selection.format(p=p, g=g)} ORDER BY {ordering.format(p=p, g=g)}"
+    )
+
 
 
 def sexagesimal(ra, dec):
@@ -202,31 +236,92 @@ class StarCatalog:
         return partial[0] if len(partial) == 1 else None
 
 
-def download_gaia(path=CATALOG_PATH):
-    from astroquery.gaia import Gaia
-
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _gaia_request(service, batch):
+    name, url, vizier = service
+    query = gaia_query(batch, vizier)
+    parameters = urlencode({
+        "REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv",
+        "MAXREC": batch[0], "QUERY": query,
+    }).encode("ascii")
+    request = Request(url, data=parameters, headers={
+        "User-Agent": "Universe-Simulator/0.1 (Gaia DR3 catalogue importer)",
+        "Accept": "text/csv, text/plain;q=0.9, */*;q=0.1",
+        "Content-Type": "application/x-www-form-urlencoded",
+    })
+    with urlopen(request, timeout=90) as response:
+        payload = response.read().decode("utf-8-sig")
+    reader = csv.DictReader(StringIO(payload), strict=True)
+    names = {field.strip().casefold() for field in (reader.fieldnames or ())}
+    required = set(GAIA_REQUIRED)
+    if vizier:
+        required.remove("ref_epoch")
+    if not required.issubset(names):
+        raise RuntimeError(f"{name} returned no valid Gaia CSV header")
     records = {}
-    print("Downloading high-quality Gaia DR3 six-dimensional star sample...", flush=True)
-    for limit, selection, ordering in (
-        (30000, "parallax >= 2 AND phot_g_mean_mag < 14", "parallax DESC"),
-        (15000, "phot_g_mean_mag < 9 AND parallax >= 0.1", "phot_g_mean_mag ASC"),
-    ):
-        query = BASE_QUERY.format(limit=limit, selection=selection, ordering=ordering)
-        table = Gaia.launch_job_async(query, dump_to_file=False).get_results()
-        for row in table:
-            record = {key: str(row[key]) if not np.ma.is_masked(row[key]) else "" for key in GAIA_COLUMNS}
-            if gaia_star(record) is not None:
-                records[record["source_id"]] = record
-        print(f"Valid unique catalogue rows: {len(records):,}", flush=True)
+    for raw_row in reader:
+        row = {key.strip().casefold(): value for key, value in raw_row.items() if key is not None}
+        if vizier:
+            row["ref_epoch"] = "2016.0"
+        record = {key: (row.get(key) or "").strip() for key in GAIA_COLUMNS}
+        if gaia_star(record) is not None:
+            records[record["source_id"]] = record
     if not records:
-        raise RuntimeError("Gaia returned no valid stars; existing cache was not replaced")
+        raise RuntimeError(f"{name} returned no valid Gaia stars for this batch")
+    return records
+
+
+def _read_gaia_cache(path):
+    if not path.exists():
+        return {}
+    with path.open(newline="", encoding="utf-8-sig") as file:
+        reader = csv.DictReader(file)
+        if not set(GAIA_COLUMNS).issubset(reader.fieldnames or ()):
+            raise ValueError(f"Existing Gaia cache has incomplete columns: {path}")
+        return {row["source_id"]: {key: row[key] for key in GAIA_COLUMNS}
+                for row in reader if gaia_star(row) is not None}
+
+
+def _save_gaia_cache(path, records):
     tmp = path.with_suffix(".tmp")
     with tmp.open("w", encoding="utf-8", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=GAIA_COLUMNS)
         writer.writeheader()
         writer.writerows(records.values())
     tmp.replace(path)
-    print(f"Saved {len(records):,} Gaia DR3 sources to {path}", flush=True)
+
+
+def download_gaia(path=CATALOG_PATH):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = _read_gaia_cache(path)
+    completed = 0
+    services = list(GAIA_SERVICES)
+    print(f"Downloading Gaia DR3 six-dimensional star sample ({len(records):,} cached sources).", flush=True)
+    for index, batch in enumerate(GAIA_BATCHES, 1):
+        for service in services:
+            print(f"Batch {index}/{len(GAIA_BATCHES)}: {service[0]} (up to {batch[0]:,} stars)...", flush=True)
+            try:
+                incoming = _gaia_request(service, batch)
+            except Exception as error:
+                print(f"{service[0]} failed: {error}", flush=True)
+                continue
+            for source_id, record in incoming.items():
+                previous = records.get(source_id, {})
+                for key in ("teff_gspphot", "radius_gspphot"):
+                    if not record[key] and previous.get(key):
+                        record[key] = previous[key]
+                records[source_id] = record
+            _save_gaia_cache(path, records)
+            completed += 1
+            print(f"Saved {len(records):,} unique Gaia DR3 sources to {path}", flush=True)
+            services = [service] + [other for other in services if other != service]
+            break
+        else:
+            print(f"All Gaia services failed for batch {index}; previous cache retained.", flush=True)
+            break
+    if completed != len(GAIA_BATCHES):
+        print(f"Download incomplete: {completed}/{len(GAIA_BATCHES)} batches finished. "
+              f"{len(records):,} cached sources are available. Run again to retry.", flush=True)
+        return 1
+    print(f"Download complete: {len(records):,} unique Gaia DR3 sources available offline.", flush=True)
     return 0
