@@ -50,8 +50,23 @@ def format_report(model: UniverseModel) -> str:
 
 def main(args: list[str] | None = None) -> None:
     parser = ArgumentParser(description="Universe Simulator | Real-time solar system")
-    parser.add_argument("--watch", action="store_true", help="Refresh once per second")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--watch", action="store_true", help="Refresh once per second")
+    mode.add_argument("--view", action="store_true", help="Open the 3D solar system")
+    mode.add_argument("--download-textures", action="store_true", help="Download NASA Earth and Moon maps")
     options = parser.parse_args([] if args is None else args)
+
+    if options.download_textures:
+        from universe.rendering.texture_catalog import download_textures
+
+        if download_textures():
+            raise SystemExit(1)
+        return
+    if options.view:
+        from universe.rendering.viewer import run_viewer
+
+        run_viewer()
+        return
 
     try:
         project_version = version("universe-simulator")
