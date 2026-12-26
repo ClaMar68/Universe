@@ -318,9 +318,10 @@ class SolarSystemViewer(ShowBase):
             label.hide()
             self.galaxy_labels[key] = label
         self.near_star_labels = []
-        for star in SEED_STARS:
-            label = OnscreenText(text=star.name, parent=self.aspect2d, pos=(0,0), scale=.034,
-                                 fg=(.88,.91,1,1), align=TextNode.ALeft, shadow=(0,0,0,1))
+        for _ in range(8):
+            label = OnscreenText(text="", parent=self.aspect2d, pos=(0,0), scale=.034,
+                                 fg=(.88,.91,1,1), align=TextNode.ALeft, shadow=(0,0,0,1),
+                                 mayChange=True)
             label.hide()
             self.near_star_labels.append(label)
         self.waypoint_marker = marker_mesh.copyTo(self.render)
@@ -445,7 +446,6 @@ class SolarSystemViewer(ShowBase):
         if not self.radar_trail or self.flight.travelled_m > self.radar_travelled:
             self.radar_trail.append(ship_m)
         self.radar_travelled = self.flight.travelled_m
-        displacement = subtract(ship_m, self.radar_previous) if self.radar_previous is not None else (0.0, 0.0, 0.0)
         extent = 0.177
         center_y = -0.015
 
@@ -510,14 +510,8 @@ class SolarSystemViewer(ShowBase):
 
         if self.radar_local:
             radius_m = local_radar_range(self.flight.speed.meters_per_second)
-            frame = self.radar_frame
-            if (frame is None or frame.radius_m != radius_m or frame.needs_recenter(ship_m)):
-                direction = displacement if hypot(*displacement) > 0 else self.flight.direction
-                anchor = ship_m
-                if frame is None and self.radar_previous is not None and hypot(*displacement) < 0.72 * radius_m:
-                    anchor = self.radar_previous
-                frame = RadarFrame.at(anchor, direction, radius_m)
-                self.radar_frame = frame
+            frame = RadarFrame.at(ship_m, self.flight.direction, radius_m)
+            self.radar_frame = frame
 
             project = frame.coordinates
             self.nav_map_title.setText("LOCAL FLIGHT RADAR (R)")
@@ -549,15 +543,18 @@ class SolarSystemViewer(ShowBase):
                 if hypot(bx, by) <= 0.97 and abs(bz) <= 0.97:
                     mark(bx, by, (*PHYSICAL_BODIES[key].marker_color, 1), 0.035)
             draw_trail(project)
-            x, y, _ = project(ship_m)
             tx, ty, depth = project(target_m)
-            route(x, y, tx, ty)
-            hx, hy, _ = project(add(ship_m, scale(self.flight.direction, frame.radius_m)))
-            heading_mark(x, y, hx-x, hy-y)
             beyond_range = hypot(tx, ty, depth) > 1
+            planar = hypot(tx, ty)
+            if beyond_range and planar > 0:
+                tx, ty = tx * .97 / planar, ty * .97 / planar
+            route(0, 0, tx, ty)
+            heading_mark(0, 0, 0, 1)
             self.nav_map_scale.setText(f"Range: {distance_label(frame.radius_m)}  |  cyan: ship/trail")
-            self.nav_map_details.setText("Amber: target bearing (off scale)" if beyond_range else
-                                        "Amber: target projection")
+            self.nav_map_details.setText(
+                f"Target: {distance_label(hypot(*subtract(target_m, ship_m)))}"
+                + (" (off scale)" if beyond_range else "")
+            )
         else:
             sun = positions["sun"]
             observer = equatorial_to_ecliptic(subtract(ship_m, sun))
@@ -1519,14 +1516,25 @@ class SolarSystemViewer(ShowBase):
                 marker.setScale(.047)
                 marker.show()
                 self._project_label(self.galaxy_labels[key], center)
-        elif is_interstellar:
-            for i, label in enumerate(self.near_star_labels):
+        elif is_interstellar and self.view.labels:
+            offsets = self.star_positions_m - np.asarray(eye_world)
+            distances = np.linalg.norm(offsets, axis=1)
+            candidates = np.flatnonzero(distances < 5000 * LIGHT_YEAR_M)
+            if len(candidates) > 48:
+                candidates = candidates[np.argpartition(distances[candidates], 47)[:48]]
+            label_index = 0
+            for i in candidates[np.argsort(distances[candidates])]:
                 if self.flight_target == "catalog-star" and self.stellar_target_index == i:
                     continue
-                if hypot(*subtract(tuple(self.star_positions_m[i]), eye_world)) < 60*LIGHT_YEAR_M:
-                    center, _ = self._marker_center(relative_units(tuple(self.star_positions_m[i]),
-                                                                   origin, meters_per_unit), camera)
-                    self._project_label(label, center)
+                label = self.near_star_labels[label_index]
+                label.setText(f"{self.star_catalog.stars[i].name} ({distances[i]/LIGHT_YEAR_M:,.1f} ly)")
+                center, _ = self._marker_center(relative_units(tuple(self.star_positions_m[i]),
+                                                                origin, meters_per_unit), camera)
+                self._project_label(label, center)
+                if not label.isHidden():
+                    label_index += 1
+                    if label_index == len(self.near_star_labels):
+                        break
         for key, body in sorted(self.bodies.items(), key=lambda item: item[0] != self._active_body()):
             if self.galaxy_overview or (is_interstellar and key != "sun"):
                 body.hide()

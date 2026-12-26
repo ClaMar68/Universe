@@ -27,7 +27,11 @@ The model is stored independently of the observed catalogue.
 Resolved stellar photospheres use illustrative colored textures on
 spheres at approximate stellar radii. Distant stars are point-rendered
 in separate catalogue and synthetic buffers. The latter is not a
-photometric reconstruction; color and brightness are illustrative.
+photometric reconstruction; color and brightness are illustrative. In ship
+view the synthetic stars use a bolometric luminosity proxy from radius and
+temperature and inverse-square distance, compressed for display with a
+visibility floor. The nearest projected catalogue stars can be labelled
+with their true distance. The galaxy overview retains illustrative brightness.
 The coordinate origin continues to be locally rebased for numerical
 precision, and render depth limits do not modify physical positions.
 

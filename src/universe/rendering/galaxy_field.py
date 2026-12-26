@@ -3,10 +3,20 @@ from panda3d.core import (
     Geom, GeomNode, GeomPoints, GeomVertexData, GeomVertexFormat, Vec3,
 )
 
-from universe.astronomy.stellar_catalog import PARSEC_M
+from universe.astronomy.stellar_catalog import PARSEC_M, SOLAR_RADIUS_M
 from universe.rendering.geometry import sphere_node
 
 POINT_DTYPE = np.dtype([("position", np.float32, 3), ("color", np.uint8, 4)])
+
+
+def stellar_brightness(absolute_mag, distance_m, minimum=.015):
+    apparent = absolute_mag + 5*np.log10(np.maximum(distance_m/PARSEC_M, 1e-10)/10)
+    return np.clip(10**(-.13*(apparent-2)), minimum, 1.)
+
+
+def model_absolute_magnitude(radii_m, temperature_k):
+    luminosity = (radii_m/SOLAR_RADIUS_M)**2 * (temperature_k/5772.)**4
+    return 4.74 - 2.5*np.log10(np.maximum(luminosity, 1e-12))
 
 
 class StarPoints:
@@ -104,11 +114,11 @@ class GalaxyField:
                     close.append((float(ratios[i]), kind, int(i), offsets[i]/scale_m+camera, data))
                 coords[indices] = camera
             if kind == "catalog-star":
-                apparent = data.absolute_mag + 5*np.log10(np.maximum(distances/PARSEC_M, 1e-10)/10)
-                brightness = np.clip(10**(-.13*(apparent-2)), .015, 1.)
+                brightness = stellar_brightness(data.absolute_mag, distances)
                 color = data.colors*brightness[:, None]
             else:
-                brightness = data.luminance * .65
+                brightness = stellar_brightness(
+                    model_absolute_magnitude(data.radii_m, data.temperature_k), distances, .035)
                 color = data.colors * brightness[:, None]
             points.fill(coords, color)
         close.sort(key=lambda c: (c[1] == selected_kind and c[2] == selected_index, c[0]), reverse=True)

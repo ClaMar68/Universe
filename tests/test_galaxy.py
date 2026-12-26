@@ -32,6 +32,25 @@ class GalaxyModelTests(TestCase):
                                SUN_RADIUS_LY+40000, places=4)
         self.assertLessEqual(np.linalg.norm(model.xyz_m/LIGHT_YEAR_M, axis=1).max(), GALAXY_RADIUS_LY+1e-6)
 
+    def test_stellar_projection_changes_with_observer_position(self):
+        from universe.rendering.galaxy_field import GalaxyField
+
+        positions = np.array(((100., 100., 0.), (100., 0., 0.)))
+        before, _, d_before = GalaxyField._project(positions, np.zeros(3), np.zeros(3), 1.)
+        after, _, d_after = GalaxyField._project(positions, np.array((50., 0., 0.)), np.zeros(3), 1.)
+        self.assertGreater(before[0, 0]/before[0, 1], after[0, 0]/after[0, 1])
+        self.assertTrue(np.all(d_after < d_before))
+
+    def test_model_star_brightness_changes_with_distance(self):
+        from universe.rendering.galaxy_field import stellar_brightness, model_absolute_magnitude
+        from universe.astronomy.stellar_catalog import PARSEC_M, SOLAR_RADIUS_M
+
+        mag = model_absolute_magnitude(np.array((SOLAR_RADIUS_M,)), np.array((5772.,)))
+        np.testing.assert_allclose(mag, (4.74,))
+        values = stellar_brightness(mag, np.array((10., 100., 1000.))*PARSEC_M)
+        self.assertGreater(values[0], values[1])
+        self.assertGreater(values[1], values[2])
+
     def test_model_deterministic_and_moving_without_flight_speed(self):
         model = GalaxyModel(count_scale=.05)
         start = model.positions_m(9000)
