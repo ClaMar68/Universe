@@ -20,7 +20,7 @@ from universe.astronomy.minor_population import MinorPopulation, POPULATIONS
 from universe.astronomy.galaxy import (
     GalaxyModel, GALACTIC_TARGETS, GALACTIC_EAST, ICRS_TO_GALACTIC, GALAXY_RADIUS_LY,
 )
-from universe.astronomy.stellar_catalog import StarCatalog, SEED_STARS
+from universe.astronomy.stellar_catalog import StarCatalog, SEED_STARS, HYG_SOURCE
 from universe.astronomy.physical import PHYSICAL_BODIES
 from universe.astronomy.satellites import SATELLITES
 from universe.astronomy.pluto import equatorial_to_ecliptic
@@ -33,7 +33,7 @@ from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIG
 from universe.rendering.geometry import ring_node, sphere_node
 from universe.rendering.minor_field import MinorField, irregular_node
 from universe.rendering.galaxy_field import GalaxyField, StarPoints
-from universe.rendering.optics import CAMERA_MAGNITUDE, EYE_MAGNITUDE, MAJOR_ALBEDO, display_brightness, reflected_magnitude
+from universe.rendering.optics import EXPOSURE_MODES, MAJOR_ALBEDO, display_brightness, reflected_magnitude
 from universe.rendering.procedural import procedural_surface
 from universe.rendering.scene_math import ViewState, local_direction, disk_resolvable, pixel_radius_ratio, projected_sphere, relative_units, unit_direction
 from universe.rendering.texture_catalog import (
@@ -194,7 +194,7 @@ def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
 
 class SolarSystemViewer(ShowBase):
     def __init__(self) -> None:
-        loadPrcFileData("", "window-title Universe Simulator | Optical v3 + Sensor\nwin-size 1280 800\nshow-frame-rate-meter false")
+        loadPrcFileData("", "window-title Universe Simulator | Optical v4 + All-sky\nwin-size 1280 800\nshow-frame-rate-meter false")
         super().__init__()
         self.disableMouse()
         self.setBackgroundColor(0.009, 0.014, 0.025, 1)
@@ -220,7 +220,7 @@ class SolarSystemViewer(ShowBase):
         self.flight_target = "sun"
         self.waypoint_offset = None
         self.minor_visible = True
-        self.camera_exposure = True
+        self.exposure_index = 0
         self.sensor_enabled = True
         self.sensor_geometry = None
         self.sensor_count = 0
@@ -264,7 +264,9 @@ class SolarSystemViewer(ShowBase):
             properties = WindowProperties()
             properties.setForeground(True)
             self.win.requestProperties(properties)
-        print(f"Universe Simulator ready | Optical v3 + Sensor | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar.", flush=True)
+        print(f"Universe Simulator ready | Optical v4 + All-sky | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
+        if self.star_catalog.hyg_error:
+            print(f"HYG catalogue unavailable: {self.star_catalog.hyg_error}", flush=True)
 
     def _create_scene(self) -> None:
         shader = body_shader()
@@ -384,7 +386,7 @@ class SolarSystemViewer(ShowBase):
             )
         for index, (text, action, callback) in enumerate((
             ("X  Sensor overlay: ON", "x", self._toggle_sensor),
-            ("Z  Camera exposure", "z", self._toggle_exposure),
+            ("Z  Wide field", "z", self._toggle_exposure),
         )):
             self.galactic_buttons[action] = DirectButton(
                 text=text, parent=self.a2dTopCenter, pos=(-.25+index*.5,0,-.18),
@@ -543,19 +545,17 @@ class SolarSystemViewer(ShowBase):
             mark(0, 0, (0.30, 0.39, 0.46, 1), 0.022)
             if self.minor_visible and self.view.markers:
                 offsets = self.minor_positions_m - np.asarray(subtract(frame.anchor_m, positions["sun"]))
-                projected = offsets @ np.asarray((frame.right, frame.forward, frame.normal)).T / frame.radius_m
                 visible = radar_contact_indices(offsets, frame.radius_m)
-                for index in visible:
-                    bx, by, _ = projected[index]
+                projected = offsets[visible] @ np.asarray((frame.right, frame.forward, frame.normal)).T / frame.radius_m
+                for index, (bx, by, _) in zip(visible, projected, strict=True):
                     mark(bx, by, self.minor_population.spec(int(index)).color, .009)
             for kind, field in (("catalog", self.star_positions_m), ("model", self.galaxy_positions_m)):
                 if kind=="model" and not self.galaxy_visible:
                     continue
                 offsets = field-np.asarray(frame.anchor_m)
-                projected = offsets @ np.asarray((frame.right,frame.forward,frame.normal)).T/frame.radius_m
                 visible = radar_contact_indices(offsets, frame.radius_m)
-                for index in visible:
-                    bx, by, _ = projected[index]
+                projected = offsets[visible] @ np.asarray((frame.right,frame.forward,frame.normal)).T/frame.radius_m
+                for bx, by, _ in projected:
                     mark(bx, by, (.68,.79,.96,1) if kind=="catalog" else (.45,.52,.65,1), .016)
             for key, world in positions.items():
                 bx, by, bz = project(world)
@@ -847,8 +847,8 @@ class SolarSystemViewer(ShowBase):
 
     def _toggle_exposure(self) -> None:
         if self.speed_entry is None:
-            self.camera_exposure = not self.camera_exposure
-            self.galactic_buttons["z"]["text"] = "Z  Camera exposure" if self.camera_exposure else "Z  Naked-eye exposure"
+            self.exposure_index = (self.exposure_index+1) % len(EXPOSURE_MODES)
+            self.galactic_buttons["z"]["text"] = f"Z  {EXPOSURE_MODES[self.exposure_index][0]}"
 
     def _toggle_markers(self) -> None:
         if self.speed_entry is not None:
@@ -1033,7 +1033,7 @@ class SolarSystemViewer(ShowBase):
             text=f"STELLAR NAVIGATION   |   {len(self.star_catalog):,} catalogue stars",
             parent=panel, pos=(0,.51), scale=.044, fg=(.88,.95,1,1), sort=81)
         self.star_dialog_status = OnscreenText(
-            text="Choose a named star or enter its name / Gaia DR3 source ID.",
+            text="Choose a named star or enter its name / HIP or Gaia DR3 ID.",
             parent=panel, pos=(0,.43), scale=.033, fg=(.8,.89,1,1), mayChange=True, sort=81)
         self.star_entry = DirectEntry(
             parent=panel, pos=(-.65,0,.33), scale=.046, width=23,
@@ -1439,8 +1439,8 @@ class SolarSystemViewer(ShowBase):
             f"Surface: {self.surface_sources[self.view.focus]}\n"
             f"{self._image_hint()}\n"
             f"Small bodies: {self._minor_status()}\n"
-            f"Stars: {len(self.star_catalog):,} catalogue | {len(self.galaxy_model):,} model (T)\n"
-            f"Exposure: {'camera' if self.camera_exposure else 'naked eye'} (Z)"
+            f"Stars: {self.star_catalog.hyg_count:,} HYG | {self.star_catalog.gaia_count:,} Gaia | {len(self.galaxy_model):,} model (T)\n"
+            f"Exposure: {EXPOSURE_MODES[self.exposure_index][0]} (Z)"
 
         )
         self.help_text.setText(
@@ -1503,7 +1503,9 @@ class SolarSystemViewer(ShowBase):
         elif self.flight_target == "catalog-star":
             star = self.star_catalog.stars[self.stellar_target_index]
             radius = float(self.star_catalog.radii_m[self.stellar_target_index])
-            target_detail = ("Gaia DR3 catalogue" if star.name.startswith("Gaia DR3") else "Observed astrometry (seed)")
+            target_detail = ("Gaia DR3 catalogue" if star.name.startswith("Gaia DR3") else
+                             "HYG astrometry (radial speed may be missing)" if star.source == HYG_SOURCE else
+                             "Observed astrometry (seed)")
             target_detail += f" | Approx. radius {radius/1000:,.0f} km"
             altitude_detail = f"Target altitude: {max(0., distance-radius)/1000:,.0f} km\n"
         elif self.flight_target == "model-star":
@@ -1537,8 +1539,8 @@ class SolarSystemViewer(ShowBase):
             f"{region}\n"
             f"{target_detail}\n"
             f"Small bodies: {self._minor_status()}\n"
-            f"Stars: {len(self.star_catalog):,} catalogue | {len(self.galaxy_model):,} model (T)\n"
-            f"Exposure: {'camera' if self.camera_exposure else 'naked eye'} (Z) | Sensor: "
+            f"Stars: {self.star_catalog.hyg_count:,} HYG | {self.star_catalog.gaia_count:,} Gaia | {len(self.galaxy_model):,} model (T)\n"
+            f"Exposure: {EXPOSURE_MODES[self.exposure_index][0]} (Z) | Sensor: "
             f"{str(self.sensor_count) + ' contacts' if self.sensor_enabled else 'OFF'} (X)"
         )
         self.help_text.setText(
@@ -1638,7 +1640,7 @@ class SolarSystemViewer(ShowBase):
         self.scene_meters_per_unit = meters_per_unit
         height = self.win.getYSize() if self.win is not None else 800
         min_ratio = pixel_radius_ratio(1.0, self.camLens.getFov()[1], height)
-        magnitude_limit = CAMERA_MAGNITUDE if self.camera_exposure else EYE_MAGNITUDE
+        magnitude_limit = EXPOSURE_MODES[self.exposure_index][1]
         self.minor_field.update(
             self.minor_positions_m, positions["sun"], origin, meters_per_unit, camera,
             orientation_days, self.minor_visible and not is_interstellar and not self.galaxy_overview,

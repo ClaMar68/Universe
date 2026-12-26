@@ -29,7 +29,8 @@ Unresolved sunlit bodies use approximate geometric albedo, Lambert phase
 and inverse-square illumination and observer distance to estimate reflected
 light. Gaia/seed absolute magnitudes or model luminosity estimates determine
 stellar apparent magnitude by the distance modulus. The default illustrative
-camera exposure fades to zero at 14.5; Z toggles the eye limit of 6.5.
+wide-field camera fades to zero at 9.0; Z cycles deep camera (14.5)
+and approximate naked eye (6.5).
 No distance-independent minimum brightness is used. Stellar photospheres
 use physical angular radii once resolved. Galactic overview and radar are
 explicit schematic navigation displays, not optical renderings.

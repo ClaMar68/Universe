@@ -30,8 +30,13 @@ in separate catalogue and synthetic buffers. The latter is not a
 photometric reconstruction; color and brightness are illustrative. In ship
 view the synthetic stars use a bolometric luminosity proxy from radius and
 temperature and inverse-square distance, compressed for display with a
-fade to zero at limiting magnitude 14.5 (illustrative camera exposure) or
-6.5 (approximate naked-eye exposure, Z) instead of a visibility floor.
+fade to zero at limiting magnitude 9.0 (wide field), 14.5 (deep camera)
+or 6.5 (approximate naked-eye exposure), cycled with Z.
+The default wide-field mode matches the bundled HYG bright-star coverage.
+HYG adds catalogued J2000 positions, distances and available proper motions
+from its Hipparcos/Yale/Gliese compilation. Missing velocities and estimated
+stellar properties are not measurements. Approximate angular and distance
+cross-matches preserve the original Gaia and seed astrometry.
 The nearest optically visible catalogue stars can be labelled with their
 true distance. The galaxy overview retains illustrative brightness.
 The coordinate origin continues to be locally rebased for numerical

@@ -3,7 +3,9 @@ import numpy as np
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M
 
 EYE_MAGNITUDE = 6.5
+WIDE_FIELD_MAGNITUDE = 9.0
 CAMERA_MAGNITUDE = 14.5
+EXPOSURE_MODES = (("Wide field", WIDE_FIELD_MAGNITUDE), ("Deep camera", CAMERA_MAGNITUDE), ("Naked eye", EYE_MAGNITUDE))
 
 MAJOR_ALBEDO = {
     "mercury": .14, "venus": .67, "earth": .43, "mars": .17,

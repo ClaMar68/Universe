@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from math import cos, isfinite, pi, radians, sin
 from pathlib import Path
 import csv
+import gzip
 from io import BytesIO, StringIO
 import ssl
 from urllib.error import HTTPError
@@ -18,6 +19,8 @@ SOLAR_RADIUS_M = 695700000.0
 MAS_RAD = pi / (180 * 3600 * 1000)
 GAIA_URL = "https://gea.esac.esa.int/archive/"
 CATALOG_PATH = Path("data/stars/gaia_dr3.csv")
+HYG_PATH = Path(__file__).with_name("data") / "hyg_bright.csv.gz"
+HYG_SOURCE = "https://github.com/astronexus/HYG-Database/blob/main/hyg/CURRENT/hygdata_v41.csv"
 GAIA_COLUMNS = (
     "source_id", "ra", "dec", "parallax", "pmra", "pmdec", "radial_velocity",
     "phot_g_mean_mag", "teff_gspphot", "radius_gspphot", "ref_epoch",
@@ -179,11 +182,58 @@ def gaia_star(row):
         return None
 
 
+def hyg_star(row):
+    try:
+        ident = int(row["id"])
+        ra = float(row["ra"])*15.
+        dec = float(row["dec"])
+        distance = float(row["dist"])
+        magnitude = float(row["mag"])
+        if ident <= 0 or not all(map(isfinite, (ra, dec, distance, magnitude))):
+            return None
+        if not (0 <= ra < 360 and -90 <= dec <= 90 and 0 < distance < 100000 and magnitude <= 9.):
+            return None
+        def optional(key, default):
+            try:
+                value = float(row[key])
+                return value if isfinite(value) else default
+            except (ValueError, KeyError, TypeError):
+                return default
+        bv = optional("ci", .656)
+        bv = min(2.4, max(-.35, bv))
+        temperature = 4600.*(1/(.92*bv+1.7)+1/(.92*bv+.62))
+        temperature = min(30000., max(2500., temperature))
+        luminosity = max(1e-6, optional("lum", 1.))
+        radius = min(3000., max(.01, luminosity**.5*(5772./temperature)**2))
+        hip = row.get("hip", "").strip()
+        name = row.get("proper", "").strip() or (f"HIP {hip}" if hip else f"HYG {ident}")
+        star = Star(name, ra, dec, 1000./distance, optional("pmra", 0.),
+                    optional("pmdec", 0.), optional("rv", 0.), magnitude,
+                    temperature, radius, 2000., HYG_SOURCE, True)
+        aliases = (f"HYG {ident}", f"HIP {hip}" if hip else "", row.get("proper", "").strip())
+        return star, tuple(alias.casefold() for alias in aliases if alias)
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def read_hyg(path):
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as file:
+        reader = csv.DictReader(file)
+        if not {"id", "hip", "proper", "ra", "dec", "dist", "pmra", "pmdec", "rv", "mag", "ci", "lum"}.issubset(reader.fieldnames or ()):
+            raise ValueError("Incomplete HYG catalogue columns")
+        return [result for row in reader if (result := hyg_star(row)) is not None]
+
+
 class StarCatalog:
-    def __init__(self, path=CATALOG_PATH):
+    def __init__(self, path=CATALOG_PATH, bright_path=None):
         self.stars = list(SEED_STARS)
         self.cache_error = None
+        self.hyg_error = None
+        self.hyg_count = 0
+        self.aliases = {}
         path = Path(path)
+        if bright_path is None and path == CATALOG_PATH:
+            bright_path = HYG_PATH
         if path.exists():
             try:
                 with path.open(newline="", encoding="utf-8-sig") as file:
@@ -202,11 +252,26 @@ class StarCatalog:
         self._arrays()
         if len(self.stars) > len(SEED_STARS):
             self._remove_seed_duplicates()
+        self.gaia_count = len(self.stars) - len(SEED_STARS)
+        if bright_path is not None:
+            try:
+                self._merge_hyg(read_hyg(bright_path))
+            except (OSError, EOFError, ValueError, UnicodeError, csv.Error) as error:
+                self.hyg_error = str(error)
 
     def _arrays(self):
-        states = [star.state() for star in self.stars]
-        self.reference_m = np.array([s[0] for s in states])
-        self.velocity_m_s = np.array([s[1] for s in states])
+        ra = np.deg2rad([s.ra_deg for s in self.stars])
+        dec = np.deg2rad([s.dec_deg for s in self.stars])
+        cr, sr, cd, sd = np.cos(ra), np.sin(ra), np.cos(dec), np.sin(dec)
+        unit = np.column_stack((cd*cr, cd*sr, sd))
+        east = np.column_stack((-sr, cr, np.zeros(len(ra))))
+        north = np.column_stack((-sd*cr, -sd*sr, cd))
+        distance = PARSEC_M*1000./np.array([s.parallax_mas for s in self.stars])
+        pmra = np.array([s.pmra_mas_year for s in self.stars])
+        pmdec = np.array([s.pmdec_mas_year for s in self.stars])
+        rv = np.array([s.radial_km_s for s in self.stars])
+        self.reference_m = unit*distance[:, None]
+        self.velocity_m_s = unit*rv[:, None]*1000 + (east*pmra[:, None]+north*pmdec[:, None])*(distance*MAS_RAD/JULIAN_YEAR_SECONDS)[:, None]
         self.position_j2000_m = self.reference_m + self.velocity_m_s * np.array(
             [(2000-star.epoch)*JULIAN_YEAR_SECONDS for star in self.stars])[:, None]
         self.radii_m = np.array([star.radius_solar*SOLAR_RADIUS_M for star in self.stars])
@@ -228,6 +293,41 @@ class StarCatalog:
         self.stars = self.stars[:count]+[s for s, k in zip(self.stars[count:], keep, strict=True) if k]
         self._arrays()
 
+    def _merge_hyg(self, records):
+        from scipy.spatial import cKDTree
+
+        if not records:
+            return
+        existing = self.position_j2000_m
+        existing_distance = np.linalg.norm(existing, axis=1)
+        tree = cKDTree(existing/existing_distance[:, None])
+        incoming = [star for star, _ in records]
+        ra = np.deg2rad([s.ra_deg for s in incoming])
+        dec = np.deg2rad([s.dec_deg for s in incoming])
+        incoming_direction = np.column_stack((np.cos(dec)*np.cos(ra), np.cos(dec)*np.sin(ra), np.sin(dec)))
+        incoming_distance = PARSEC_M*1000./np.array([s.parallax_mas for s in incoming])
+        separation, nearest = tree.query(incoming_direction, k=1)
+        seed_names = {star.name.casefold(): i for i, star in enumerate(self.stars[:len(SEED_STARS)])}
+        for i, ((star, aliases), match) in enumerate(zip(records, nearest, strict=True)):
+            match = int(match)
+            same_angle = separation[i] <= 2*sin(radians(6/3600)/2)
+            similar_distance = abs(existing_distance[match]-incoming_distance[i]) <= .4*max(existing_distance[match], incoming_distance[i])
+            if star.name.casefold() in seed_names:
+                target = seed_names[star.name.casefold()]
+            elif same_angle and similar_distance:
+                target = match
+            else:
+                target = len(self.stars)
+                self.stars.append(star)
+                self.hyg_count += 1
+            for alias in aliases:
+                previous = self.aliases.get(alias)
+                if previous is None and alias not in self.aliases:
+                    self.aliases[alias] = target
+                elif previous != target:
+                    self.aliases[alias] = None
+        self._arrays()
+
     def __len__(self):
         return len(self.stars)
 
@@ -242,6 +342,8 @@ class StarCatalog:
         query = query.strip().casefold()
         if not query:
             return None
+        if query in self.aliases and self.aliases[query] is not None:
+            return self.aliases[query]
         exact = [i for i, star in enumerate(self.stars)
                  if star.name.casefold() == query or star.name.casefold() == "gaia dr3 "+query]
         if exact:

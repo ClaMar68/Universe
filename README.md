@@ -54,9 +54,10 @@ size then grows continuously without a minimum size or exaggerated marker.
 Saturn's rings scale with Saturn and may resolve before its disk. The field
 of view and window resolution determine the threshold. Unresolved luminous
 or reflecting objects can appear as points of light when sufficiently bright.
-The default illustrative camera exposure reaches magnitude 14.5; Z switches
-to the approximate unaided-eye limit of magnitude 6.5. Both have a smooth
-brightness falloff, not a minimum brightness floor. The sensor overlay (X)
+The default wide-field camera reaches magnitude 9.0, matching the bundled
+all-sky bright-star supplement. Z cycles wide field, deep camera (14.5)
+and approximate naked eye (6.5). All use a smooth brightness falloff,
+not a minimum brightness floor. The sensor overlay (X)
 uses hollow colored diamonds for optically invisible local radar contacts
 in the camera's field of view, only in flight. These are navigation aids,
 not physical bodies. The catalog and galaxy population remain incomplete.
@@ -123,7 +124,7 @@ continues at UTC in real time regardless of speed.
 | N | Select nearest simulated small body (within selected region if any); G flies to it |
 | M | Toggle minor-body radar/map and sensor contacts; optical sizes are unchanged |
 | X | Toggle local sensor overlay (hollow diamonds; on by default in flight) |
-| Z | Switch illustrative camera exposure / naked-eye exposure |
+| Z | Cycle wide field (9.0), deep camera (14.5), naked eye (6.5) |
 | L | Toggle labels of optically visible bodies |
 | P | Open/close the original source image of the selected body |
 | V | Switch Venus between illustrative clouds and measured radar surface |
@@ -292,6 +293,23 @@ catalogue star labels show actual distances (L to toggle). Model stars have
 illustrative distance-dependent brightness, not true measured photometry. The galactic center
 and far-side disk are navigation waypoints only, not a reconstruction of
 Sagittarius A* or a physical black-hole simulation.
+
+### Bundled all-sky bright-star catalogue
+
+The original 36 HATS partitions sampled small, separated areas rather
+than an all-sky survey. HYG v4.1 (David Nash / Astronexus) now supplies a
+bundled 78,163-row bright-star subset, selected to magnitude 9 with
+usable catalogue distances. The HYG catalogue compilation draws from
+Hipparcos, Yale Bright Star and Gliese. It is not as precise or complete
+as Gaia; missing radial speeds are zero in propagation, and radii and
+colours are estimates. Existing Gaia files are retained unchanged and
+their six-dimensional astrometry takes precedence for approximate
+J2000 position/distance matches. HYG and HIP identifiers are searchable.
+The wide-field exposure is the default; deep exposure may still show
+Gaia sampling footprints because the Gaia cache is incomplete.
+The bundled subset requires no extra download. Data attribution and
+CC BY-SA 4.0 licensing are in
+[src/universe/astronomy/data/HYG_NOTICE.md](src/universe/astronomy/data/HYG_NOTICE.md).
 
 ### Add real Gaia DR3 stars
 
