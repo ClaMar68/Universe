@@ -1,0 +1,108 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+import csv
+import sys
+
+import numpy as np
+
+from universe.astronomy.galaxy import (
+    GalaxyModel, GALAXY_RADIUS_LY, SUN_RADIUS_LY, ICRS_TO_GALACTIC,
+)
+from universe.astronomy.stellar_catalog import (
+    StarCatalog, SEED_STARS, GAIA_COLUMNS, gaia_star, download_gaia,
+)
+from universe.navigation.travel import LIGHT_YEAR_M
+
+
+class GalaxyModelTests(TestCase):
+    def test_scale_and_coordinates(self):
+        model = GalaxyModel(count_scale=.05)
+        np.testing.assert_allclose(ICRS_TO_GALACTIC @ ICRS_TO_GALACTIC.T, np.eye(3), atol=1e-9)
+        self.assertAlmostEqual(np.linalg.norm(model.waypoint_m("galactic-center", 0))/LIGHT_YEAR_M,
+                               SUN_RADIUS_LY, places=4)
+        self.assertAlmostEqual(np.linalg.norm(model.waypoint_m("far-side-disk", 0))/LIGHT_YEAR_M,
+                               SUN_RADIUS_LY+40000, places=4)
+        self.assertLessEqual(np.linalg.norm(model.xyz_m/LIGHT_YEAR_M, axis=1).max(), GALAXY_RADIUS_LY+1e-6)
+
+    def test_model_deterministic_and_moving_without_flight_speed(self):
+        model = GalaxyModel(count_scale=.05)
+        start = model.positions_m(9000)
+        np.testing.assert_array_equal(start, GalaxyModel(count_scale=.05).positions_m(9000))
+        after = model.positions_m(9000+1/86400)
+        self.assertTrue(np.all(np.isfinite(after)))
+        self.assertGreater(np.linalg.norm(after-start,axis=1).max(), 1000)
+        self.assertLess(np.linalg.norm(after-start,axis=1).max(), 1e6)
+        self.assertEqual(model.nearest(start[10],start),10)
+        self.assertIn("simulated",model.name(10))
+        self.assertEqual(len(GalaxyModel()),42000)
+
+
+def sample_row(source_id="1234567890123456789"):
+    return dict(source_id=source_id, ra="45", dec="12", parallax="10",
+                pmra="13", pmdec="-15", radial_velocity="25",
+                phot_g_mean_mag="8", teff_gspphot="5200", radius_gspphot="0.9", ref_epoch="2016")
+
+
+class StarCatalogTests(TestCase):
+    def test_seed_distance_and_velocity(self):
+        with TemporaryDirectory() as tmp:
+            catalog = StarCatalog(Path(tmp)/"absent.csv")
+        self.assertEqual(len(catalog), len(SEED_STARS))
+        i = catalog.find("Proxima")
+        distance = np.linalg.norm(catalog.positions_m(9000)[i])/LIGHT_YEAR_M
+        self.assertAlmostEqual(distance,4.24,places=1)
+        p0 = catalog.positions_m(9000)[i]
+        p1 = catalog.positions_m(9000+1/86400)[i]
+        np.testing.assert_allclose(p1-p0,catalog.velocity_m_s[i],rtol=.0005,atol=15)
+        self.assertEqual(catalog.nearest(p0,catalog.positions_m(9000)),i)
+
+    def test_gaia_epoch_and_optional_estimates(self):
+        row = sample_row()
+        star = gaia_star(row)
+        self.assertEqual(star.name,"Gaia DR3 1234567890123456789")
+        self.assertFalse(star.model_radius)
+        row["radius_gspphot"] = ""
+        row["teff_gspphot"] = ""
+        star = gaia_star(row)
+        self.assertTrue(star.model_radius)
+        self.assertEqual(star.radius_solar,1)
+        row["parallax"] = "-1"
+        self.assertIsNone(gaia_star(row))
+
+    def test_cache_name_id_precision_and_epoch(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"gaia.csv"
+            with path.open("w",newline="",encoding="utf-8") as file:
+                writer = csv.DictWriter(file,fieldnames=GAIA_COLUMNS)
+                writer.writeheader()
+                writer.writerow(sample_row())
+                writer.writerow(sample_row())
+            catalog = StarCatalog(path)
+            index = catalog.find("1234567890123456789")
+            self.assertEqual(len(catalog),len(SEED_STARS)+1)
+            self.assertIsNotNone(index)
+            np.testing.assert_allclose(catalog.positions_m(16*365.25)[index],
+                                        catalog.reference_m[index],rtol=1e-13)
+
+    def test_download_filters_deduplicates_and_preserves_old_cache_on_failure(self):
+        class FakeGaia:
+            @staticmethod
+            def launch_job_async(query, dump_to_file):
+                return SimpleNamespace(get_results=lambda: [sample_row(), sample_row()])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"catalog.csv"
+            with patch.dict(sys.modules,{"astroquery.gaia":SimpleNamespace(Gaia=FakeGaia)}):
+                self.assertEqual(download_gaia(path),0)
+            original = path.read_bytes()
+            self.assertEqual(len(StarCatalog(path)),len(SEED_STARS)+1)
+            class BadGaia:
+                @staticmethod
+                def launch_job_async(*args,**kwargs):
+                    raise RuntimeError("offline")
+            with patch.dict(sys.modules,{"astroquery.gaia":SimpleNamespace(Gaia=BadGaia)}):
+                with self.assertRaises(RuntimeError):
+                    download_gaia(path)
+            self.assertEqual(path.read_bytes(),original)

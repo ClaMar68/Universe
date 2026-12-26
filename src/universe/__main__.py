@@ -54,8 +54,18 @@ def main(args: list[str] | None = None) -> None:
     mode.add_argument("--watch", action="store_true", help="Refresh once per second")
     mode.add_argument("--view", action="store_true", help="Open the 3D solar system")
     mode.add_argument("--download-textures", action="store_true", help="Download observational planetary maps and reference photos")
+    mode.add_argument("--download-stars", action="store_true", help="Download a Gaia DR3 star catalogue sample")
     options = parser.parse_args([] if args is None else args)
 
+    if options.download_stars:
+        from universe.astronomy.stellar_catalog import download_gaia
+
+        try:
+            download_gaia()
+        except Exception as error:
+            print(f"Gaia download failed: {error}", flush=True)
+            raise SystemExit(1) from error
+        return
     if options.download_textures:
         from universe.rendering.texture_catalog import download_textures
 

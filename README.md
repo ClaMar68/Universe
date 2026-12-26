@@ -2,7 +2,7 @@
 
 Scientific three-dimensional universe simulation in development.
 
-Version: 0.1.0 — real-time solar system, free flight and outer-region navigation.
+Version: 0.1.0 — real-time solar system, free flight, minor bodies and Milky Way navigation.
 
 ## Start on Windows
 
@@ -164,9 +164,8 @@ remains visible even far from the Sun.
 
 Region waypoints remain navigational coordinates. Pluto retains its
 independent astronomical model. Saturn's actual rings and all planetary
-maps remain unchanged. Outside the planetary system there is not yet a
-stellar background catalogue; real minor-body and comet catalog entries
-are a future extension.
+maps remain unchanged. Real minor-body and comet catalogue entries are a future extension.
+The Milky Way extension provides the surrounding stellar field separately.
 
 Scientific context:
 - https://science.nasa.gov/solar-system/asteroids/facts/
@@ -203,6 +202,85 @@ not a global map and is shown separately rather than stretched over a sphere.
 Maps are processed historical observations, not live planetary weather,
 and geographic alignment is approximate.
 
+## Milky Way / stellar navigation
+
+The viewer now extends continuously into interstellar space. The Milky Way
+is modelled as a barred spiral disk with a central bulge, extended disk
+and sparse halo. A 100,000 light-year illustrative disk diameter and
+26,000 light-year solar galactocentric distance establish its scale.
+The separate 42,000-star procedural sample is not a measured density
+or an actual observed star catalogue. It rotates at an approximate
+differential galactic rotation rate against the real-time epoch.
+
+Eight named seed stars use published astrometry: Proxima Centauri,
+Alpha Centauri A, Barnard's Star, Wolf 359, Sirius, Epsilon Eridani,
+Altair and Vega. Their direction, parallax, proper motions and radial
+velocity define position and linear relative velocity in ICRS. The
+stellar photospheres, colors, radii and temperature of seed objects are
+illustrative estimates, not resolved photographs. Binary component
+orbits and exoplanet systems are not yet modeled.
+
+| Control | Action |
+| --- | --- |
+| Y | Toggle 3D Milky Way overview, without relocating the ship |
+| J | Open stellar catalogue selection by name or Gaia source ID |
+| K | Select nearest real catalogue star |
+| I | Select nearest simulated galactic sample star |
+| U | Select approximate galactic center waypoint |
+| T | Toggle the illustrative galactic star population |
+| G | Fly to selected stellar/galactic target |
+| R | Toggle local radar or broad map (galactic plane at interstellar distances) |
+| B | Set custom speed, up to 1e12 c |
+| Galactic speed buttons | Select 1e8, 1e10 or 1e12 c |
+
+The galactic overview uses arrow keys to rotate and the wheel or W/S to
+zoom; cruise/autopilot continues independently of that view. Select a
+named star with J, pick a speed and press G. The same autopilot brings
+the ship to a modeled photosphere standoff distance. The galactic center
+and far-side disk are navigation waypoints only, not a reconstruction of
+Sagittarius A* or a physical black-hole simulation.
+
+### Add real Gaia DR3 stars
+
+The viewer is immediately usable offline with its named seed catalogue.
+To import a larger, measured selection, run once from the repository root:
+
+```powershell
+cmd.exe /d /c ".venv\Scripts\python.exe -m universe --download-stars 2>&1"
+```
+
+The importer performs two asynchronous ESA Gaia Archive ADQL queries:
+up to 30,000 nearby stars and up to 15,000 bright stars, each with a
+positive parallax of signal-to-noise at least 10 and measured proper
+motion and radial velocity. The returned unique valid rows (at most
+45,000, not a guaranteed count) are saved to git-ignored
+`data/stars/gaia_dr3.csv`. The app uses the local file at the next
+startup; it never queries Gaia while rendering. The importer keeps an
+existing cache intact if the download fails. Gaia DR3 positions are
+propagated from each row's reference epoch. The Gaia identifiers are
+stored as decimal strings, not floating point. Close matches to the
+seed stars are deduplicated. Inverting high-quality parallax is an
+approximation, and missing radius/temperature use identified model
+defaults. No photometric dust/extinction model, full galactic
+gravitational integration or complete observed stellar population is
+claimed.
+
+Gaia acknowledgement: This work makes use of data from the European
+Space Agency (ESA) mission Gaia (https://www.cosmos.esa.int/gaia),
+processed by the Gaia Data Processing and Analysis Consortium (DPAC).
+Gaia Collaboration et al., 2023, A&A 674, A1, Gaia Data Release 3.
+See the data model:
+https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_main_source_catalogue/ssec_dm_gaia_source.html
+
+Milky Way context:
+https://imagine.gsfc.nasa.gov/science/featured_science/milkyway/
+
+Seed astrometry references are stored with each seed record in
+`src/universe/astronomy/stellar_catalog.py`. Alpha Centauri A is
+a coarse linear approximation using a published compilation of the
+binary system's parameters, not a resolved binary orbit.
+Vega's parallax is 130.23 mas (Hipparcos revised value).
+
 ## Tests
 
 ```powershell
@@ -218,6 +296,7 @@ and geographic alignment is approximate.
   direct-destination autopilot, speed presets/custom input, and target hold.
 - Pluto's fitted elliptical orbit and outer solar-system navigation waypoints.
 - Deterministic illustrative small-body populations with real-time Keplerian motion and close-range geometry.
+- Stellar navigation with an offline named catalogue, optional Gaia DR3 import, 3D galactic model and independent overview.
 - Explicit source and data-quality metadata.
 - JPL/NASA mean radii and masses, secular IAU spin model, target-relative 3D drawing,
   solar illumination, illustrative rings/atmospheric rim, and observational map/photo import.

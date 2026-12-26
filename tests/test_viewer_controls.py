@@ -132,3 +132,34 @@ class ViewerControlsTests(TestCase):
         viewer.flight.advance(1, target, viewer._stop_radius())
         self.assertTrue(viewer.flight.arrived)
         self.assertAlmostEqual(viewer.flight.remaining_m(target, viewer._stop_radius()), 0, places=2)
+
+    def test_stellar_and_galactic_targets_share_flight_navigation(self):
+        from universe.astronomy.stellar_catalog import StarCatalog
+        from universe.astronomy.galaxy import GalaxyModel
+        from universe.navigation.travel import LIGHT_YEAR_M
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        viewer = self.viewer
+        with TemporaryDirectory() as tmp:
+            viewer.star_catalog = StarCatalog(Path(tmp)/"missing.csv")
+        viewer.galaxy_model = GalaxyModel(count_scale=.01)
+        viewer.galaxy_epoch = 9000
+        viewer.star_positions_m = viewer.star_catalog.positions_m(9000)
+        viewer.galaxy_positions_m = viewer.galaxy_model.positions_m(9000)
+        viewer.galaxy_overview = False
+        viewer._select_stellar("catalog-star", viewer.star_catalog.find("Proxima"))
+        self.assertEqual(viewer._target_name(),"Proxima Centauri")
+        viewer.flight.set_speed(1e10)
+        self.messenger.send("g")
+        viewer.flight.advance(1,viewer._target_position(viewer.positions),viewer._stop_radius())
+        self.assertTrue(viewer.flight.arrived)
+        before = viewer.flight.position_m
+        self.messenger.send("y")
+        self.assertTrue(viewer.galaxy_overview)
+        self.assertEqual(viewer.flight.position_m,before)
+        self.messenger.send("u")
+        self.assertEqual(viewer.flight_target,"galactic-center")
+        self.assertFalse(viewer.galaxy_overview)
+        self.assertGreater(viewer.flight.remaining_m(viewer._target_position(viewer.positions),
+                                                    viewer._stop_radius()),20000*LIGHT_YEAR_M)

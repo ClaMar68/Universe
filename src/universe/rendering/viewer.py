@@ -6,6 +6,7 @@ import numpy as np
 from direct.gui import DirectGuiGlobals as DGG
 from direct.gui.DirectButton import DirectButton
 from direct.gui.DirectEntry import DirectEntry
+from direct.gui.DirectFrame import DirectFrame
 from direct.gui.OnscreenImage import OnscreenImage
 from direct.gui.OnscreenText import OnscreenText
 from direct.showbase.ShowBase import ShowBase
@@ -16,6 +17,10 @@ from panda3d.core import (
 )
 
 from universe.astronomy.minor_population import MinorPopulation, POPULATIONS
+from universe.astronomy.galaxy import (
+    GalaxyModel, GALACTIC_TARGETS, GALACTIC_EAST, ICRS_TO_GALACTIC, GALAXY_RADIUS_LY,
+)
+from universe.astronomy.stellar_catalog import StarCatalog, SEED_STARS
 from universe.astronomy.physical import PHYSICAL_BODIES
 from universe.astronomy.pluto import equatorial_to_ecliptic
 from universe.astronomy.solar_system import SolarSystem, solar_id
@@ -26,6 +31,7 @@ from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
 from universe.rendering.geometry import ring_node, sphere_node
 from universe.rendering.minor_field import MinorField
+from universe.rendering.galaxy_field import GalaxyField
 from universe.rendering.procedural import procedural_surface
 from universe.rendering.scene_math import ViewState, local_direction, marker_radius, relative_units, unit_direction
 from universe.rendering.texture_catalog import (
@@ -215,6 +221,19 @@ class SolarSystemViewer(ShowBase):
         self.minor_population = MinorPopulation()
         self.minor_positions_m = None
         self.minor_target_index = None
+        self.star_catalog = StarCatalog()
+        self.galaxy_model = GalaxyModel()
+        self.star_positions_m = None
+        self.galaxy_positions_m = None
+        self.stellar_target_index = None
+        self.galaxy_epoch = 0.0
+        self.galaxy_overview = False
+        self.galaxy_visible = True
+        self.galaxy_yaw = -90.0
+        self.galaxy_pitch = 80.0
+        self.galaxy_distance_m = 125000*LIGHT_YEAR_M
+        self.star_dialog = None
+        self.star_entry = None
         self.speed_entry = None
         self.speed_prompt = None
         self.speed_cancel = None
@@ -278,6 +297,32 @@ class SolarSystemViewer(ShowBase):
             self.render, self.minor_population, shader,
             procedural_texture("minor-rock"), procedural_texture("minor-ice"),
         )
+        self.galaxy_field = GalaxyField(
+            self.render, self.star_catalog, self.galaxy_model, shader,
+            tuple(procedural_texture(name) for name in
+                  ("star-red", "star-warm", "star-white", "star-blue")),
+        )
+        self.galaxy_markers = {}
+        self.galaxy_labels = {}
+        for key, name, color in (
+            ("solar", "Solar system", (1, .84, .4)), ("center", "Galactic center", (1, .65, .25)),
+            ("ship", "You", (.35, .9, 1)),
+        ):
+            marker = marker_mesh.copyTo(self.render)
+            marker.setColor(*color, 1)
+            marker.setLightOff()
+            marker.hide()
+            self.galaxy_markers[key] = marker
+            label = OnscreenText(text=name, parent=self.aspect2d, pos=(0, 0), scale=.036,
+                                 fg=(*color, 1), align=TextNode.ALeft, shadow=(0,0,0,1))
+            label.hide()
+            self.galaxy_labels[key] = label
+        self.near_star_labels = []
+        for star in SEED_STARS:
+            label = OnscreenText(text=star.name, parent=self.aspect2d, pos=(0,0), scale=.034,
+                                 fg=(.88,.91,1,1), align=TextNode.ALeft, shadow=(0,0,0,1))
+            label.hide()
+            self.near_star_labels.append(label)
         self.waypoint_marker = marker_mesh.copyTo(self.render)
         self.waypoint_marker.setColor(1.0, 0.78, 0.22, 1.0)
         self.waypoint_marker.setLightOff()
@@ -293,7 +338,7 @@ class SolarSystemViewer(ShowBase):
         self.title_text = OnscreenText(
             text="UNIVERSE  /  SOLAR SYSTEM", parent=self.a2dTopLeft,
             pos=(0.055, -0.07), align=TextNode.ALeft, scale=0.055,
-            fg=(0.77, 0.87, 1, 1),
+            fg=(0.77, 0.87, 1, 1), mayChange=True,
         )
         self.info = OnscreenText(
             text="", parent=self.a2dTopLeft, pos=(0.055, -0.155),
@@ -301,6 +346,30 @@ class SolarSystemViewer(ShowBase):
             mayChange=True,
         )
         self._create_control_panel()
+        self.galactic_buttons = {}
+        for index, (text, action, callback) in enumerate((
+            ("Y  Milky Way", "y", self._toggle_galaxy_overview),
+            ("J  Stars", "j", self._open_star_dialog),
+            ("U  Galaxy center", "u", self._select_galactic_center),
+        )):
+            self.galactic_buttons[action] = DirectButton(
+                text=text, parent=self.a2dTopCenter, pos=(-.36+index*.36, 0, -.06),
+                text_scale=.032, text_pos=(0, -.01),
+                text_fg=(.87,.94,1,1), frameSize=(-.173,.173,-.027,.027),
+                frameColor=((.055,.10,.17,1),(.12,.24,.35,1),(.09,.16,.23,1),(.03,.04,.06,1)),
+                relief=DGG.FLAT, suppressKeys=0,
+                command=self._invoke_control, extraArgs=[action,callback,()],
+            )
+        for index, multiple in enumerate((1e8, 1e10, 1e12)):
+            action = f"speed-{multiple:g}"
+            self.galactic_buttons[action] = DirectButton(
+                text=f"{multiple:.0e} c", parent=self.a2dTopCenter,
+                pos=(-.36+index*.36,0,-.12), text_scale=.030, text_pos=(0,-.01),
+                text_fg=(.87,.94,1,1), frameSize=(-.173,.173,-.026,.026),
+                frameColor=((.055,.10,.17,1),(.12,.24,.35,1),(.09,.16,.23,1),(.03,.04,.06,1)),
+                relief=DGG.FLAT, suppressKeys=0, command=self._invoke_control,
+                extraArgs=[action,self._set_preset_speed,(multiple,)],
+            )
         self.help_text = OnscreenText(
             text="",
             parent=self.a2dBottomLeft, pos=(0.055, 0.18), scale=0.032, mayChange=True,
@@ -464,6 +533,17 @@ class SolarSystemViewer(ShowBase):
                 for index in visible[::step]:
                     bx, by, _ = projected[index]
                     mark(bx, by, self.minor_population.spec(int(index)).color, .009)
+            for kind, field in (("catalog", self.star_positions_m), ("model", self.galaxy_positions_m)):
+                if kind=="model" and not self.galaxy_visible:
+                    continue
+                offsets = field-np.asarray(frame.anchor_m)
+                projected = offsets @ np.asarray((frame.right,frame.forward,frame.normal)).T/frame.radius_m
+                visible = np.flatnonzero((np.hypot(projected[:,0],projected[:,1]) <= .97) &
+                                         (np.abs(projected[:,2]) <= .97))
+                step = max(1,(len(visible)+249)//250)
+                for index in visible[::step]:
+                    bx, by, _ = projected[index]
+                    mark(bx, by, (.68,.79,.96,1) if kind=="catalog" else (.45,.52,.65,1), .016)
             for key, world in positions.items():
                 bx, by, bz = project(world)
                 if hypot(bx, by) <= 0.97 and abs(bz) <= 0.97:
@@ -485,13 +565,26 @@ class SolarSystemViewer(ShowBase):
             range_au = max(50.0, hypot(*observer)/ASTRONOMICAL_UNIT_M*1.15,
                            hypot(*target)/ASTRONOMICAL_UNIT_M*1.15)
             range_m = range_au * ASTRONOMICAL_UNIT_M
+            stellar_scale = range_m > 1.6*LIGHT_YEAR_M
 
             def project(world):
-                x, y, z = equatorial_to_ecliptic(subtract(world, sun))
+                delta = subtract(world, sun)
+                x, y, z = (np.asarray(delta) @ ICRS_TO_GALACTIC.T if stellar_scale
+                           else equatorial_to_ecliptic(delta))
                 return x/range_m, y/range_m, z/range_m
 
-            self.nav_map_title.setText("SYSTEM MAP (R)")
-            if self.minor_visible and self.view.markers:
+            self.nav_map_title.setText("GALACTIC MAP (R)" if stellar_scale else "SYSTEM MAP (R)")
+            if stellar_scale:
+                for kind, field in (("catalog",self.star_positions_m),("model",self.galaxy_positions_m)):
+                    if kind=="model" and not self.galaxy_visible:
+                        continue
+                    delta = (field-np.asarray(sun)) @ ICRS_TO_GALACTIC.T / range_m
+                    valid = np.flatnonzero(np.hypot(delta[:,0],delta[:,1]) <= .97)
+                    step = max(1, (len(valid)+219)//220)
+                    for index in valid[::step]:
+                        bx, by, _ = delta[index]
+                        mark(bx, by, (.54,.66,.85,1) if kind=="catalog" else (.33,.41,.53,1), .009)
+            if not stellar_scale and self.minor_visible and self.view.markers:
                 for spec in POPULATIONS:
                     if spec.key == "oort-cloud" and range_au < 2500:
                         continue
@@ -503,15 +596,19 @@ class SolarSystemViewer(ShowBase):
                         if hypot(bx, by) <= .97:
                             mark(bx, by, spec.color, .008)
             for key, world in positions.items():
+                if stellar_scale and key != "sun":
+                    continue
                 bx, by, _ = project(world)
                 mark(bx, by, (*PHYSICAL_BODIES[key].marker_color, 1), 0.045 if key == "sun" else 0.026)
             draw_trail(project)
             x, y, _ = project(ship_m)
             tx, ty, _ = project(target_m)
             route(x, y, tx, ty)
-            hx, hy, _ = equatorial_to_ecliptic(self.flight.direction)
+            hx, hy, _ = (np.asarray(self.flight.direction) @ ICRS_TO_GALACTIC.T if stellar_scale
+                         else equatorial_to_ecliptic(self.flight.direction))
             heading_mark(x, y, hx, hy)
-            self.nav_map_scale.setText(f"Linear +/-{range_au:,.0f} AU")
+            self.nav_map_scale.setText(f"Linear +/-{range_m/LIGHT_YEAR_M:,.1f} ly" if stellar_scale
+                                       else f"Linear +/-{range_au:,.0f} AU")
             self.nav_map_details.setText("Cyan: ship/trail  |  Amber: target")
 
         self.radar_previous = ship_m
@@ -586,6 +683,8 @@ class SolarSystemViewer(ShowBase):
         button("N  Nearest small body", -1.174, 1, "n", self._select_nearest_minor)
 
     def _invoke_control(self, action, callback, args=()) -> None:
+        if getattr(self, "star_dialog", None) is not None and action not in ("j", "escape"):
+            return
         self.last_control = action.upper()
         callback(*args)
 
@@ -611,6 +710,12 @@ class SolarSystemViewer(ShowBase):
             ("b", self._open_speed_entry, ()),
             ("h", self._toggle_minor_field, ()),
             ("n", self._select_nearest_minor, ()),
+            ("y", self._toggle_galaxy_overview, ()),
+            ("j", self._open_star_dialog, ()),
+            ("k", self._nearest_catalog_star, ()),
+            ("i", self._nearest_model_star, ()),
+            ("u", self._select_galactic_center, ()),
+            ("t", self._toggle_galaxy_model, ()) ,
             ("escape", self._escape, ()),
         )
         for key, callback, args in commands:
@@ -637,6 +742,10 @@ class SolarSystemViewer(ShowBase):
         self._steer(yaw, pitch)
 
     def _steer(self, yaw: float, pitch: float) -> None:
+        if getattr(self, "galaxy_overview", False):
+            self.galaxy_yaw = (self.galaxy_yaw+yaw) % 360
+            self.galaxy_pitch = max(-88., min(88., self.galaxy_pitch+pitch))
+            return
         if self.flight is None:
             self.view.orbit(yaw, pitch)
         elif yaw or pitch:
@@ -664,6 +773,7 @@ class SolarSystemViewer(ShowBase):
     def _overview(self) -> None:
         if self.speed_entry is not None:
             return
+        self.galaxy_overview = False
         self._clear_reference()
         if self.flight is not None:
             self.flight_speed_c = self.flight.speed.light_speed_multiple
@@ -693,21 +803,151 @@ class SolarSystemViewer(ShowBase):
         )
         self.flight.stop()
         self.flight_target = "minor-object"
+        self.stellar_target_index = None
+        self.galaxy_overview = False
         self.waypoint_offset = None
         self.minor_visible = True
         self._clear_reference()
         self._reset_radar()
 
 
+    def _toggle_galaxy_overview(self) -> None:
+        if self.speed_entry is not None:
+            return
+        self.galaxy_overview = not self.galaxy_overview
+        self.held.clear()
+        self._clear_reference()
+
+    def _toggle_galaxy_model(self) -> None:
+        if self.speed_entry is None:
+            self.galaxy_visible = not self.galaxy_visible
+            self.nav_map_last = -100.0
+
+    def _select_stellar(self, kind, index) -> None:
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is None:
+            return
+        self.galaxy_overview = False
+        self.flight.stop()
+        self.flight_target = kind
+        self.stellar_target_index = index
+        self.minor_target_index = None
+        if kind == "model-star":
+            self.galaxy_visible = True
+        self._clear_reference()
+        self._reset_radar()
+        self._close_star_dialog()
+
+    def _nearest_catalog_star(self) -> None:
+        if self.speed_entry is not None or self.star_positions_m is None:
+            return
+        self._enter_flight()
+        if self.flight is not None:
+            self._select_stellar("catalog-star", self.star_catalog.nearest(
+                self.flight.position_m, self.star_positions_m))
+
+    def _nearest_model_star(self) -> None:
+        if self.speed_entry is not None or self.galaxy_positions_m is None:
+            return
+        self._enter_flight()
+        if self.flight is not None:
+            self._select_stellar("model-star", self.galaxy_model.nearest(
+                self.flight.position_m, self.galaxy_positions_m))
+
+    def _select_galactic_center(self) -> None:
+        self._select_galactic_waypoint("galactic-center")
+
+    def _select_galactic_waypoint(self, key) -> None:
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is None:
+            return
+        self.galaxy_overview = False
+        self.flight.stop()
+        self.flight_target = key
+        self.stellar_target_index = None
+        self.minor_target_index = None
+        self._clear_reference()
+        self._reset_radar()
+        self._close_star_dialog()
+
+    def _open_star_dialog(self) -> None:
+        if self.speed_entry is not None:
+            return
+        if self.star_dialog is not None:
+            self._close_star_dialog()
+            return
+        self.held.clear()
+        self.star_dialog = DirectFrame(
+            parent=self.aspect2d, frameSize=(-.76,.76,-.60,.60),
+            frameColor=(.025,.045,.075,.98), sortOrder=80
+        )
+        panel = self.star_dialog
+        self.star_dialog_title = OnscreenText(
+            text=f"STELLAR NAVIGATION   |   {len(self.star_catalog):,} catalogue stars",
+            parent=panel, pos=(0,.51), scale=.044, fg=(.88,.95,1,1), sort=81)
+        self.star_dialog_status = OnscreenText(
+            text="Choose a named star or enter its name / Gaia DR3 source ID.",
+            parent=panel, pos=(0,.43), scale=.033, fg=(.8,.89,1,1), mayChange=True, sort=81)
+        self.star_entry = DirectEntry(
+            parent=panel, pos=(-.65,0,.33), scale=.046, width=23,
+            initialText="", numLines=1, focus=1, suppressKeys=1,
+            command=self._search_star, sortOrder=82)
+        self.star_dialog_widgets = []
+        def item(label, x, y, callback, args=()):
+            btn = DirectButton(text=label, parent=panel, pos=(x,0,y),
+                               text_scale=.034, text_pos=(0,-.011),
+                               frameSize=(-.32,.32,-.033,.033), text_fg=(.88,.94,1,1),
+                               frameColor=(.09,.15,.23,1), relief=DGG.FLAT,
+                               command=callback, extraArgs=list(args), sortOrder=83)
+            self.star_dialog_widgets.append(btn)
+        for i, star in enumerate(SEED_STARS):
+            distance = np.linalg.norm(self.star_positions_m[i])/LIGHT_YEAR_M
+            item(f"{star.name}  ({distance:.2f} ly)", -.35 if i%2==0 else .35,
+                 .22-(i//2)*.082, self._select_stellar, ("catalog-star", i))
+        item("K  Nearest catalogue star", -.35, -.15, self._nearest_catalog_star)
+        item("I  Nearest model star", .35, -.15, self._nearest_model_star)
+        item("Galactic center", -.35, -.25, self._select_galactic_waypoint, ("galactic-center",))
+        item("Far side of galaxy", .35, -.25, self._select_galactic_waypoint, ("far-side-disk",))
+        item("Close", 0, -.49, self._close_star_dialog)
+        self.star_dialog_hint = OnscreenText(
+            text="After choosing a target, set travel speed and press G.",
+            parent=panel, pos=(0,-.38), scale=.033, fg=(.75,.85,.98,1), sort=81)
+
+    def _search_star(self, query) -> None:
+        index = self.star_catalog.find(query)
+        if index is None:
+            self.star_dialog_status.setText("Name / ID not found or ambiguous. Try a more specific name.")
+            self.star_entry["focus"] = 1
+        else:
+            self._select_stellar("catalog-star", index)
+
+    def _close_star_dialog(self) -> None:
+        if getattr(self, "star_dialog", None) is not None:
+            self.star_entry.destroy()
+            for widget in self.star_dialog_widgets:
+                widget.destroy()
+            self.star_dialog_title.destroy()
+            self.star_dialog_status.destroy()
+            self.star_dialog_hint.destroy()
+            self.star_dialog.destroy()
+            self.star_entry = None
+            self.star_dialog = None
+
     def _enter_flight(self) -> None:
         if self.flight is not None or not self.positions:
             return
         self._clear_reference()
         camera_offset = scale(self.view.camera_position, self.view.meters_per_unit)
+        self.galaxy_overview = False
         self.flight = FlightState(add(self.positions[self.view.focus], camera_offset))
         self.flight.orient(scale(camera_offset, -1.0))
         self.flight.set_speed(self.flight_speed_c)
         self.flight_target = self.view.focus
+        self.stellar_target_index = None
         self.minor_target_index = None
         self.waypoint_offset = None
         self._reset_radar(clear_trail=True)
@@ -716,6 +956,7 @@ class SolarSystemViewer(ShowBase):
     def _toggle_flight(self) -> None:
         if self.speed_entry is not None:
             return
+        self.galaxy_overview = False
         if self.flight is None:
             self._enter_flight()
             return
@@ -736,12 +977,14 @@ class SolarSystemViewer(ShowBase):
     def select_region(self, key: str) -> None:
         if self.speed_entry is not None:
             return
+        self.galaxy_overview = False
         self._enter_flight()
         if self.flight is None:
             return
         self._clear_reference()
         self.flight.stop()
         self.flight_target = key
+        self.stellar_target_index = None
         self.minor_target_index = None
         self.waypoint_offset = REGION_WAYPOINTS[key].offset_from_sun(
             subtract(self.flight.position_m, self.positions["sun"])
@@ -752,6 +995,12 @@ class SolarSystemViewer(ShowBase):
             return positions[self.flight_target]
         if self.flight_target == "minor-object":
             return add(positions["sun"], tuple(self.minor_positions_m[self.minor_target_index]))
+        if self.flight_target == "catalog-star":
+            return tuple(self.star_positions_m[self.stellar_target_index])
+        if self.flight_target == "model-star":
+            return tuple(self.galaxy_positions_m[self.stellar_target_index])
+        if self.flight_target in GALACTIC_TARGETS:
+            return self.galaxy_model.waypoint_m(self.flight_target, self.galaxy_epoch)
         return add(positions["sun"], self.waypoint_offset)
 
     def _stop_radius(self) -> float:
@@ -759,9 +1008,21 @@ class SolarSystemViewer(ShowBase):
             return arrival_radius(self.flight_target, PHYSICAL_BODIES[self.flight_target].radius_m.value)
         if self.flight_target == "minor-object":
             return float(self.minor_population.radius[self.minor_target_index]) * 4.2
+        if self.flight_target == "catalog-star":
+            return float(self.star_catalog.radii_m[self.stellar_target_index])*4.2
+        if self.flight_target == "model-star":
+            return float(self.galaxy_model.radii_m[self.stellar_target_index])*4.2
+        if self.flight_target in GALACTIC_TARGETS:
+            return LIGHT_YEAR_M*.05
         return 0.0
 
     def _target_name(self) -> str:
+        if self.flight_target == "catalog-star":
+            return self.star_catalog.stars[self.stellar_target_index].name
+        if self.flight_target == "model-star":
+            return self.galaxy_model.name(self.stellar_target_index)
+        if self.flight_target in GALACTIC_TARGETS:
+            return GALACTIC_TARGETS[self.flight_target]
         if self.flight_target == "minor-object":
             return self.minor_population.name(self.minor_target_index)
         if self.flight_target in REGION_WAYPOINTS:
@@ -773,6 +1034,7 @@ class SolarSystemViewer(ShowBase):
             return
         self._enter_flight()
         if self.flight is not None:
+            self.galaxy_overview = False
             self.held.clear()
             self.flight.start_autopilot()
             self.flight.orient(subtract(self._target_position(self.positions), self.flight.position_m))
@@ -853,7 +1115,9 @@ class SolarSystemViewer(ShowBase):
             self.speed_cancel = None
 
     def _escape(self) -> None:
-        if self.speed_entry is not None:
+        if getattr(self, "star_dialog", None) is not None:
+            self._close_star_dialog()
+        elif self.speed_entry is not None:
             self._close_speed_entry()
         elif self.reference_image is not None or self.reference_caption is not None:
             self._clear_reference()
@@ -877,7 +1141,7 @@ class SolarSystemViewer(ShowBase):
             return
 
         body = self._active_body()
-        if body == "minor-object":
+        if body == "minor-object" or body in ("catalog-star", "model-star") or body in GALACTIC_TARGETS:
             return
         source = asset_source(body, "photo") or asset_source(body)
         texture = load_asset(source) if source is not None else None
@@ -930,10 +1194,12 @@ class SolarSystemViewer(ShowBase):
     def focus_on(self, key: str) -> None:
         if self.speed_entry is not None:
             return
+        self.galaxy_overview = False
         self._clear_reference()
         if self.flight is not None:
             self.flight.stop()
             self.flight_target = key
+            self.stellar_target_index = None
             self.minor_target_index = None
             self.waypoint_offset = None
         else:
@@ -941,6 +1207,10 @@ class SolarSystemViewer(ShowBase):
 
     def zoom(self, factor: float) -> None:
         if self.speed_entry is not None:
+            return
+        if getattr(self, "galaxy_overview", False):
+            self.galaxy_distance_m = max(8000*LIGHT_YEAR_M, min(500000*LIGHT_YEAR_M,
+                                                               self.galaxy_distance_m*factor))
             return
         if self.flight is not None:
             self.flight.change_speed(factor < 1)
@@ -998,14 +1268,19 @@ class SolarSystemViewer(ShowBase):
     def _update_waypoint(self, positions, origin, meters_per_unit, camera) -> None:
         self.waypoint_marker.hide()
         self.waypoint_label.hide()
-        if (self.flight is None or not self.view.markers or
-                self.flight_target not in REGION_WAYPOINTS and self.flight_target != "minor-object"):
+        if (self.flight is None or not self.view.markers or self.galaxy_overview or
+                self.flight_target not in REGION_WAYPOINTS and self.flight_target not in GALACTIC_TARGETS and
+                self.flight_target not in ("minor-object", "catalog-star", "model-star")):
             return
         center = relative_units(self._target_position(positions), origin, meters_per_unit)
         center, distance = self._marker_center(center, camera)
-        if distance < 0.06 or (self.flight_target == "minor-object" and
-                self.minor_population.radius[self.minor_target_index] / self.scene_meters_per_unit >= distance * .0009):
+        if distance < 0.06:
             return
+        if self.flight_target in ("minor-object", "catalog-star", "model-star"):
+            true_distance = hypot(*subtract(self._target_position(positions),
+                                            add(origin, scale(camera, meters_per_unit))))
+            if self._stop_radius()/4.2 / max(1., true_distance) >= .0009:
+                return
         self.waypoint_marker.setPos(*center)
         self.waypoint_marker.setScale(marker_radius(distance) * 1.4)
         self.waypoint_marker.show()
@@ -1030,7 +1305,7 @@ class SolarSystemViewer(ShowBase):
             f"Surface: {self.surface_sources[self.view.focus]}\n"
             f"{self._image_hint()}\n"
             f"Small bodies: {self._minor_status()}\n"
-            "Approximate ephemeris / mean orientation"
+            f"Stars: {len(self.star_catalog):,} catalogue | {len(self.galaxy_model):,} model (T)"
         )
         self.help_text.setText(
             "Click a target on the right or use the keyboard. F: free flight | C: cruise\n"
@@ -1043,12 +1318,16 @@ class SolarSystemViewer(ShowBase):
         flight = self.flight
         target = self._target_position(positions)
         distance = hypot(*subtract(target, flight.position_m))
-        remaining = flight.remaining_m(target, self._stop_radius())
+        remaining = 0.0 if flight.arrived else flight.remaining_m(target, self._stop_radius())
         from_sun = subtract(flight.position_m, positions["sun"])
         sun_distance = hypot(*from_sun)
         ecliptic = equatorial_to_ecliptic(from_sun)
         latitude = degrees(asin(max(-1.0, min(1.0, ecliptic[2] / sun_distance)))) if sun_distance else 0.0
         region = heliocentric_region(sun_distance / ASTRONOMICAL_UNIT_M, latitude)
+        if sun_distance > 1.6*LIGHT_YEAR_M:
+            center_distance = hypot(*subtract(flight.position_m, self.galaxy_model.waypoint_m(
+                "galactic-center", self.galaxy_epoch)))/LIGHT_YEAR_M
+            region = f"Galactic center distance: {center_distance:,.2f} ly"
         selected_speed = flight.speed.light_speed_multiple
         actual_m_s = moved_m / sample.elapsed_seconds if sample.elapsed_seconds else 0.0
         actual = actual_m_s / LIGHT_SPEED_M_S
@@ -1082,6 +1361,18 @@ class SolarSystemViewer(ShowBase):
             spec = self.minor_population.spec(self.minor_target_index)
             target_detail = f"{spec.label} | model radius {radius/1000:,.2f} km"
             altitude_detail = f"Target altitude: {max(0.0, distance-radius)/1000:,.1f} km\n"
+        elif self.flight_target == "catalog-star":
+            star = self.star_catalog.stars[self.stellar_target_index]
+            radius = float(self.star_catalog.radii_m[self.stellar_target_index])
+            target_detail = ("Gaia DR3 catalogue" if star.name.startswith("Gaia DR3") else "Observed astrometry (seed)")
+            target_detail += f" | Approx. radius {radius/1000:,.0f} km"
+            altitude_detail = f"Target altitude: {max(0., distance-radius)/1000:,.0f} km\n"
+        elif self.flight_target == "model-star":
+            radius = float(self.galaxy_model.radii_m[self.stellar_target_index])
+            target_detail = f"Simulated star | model radius {radius/1000:,.0f} km"
+            altitude_detail = f"Target altitude: {max(0., distance-radius)/1000:,.0f} km\n"
+        elif self.flight_target in GALACTIC_TARGETS:
+            target_detail = "Approximate galactic navigation waypoint, not a black-hole model"
         elif self.flight_target in REGION_WAYPOINTS:
             target_detail = REGION_WAYPOINTS[self.flight_target].description
         else:
@@ -1103,13 +1394,13 @@ class SolarSystemViewer(ShowBase):
             f"  ({sun_distance / LIGHT_YEAR_M:.5g} ly)\n"
             f"{region}\n"
             f"{target_detail}\n"
-            f"Small bodies: {self._minor_status()}"
+            f"Stars: {len(self.star_catalog):,} catalogue | {len(self.galaxy_model):,} model (T)"
         )
         self.help_text.setText(
             "Arrows: steer  |  W/S: forward/back  |  A/D: lateral  |  Q/E: down/up  |  C: cruise\n"
             "B: custom speed  |  PgUp/PgDn or wheel: speed  |  G: autopilot  |  Space: stop  |  R: radar/map\n"
             "F7: 0.1c   F8: 0.3c   F9: 1c   F10: 3c   F11: 1,000c   F12: 100,000c\n"
-            "0-9 / F1-F6: targets  |  F: orbit  |  H: small bodies  |  N: nearest simulated body  |  P/V: images  |  Home: overview"
+            "Y: Milky Way | J: stars | K: nearest observed | I: nearest model | N: minor body | Home: overview"
         )
 
     def _minor_status(self) -> str:
@@ -1142,6 +1433,9 @@ class SolarSystemViewer(ShowBase):
         self.positions = positions
         orientation_days = self.snapshot_tdb + wall_delta / 86400.0
         self.minor_positions_m = self.minor_population.positions_m(orientation_days)
+        self.galaxy_epoch = orientation_days
+        self.star_positions_m = self.star_catalog.positions_m(orientation_days)
+        self.galaxy_positions_m = self.galaxy_model.positions_m(orientation_days)
         dt = min(sample.elapsed_seconds, 0.1)
         yaw = 75 * dt * (("arrow_right" in self.held) - ("arrow_left" in self.held))
         pitch = 75 * dt * (("arrow_up" in self.held) - ("arrow_down" in self.held))
@@ -1159,11 +1453,16 @@ class SolarSystemViewer(ShowBase):
             self.camera.lookAt(0, 0, 0)
         else:
             flight = self.flight
-            manual = flight.manual_direction(
+            manual = (0.,0.,0.) if self.galaxy_overview else flight.manual_direction(
                 ("w" in self.held) - ("s" in self.held),
                 ("d" in self.held) - ("a" in self.held),
                 ("e" in self.held) - ("q" in self.held),
             )
+            if self.galaxy_overview:
+                if "w" in self.held:
+                    self.zoom(.18 ** dt)
+                if "s" in self.held:
+                    self.zoom(5.5 ** dt)
             moved_m = flight.advance(sample.elapsed_seconds, self._target_position(positions),
                                      self._stop_radius(), manual)
             origin = flight.position_m
@@ -1171,17 +1470,69 @@ class SolarSystemViewer(ShowBase):
             nearest_major = min(hypot(*subtract(center, origin)) for center in positions.values())
             minor_offsets = self.minor_positions_m - np.asarray(subtract(origin, positions["sun"]))
             nearest_minor = float(np.sqrt(np.min(np.einsum("ij,ij->i", minor_offsets, minor_offsets))))
-            meters_per_unit = max(1.0, min(nearest_major, nearest_minor) / 10.0)
+            stellar_distances = []
+            for field in (self.star_positions_m, self.galaxy_positions_m):
+                offsets = field-np.asarray(origin)
+                stellar_distances.append(float(np.sqrt(np.min(np.einsum("ij,ij->i",offsets,offsets)))))
+            meters_per_unit = max(1., min(nearest_major, nearest_minor, *stellar_distances)/10.)
             self.camera.setPos(0, 0, 0)
             self.camera.lookAt(Point3(*flight.direction), Vec3(*flight.manual_direction(0, 0, 1)))
 
+        if self.galaxy_overview:
+            origin = self.galaxy_model.waypoint_m("galactic-center", self.galaxy_epoch)
+            meters_per_unit = self.galaxy_distance_m/10.
+            yaw_rad, pitch_rad = self.galaxy_yaw*pi/180, self.galaxy_pitch*pi/180
+            galactic_camera = np.array((cos(pitch_rad)*cos(yaw_rad), cos(pitch_rad)*sin(yaw_rad),
+                                        sin(pitch_rad)))*10
+            camera = tuple(galactic_camera @ ICRS_TO_GALACTIC)
+            self.camera.setPos(*camera)
+            self.camera.lookAt(Point3(0,0,0), Vec3(*GALACTIC_EAST))
+        eye_world = add(origin, scale(camera, meters_per_unit))
+        sun_distance_m = hypot(*subtract(eye_world, positions["sun"]))
+        is_interstellar = sun_distance_m >= 1.6*LIGHT_YEAR_M
+        self.title_text.setText("UNIVERSE  /  MILKY WAY" if self.galaxy_overview or is_interstellar
+                                else "UNIVERSE  /  SOLAR SYSTEM")
         self.scene_meters_per_unit = meters_per_unit
         self.minor_field.update(
             self.minor_positions_m, positions["sun"], origin, meters_per_unit, camera,
-            orientation_days, self.minor_visible, self.view.markers, self.minor_target_index,
+            orientation_days, self.minor_visible and not is_interstellar and not self.galaxy_overview,
+            self.view.markers, self.minor_target_index,
         )
+        self.galaxy_field.update(self.star_positions_m, self.galaxy_positions_m,
+                                 origin, meters_per_unit, camera, self.galaxy_overview,
+                                 self.galaxy_visible, self.flight_target, self.stellar_target_index)
         self.label_regions = []
+        for key, marker in self.galaxy_markers.items():
+            marker.hide()
+            self.galaxy_labels[key].hide()
+        for label in self.near_star_labels:
+            label.hide()
+        if self.galaxy_overview:
+            destinations = {"solar": positions["sun"],
+                            "center": self.galaxy_model.waypoint_m("galactic-center", self.galaxy_epoch)}
+            if self.flight is not None:
+                destinations["ship"] = self.flight.position_m
+            for key, world in destinations.items():
+                center = relative_units(world, origin, meters_per_unit)
+                marker = self.galaxy_markers[key]
+                marker.setPos(*center)
+                marker.setScale(.047)
+                marker.show()
+                self._project_label(self.galaxy_labels[key], center)
+        elif is_interstellar:
+            for i, label in enumerate(self.near_star_labels):
+                if self.flight_target == "catalog-star" and self.stellar_target_index == i:
+                    continue
+                if hypot(*subtract(tuple(self.star_positions_m[i]), eye_world)) < 60*LIGHT_YEAR_M:
+                    center, _ = self._marker_center(relative_units(tuple(self.star_positions_m[i]),
+                                                                   origin, meters_per_unit), camera)
+                    self._project_label(label, center)
         for key, body in sorted(self.bodies.items(), key=lambda item: item[0] != self._active_body()):
+            if self.galaxy_overview or (is_interstellar and key != "sun"):
+                body.hide()
+                self.markers[key].hide()
+                self.labels[key].hide()
+                continue
             physical = PHYSICAL_BODIES[key]
             center = relative_units(positions[key], origin, meters_per_unit)
             radius = physical.radius_m.value / meters_per_unit
@@ -1216,7 +1567,28 @@ class SolarSystemViewer(ShowBase):
 
         self._update_waypoint(positions, origin, meters_per_unit, camera)
         self._update_nav_map(sample, positions, moved_m)
-        if self.flight is None:
+        if self.galaxy_overview:
+            self.crosshair.hide()
+            self.info.setText(
+                f"{sample.utc.strftime('%Y-%m-%d  %H:%M:%S')} UTC  |  REAL TIME 1:1\n"
+                "MILKY WAY OVERVIEW  |  View only, no teleport\n"
+                f"Last input: {self.last_control}\n"
+                f"Illustrative diameter: {2*GALAXY_RADIUS_LY:,.0f} ly\n"
+                f"Sun to center: {26_000:,.0f} ly (approx.)\n"
+                f"{len(self.galaxy_model):,} simulated stellar samples\n"
+                f"{len(self.star_catalog):,} observed astrometric sources\n"
+                f"Model stars: {'visible' if self.galaxy_visible else 'hidden'} (T)\n"
+                + (f"Ship to Sun: {distance_label(hypot(*subtract(self.flight.position_m, positions['sun'])))}\n"
+                   f"Destination: {self._target_name()}\n"
+                   f"Moving: {velocity_label(moved_m/sample.elapsed_seconds if sample.elapsed_seconds else 0)}"
+                   if self.flight is not None else "Ship remains in solar system view")
+            )
+            self.help_text.setText(
+                "Y: return to ship/solar view | Arrows: rotate galaxy | Wheel / W,S: zoom\n"
+                "J: catalogue stars and destinations | U: galactic center | T: simulated stars\n"
+                "The star cloud is an illustrative galaxy model, not an observed map."
+            )
+        elif self.flight is None:
             self._orbit_hud(sample)
         else:
             self._flight_hud(sample, positions, moved_m)

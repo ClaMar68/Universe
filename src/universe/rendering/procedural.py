@@ -31,8 +31,13 @@ def procedural_surface(body: str, width: int = 512, height: int = 256) -> np.nda
     def color(base, modulation):
         return np.array(base)[None, None, :] * modulation[..., None]
 
-    if body == "sun":
-        image = color((1.0, 0.62, 0.15), 0.91 + 0.24 * noise)
+    if body in ("sun", "star-red", "star-warm", "star-white", "star-blue"):
+        palette = {
+            "sun": (1.0, .62, .15), "star-red": (1.0, .58, .34),
+            "star-warm": (1.0, .86, .58), "star-white": (.93, .95, 1.0),
+            "star-blue": (.72, .83, 1.0),
+        }
+        image = color(palette[body], .91 + .24 * noise)
     elif body == "earth":
         water = color((0.035, 0.20, 0.45), 1 + 0.65 * noise)
         ground = color((0.26, 0.39, 0.14), 1 + 0.8 * noise)
