@@ -28,6 +28,7 @@ from universe.astronomy.pluto import equatorial_to_ecliptic
 from universe.astronomy.solar_system import SolarSystem, solar_id
 from universe.core.universe_clock import UniverseClock
 from universe.navigation.flight import FlightState, add, angles, approach_duration, arrival_radius, scale, subtract
+from universe.navigation.inspection import sunlit_inspection_offsets
 from universe.navigation.radar import RadarFrame, local_radar_range, radar_contact_indices
 from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
@@ -236,12 +237,12 @@ def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
 
 class SolarSystemViewer(ShowBase):
     def __init__(self) -> None:
-        loadPrcFileData("", "window-title Universe Simulator | Optical v5 - Natural Window\nwin-size 1280 800\nshow-frame-rate-meter false")
+        loadPrcFileData("", "window-title Universe Simulator | Optical v6 - Natural Window\nwin-size 1280 800\nshow-frame-rate-meter false")
         super().__init__()
         self.disableMouse()
         self.setBackgroundColor(0, 0, 0, 1)
         self.render.setShaderInput("illumination", 1.0)
-        self.render.setShaderInput("exposure_gain", 180.0)
+        self.render.setShaderInput("exposure_gain", 1800.0)
         self.camLens.setFov(55)
         self.camLens.setNearFar(0.025, 100000)
         self.view = ViewState()
@@ -262,6 +263,8 @@ class SolarSystemViewer(ShowBase):
         self.flight = None
         self.flight_speed_c = 1.0
         self.flight_target = "sun"
+        self.minor_inspection = []
+        self.inspection_index = None
         self.waypoint_offset = None
         self.minor_visible = True
         self.exposure_index = 0
@@ -310,7 +313,7 @@ class SolarSystemViewer(ShowBase):
             properties = WindowProperties()
             properties.setForeground(True)
             self.win.requestProperties(properties)
-        print(f"Universe Simulator ready | Optical v5 - Natural Window | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
+        print(f"Universe Simulator ready | Optical v6 - Natural Window | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
         if self.star_catalog.hyg_error:
             print(f"HYG catalogue unavailable: {self.star_catalog.hyg_error}", flush=True)
 
@@ -816,6 +819,7 @@ class SolarSystemViewer(ShowBase):
         button("B  Custom speed", -1.174, 0, "b", self._open_speed_entry)
         button("N  Nearest small body", -1.174, 1, "n", self._select_nearest_minor)
         button("TAB  Comets / Nebula", -1.230, 0, "tab", self._open_object_dialog)
+        button("Shift+G  Sunlit view", -1.230, 1, "shift-g", self._start_minor_inspection)
 
     def _invoke_control(self, action, callback, args=()) -> None:
         if getattr(self, "star_dialog", None) is not None and action not in ("j", "escape"):
@@ -844,6 +848,7 @@ class SolarSystemViewer(ShowBase):
             ("v", self._toggle_venus_radar, ()),
             ("f", self._toggle_flight, ()),
             ("g", self._start_autopilot, ()),
+            ("shift-g", self._start_minor_inspection, ()),
             ("c", self._toggle_cruise, ()),
             ("space", self._stop_flight, ()),
             ("page_up", self._change_speed, (True,)),
@@ -1303,11 +1308,61 @@ class SolarSystemViewer(ShowBase):
             return REGION_WAYPOINTS[self.flight_target].name + " waypoint"
         return self.flight_target.title()
 
+    def _inspection_active(self):
+        return bool(getattr(self, "minor_inspection", [])) and self.flight_target == "minor-object" and (
+            self.minor_target_index == self.inspection_index and self.flight is not None
+            and (self.flight.autopilot or self.flight.arrived)
+        )
+
+    def _navigation_target(self, positions):
+        center = self._target_position(positions)
+        return add(center, self.minor_inspection[0]) if self._inspection_active() else center
+
+    def _navigation_stop_radius(self):
+        return float(self.minor_population.radius[self.minor_target_index])*.05 if self._inspection_active() else self._stop_radius()
+
+    def _start_minor_inspection(self):
+        if self.speed_entry is not None:
+            return
+        if self.flight_target != "minor-object":
+            self._select_nearest_minor()
+        if self.flight is None or self.flight_target != "minor-object":
+            return
+        index = self.minor_target_index
+        center = self._target_position(self.positions)
+        self.minor_inspection = sunlit_inspection_offsets(
+            subtract(self.flight.position_m,center), self.minor_positions_m[index],
+            float(self.minor_population.radius[index]),
+        )
+        self.inspection_index = index
+        self.flight.start_autopilot()
+        self.flight.orient(subtract(self._navigation_target(self.positions),self.flight.position_m))
+        self.held.clear()
+        self.galaxy_overview = False
+        self._reset_radar()
+
+    def _advance_flight(self, elapsed, positions, manual):
+        flight = self.flight
+        if hypot(*manual) > 0.:
+            self.minor_inspection = []
+        was_autopilot = flight.autopilot
+        inspection = self._inspection_active()
+        moved = flight.advance(elapsed, self._navigation_target(positions),
+                               self._navigation_stop_radius(), manual, smooth_approach=self._smooth_approach())
+        if inspection and was_autopilot and flight.arrived:
+            if len(self.minor_inspection) > 1:
+                self.minor_inspection.pop(0)
+                flight.start_autopilot()
+            else:
+                flight.orient(subtract(self._target_position(positions),flight.position_m))
+        return moved
+
     def _start_autopilot(self) -> None:
         if self.speed_entry is not None:
             return
         self._enter_flight()
         if self.flight is not None:
+            self.minor_inspection = []
             self.galaxy_overview = False
             self.held.clear()
             self.flight.start_autopilot()
@@ -1326,6 +1381,7 @@ class SolarSystemViewer(ShowBase):
 
     def _stop_flight(self) -> None:
         if self.speed_entry is None and self.flight is not None:
+            self.minor_inspection = []
             self.flight.stop()
             self.held.clear()
 
@@ -1582,7 +1638,10 @@ class SolarSystemViewer(ShowBase):
         flight = self.flight
         target = self._target_position(positions)
         distance = hypot(*subtract(target, flight.position_m))
-        remaining = 0.0 if flight.arrived else flight.remaining_m(target, self._stop_radius())
+        nav_target = self._navigation_target(positions)
+        nav_radius = self._navigation_stop_radius()
+        nav_distance = hypot(*subtract(nav_target,flight.position_m))
+        remaining = 0.0 if flight.arrived else flight.remaining_m(nav_target, nav_radius)
         from_sun = subtract(flight.position_m, positions["sun"])
         sun_distance = hypot(*from_sun)
         ecliptic = equatorial_to_ecliptic(from_sun)
@@ -1601,7 +1660,7 @@ class SolarSystemViewer(ShowBase):
             eta = "stationary"
         else:
             try:
-                eta = duration_label(approach_duration(distance, self._stop_radius(), flight.speed.meters_per_second)
+                eta = duration_label(approach_duration(nav_distance, nav_radius, flight.speed.meters_per_second)
                                      if flight.autopilot and self._smooth_approach()
                                      else flight.speed.travel_time_seconds(remaining))
             except ValueError:
@@ -1621,7 +1680,7 @@ class SolarSystemViewer(ShowBase):
         if self.flight_target in PHYSICAL_BODIES and distance < 0.01 * ASTRONOMICAL_UNIT_M:
             altitude = max(0.0, distance - PHYSICAL_BODIES[self.flight_target].radius_m.value)
             altitude_detail = f"Target altitude: {altitude / 1000:,.1f} km\n"
-        progress = flight.route_progress(target, self._stop_radius())
+        progress = flight.route_progress(nav_target, nav_radius)
         progress_detail = f"Approach progress: {progress*100:.4f} %\n" if progress is not None else ""
         if self.flight_target == "minor-object":
             radius = float(self.minor_population.radius[self.minor_target_index])
@@ -1630,6 +1689,8 @@ class SolarSystemViewer(ShowBase):
             target_detail = (f"{self.minor_population.orbit_detail(self.minor_target_index, self.galaxy_epoch)} | approximate shape | {self._image_hint()}" if comet else
                              f"{spec.label} | model radius {radius/1000:,.2f} km")
             altitude_detail = f"Target altitude: {max(0.0, distance-radius)/1000:,.1f} km\n"
+            if self._inspection_active():
+                target_detail += " | sunlit inspection"
         elif self.flight_target == "catalog-star":
             star = self.star_catalog.stars[self.stellar_target_index]
             radius = float(self.star_catalog.radii_m[self.stellar_target_index])
@@ -1679,13 +1740,17 @@ class SolarSystemViewer(ShowBase):
             "Arrows: steer  |  W/S: forward/back  |  A/D: lateral  |  Q/E: down/up  |  C: cruise\n"
             "B: custom speed  |  PgUp/PgDn or wheel: speed  |  G: autopilot  |  Space: stop  |  R: radar/map\n"
             "F7: 0.1c   F8: 0.3c   F9: 1c   F10: 3c   F11: 1,000c   F12: 100,000c\n"
-            "Y: Milky Way | J: stars | O: moons | TAB: comets / nebula | N: minor body | L: labels | X: sensors | Z: optics"
+            "Y: Milky Way | J: stars | O: moons | TAB: comets / nebula | N: minor body | Shift+G: sunlit view | L: labels | X: sensors | Z: optics"
         )
 
     def _minor_status(self) -> str:
         if not self.minor_visible:
             return "hidden (H)"
-        return f"{len(self.minor_field.detailed_indices)} resolved | {np.count_nonzero(self.minor_field.visible_points)} light points (H)"
+        status = f"{len(self.minor_field.detailed_indices)} resolved | {np.count_nonzero(self.minor_field.visible_points)} light points (H)"
+        if self.minor_field.nearest_index is not None:
+            index = self.minor_field.nearest_index
+            status += f"\nNearest: {self.minor_population.name(index)} | {distance_label(self.minor_field.nearest_distance_m)} (N)"
+        return status
 
     def update(self, task):
         sample = self.universe_clock.sample()
@@ -1740,8 +1805,7 @@ class SolarSystemViewer(ShowBase):
                     self.zoom(.18 ** dt)
                 if "s" in self.held:
                     self.zoom(5.5 ** dt)
-            moved_m = flight.advance(sample.elapsed_seconds, self._target_position(positions),
-                                     self._stop_radius(), manual, smooth_approach=self._smooth_approach())
+            moved_m = self._advance_flight(sample.elapsed_seconds, positions, manual)
             origin = flight.position_m
             camera = (0.0, 0.0, 0.0)
             nearest_major = min(hypot(*subtract(center, origin)) for center in positions.values())
@@ -1801,7 +1865,7 @@ class SolarSystemViewer(ShowBase):
                 magnitude_limit = eye_limit
                 self.render.setShaderInput("exposure_gain", self.eye_adaptation.surface_gain)
             else:
-                self.render.setShaderInput("exposure_gain", 240. if self.exposure_index == 1 else 1000.)
+                self.render.setShaderInput("exposure_gain", 3000. if self.exposure_index == 1 else 12000.)
         self.nebula_field.update(eye_world, camera, meters_per_unit, magnitude_limit, self.galaxy_overview)
         self.minor_field.update(
             self.minor_positions_m, positions["sun"], origin, meters_per_unit, camera,

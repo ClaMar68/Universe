@@ -121,6 +121,8 @@ class MinorField:
         self.root = root.attachNewNode("generated-minor-bodies")
         self.points = StarPoints(self.root, "unresolved-minor-light", len(population), 1.)
         self.visible_points = np.zeros(len(population), dtype=bool)
+        self.nearest_index = None
+        self.nearest_distance_m = None
         self.albedos = np.array([.12, .09, .07, .04, .04])[population.group]
         self.point_colors = np.array([(.9,.83,.73),(.77,.85,.96),(.77,.85,.96),(.76,.83,.94),(.8,.88,1.)])[population.group]
         def configure_mesh(mesh):
@@ -159,6 +161,8 @@ class MinorField:
                visible: bool, min_ratio: float, selected_index=None, magnitude_limit=EYE_MAGNITUDE):
         self.detailed_indices = set()
         self.visible_points[:] = False
+        self.nearest_index = None
+        self.nearest_distance_m = None
         self.points.node.hide()
         for mesh in (*self.meshes, *self.named_meshes.values(), *self.tails, *self.ion_tails, *self.comae):
             mesh.hide()
@@ -170,6 +174,8 @@ class MinorField:
         camera_helio = np.asarray(origin) - np.asarray(sun_m) + camera*meters_per_unit
         offsets = heliocentric - camera_helio
         distances = np.linalg.norm(offsets, axis=1)
+        self.nearest_index = int(np.argmin(distances))
+        self.nearest_distance_m = float(distances[self.nearest_index])
         angles = self.population.radius / np.maximum(distances, 1.0)
         tail_angles = np.zeros(len(distances))
         comets = self.population.groups["comets"]
@@ -192,7 +198,7 @@ class MinorField:
         brightness = np.maximum(display_brightness(magnitude, magnitude_limit), coma_brightness)
         if self.detailed_indices:
             brightness[list(self.detailed_indices)] = 0.
-        self.visible_points[:] = brightness > 0
+        self.visible_points[:] = np.any(self.point_colors*brightness[:, None]*255. >= 1., axis=1)
         coordinates = offsets/meters_per_unit
         coordinates *= np.minimum(1., 6000./np.maximum(distances/meters_per_unit, 1e-12))[:, None]
         coordinates += camera

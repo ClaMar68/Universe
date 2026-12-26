@@ -73,7 +73,7 @@ class EyeAdaptation:
 
     @property
     def surface_gain(self):
-        return max(.7, 180. * 10. ** ((self.limiting_magnitude-EYE_MAGNITUDE)/5.5))
+        return max(.7, 1800. * 10. ** ((self.limiting_magnitude-EYE_MAGNITUDE)/4.3))
 
 
 def adapted_star_colors(colors, magnitude_limit):

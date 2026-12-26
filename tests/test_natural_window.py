@@ -85,3 +85,38 @@ def test_hermite_interpolation_respects_position_and_velocity():
     rows = np.array([[0.,0.,0.,0.,1.,0.,0.], [1.,86400.,0.,0.,1.,0.,0.]])
     np.testing.assert_allclose(interpolate_position(rows,.5), [43200.,0.,0.])
     assert interpolate_position(rows,-1.) is None
+
+
+def test_orion_cluster_is_local_deterministic_and_explicitly_simulated():
+    from universe.astronomy.galaxy import GalaxyModel, ORION_CLUSTER_COUNT
+    model = GalaxyModel()
+    mask = model.group == 3
+    assert mask.sum() == ORION_CLUSTER_COUNT
+    positions = model.positions_m(0)[mask]
+    assert np.max(np.linalg.norm(positions-ORION.center_m,axis=1)) < ORION.radius_m
+    assert "simulated cluster member" in model.name(int(np.flatnonzero(mask)[0]))
+    assert np.count_nonzero(model.temperature_k[mask] >= 13000) > 0
+    np.testing.assert_array_equal(positions, GalaxyModel().positions_m(0)[mask])
+
+
+def test_sunlit_inspection_routes_around_dark_side():
+    from universe.navigation.inspection import segment_clearance, sunlit_inspection_offsets
+    radius = 1500.
+    body = np.array([4.e11,0.,0.])
+    observer = np.array([20.*radius,0.,0.])
+    route = sunlit_inspection_offsets(observer,body,radius)
+    assert len(route) == 2
+    for end in route:
+        assert segment_clearance(observer,end) > 1.5*radius
+        observer = np.asarray(end)
+    np.testing.assert_allclose(route[-1], [-4.2*radius,0.,0.])
+    bright_side = sunlit_inspection_offsets([-20.*radius,0.,0.],body,radius)
+    assert len(bright_side) == 1
+
+
+def test_surface_exposure_increases_in_darkness_without_artificial_night_light():
+    eye = EyeAdaptation()
+    dark = eye.surface_gain
+    assert dark >= 1000
+    eye.update(100000.,2.)
+    assert eye.surface_gain < dark*.02

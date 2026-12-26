@@ -178,3 +178,33 @@ class ViewerControlsTests(TestCase):
         self.assertTrue(viewer.flight.autopilot)
         self.assertEqual(viewer._target_position(viewer.positions), viewer.positions["titan"])
         self.assertAlmostEqual(viewer._stop_radius(), PHYSICAL_BODIES["titan"].radius_m.value*4.2)
+
+
+
+    def test_sunlit_inspection_finishes_facing_existing_body(self):
+        import numpy as np
+        from universe.astronomy.minor_population import MinorPopulation
+        from universe.navigation.flight import FlightState, add
+        viewer = self.viewer
+        viewer.minor_population = MinorPopulation(count_scale=.001)
+        viewer.minor_positions_m = viewer.minor_population.positions_m(9000)
+        index = 0
+        center = viewer.minor_positions_m[index]
+        outward = center/np.linalg.norm(center)
+        radius = viewer.minor_population.radius[index]
+        viewer.flight = FlightState(tuple(center+outward*20*radius))
+        viewer.flight.set_speed(1.)
+        viewer.flight_target = "minor-object"
+        viewer.minor_target_index = index
+        self.messenger.send("shift-g")
+        self.assertTrue(viewer.flight.autopilot)
+        self.assertEqual(len(viewer.minor_inspection),2)
+        for _ in range(120):
+            viewer._advance_flight(.5,viewer.positions,(0.,0.,0.))
+            if viewer.flight.arrived:
+                break
+        self.assertTrue(viewer.flight.arrived)
+        offset = np.asarray(viewer.flight.position_m)-center
+        self.assertGreater(np.dot(-offset/np.linalg.norm(offset),outward),.99)
+        self.assertGreater(np.dot(viewer.flight.direction,-offset/np.linalg.norm(offset)),.99)
+        self.assertAlmostEqual(np.linalg.norm(offset)/radius,4.2,delta=.1)

@@ -58,3 +58,23 @@ extinction are procedural, spatially integrated, intentionally weak and
 desaturated in the unaided-eye mode. The volume is not an empirically measured
 3D dust map. Foreground stars are not attenuated; background stars crossing
 the volume receive approximate optical extinction.
+
+## V6 correction after user flight test
+
+The first linear nebula-output mapping gave near-black pixels even from the
+center of M42. A camera-centered ray projection eliminates dependence on
+the enclosing mesh's inside/outside face orientation. The emission uses a
+nonlinear display transfer, directionally varying but world-anchored
+filament and cavity structure. The model remains gray in naked-eye mode.
+A local approximate population of 3,000 simulated cluster members reflects
+the order of magnitude of the star-forming region described at
+https://science.nasa.gov/asset/hubble/orion-nebula-3/. Individual member
+positions and photometry are not measured; real catalog stars are separate.
+
+Dark-adapted surface exposure is remapped globally instead of artificially
+increasing body sizes or adding light to the unlit hemisphere. Shift+G is a
+navigation-only route to the illuminated side of a selected minor body,
+with a clearance waypoint when necessary and a final physical standoff.
+The nearest-body distance is diagnostic only. The sparse models still
+do not represent every real asteroid or icy body; their distribution
+does not follow the ship.

@@ -63,7 +63,7 @@ class GalaxyModelTests(TestCase):
         self.assertLess(np.linalg.norm(after-start,axis=1).max(), 1e6)
         self.assertEqual(model.nearest(start[10],start),10)
         self.assertIn("simulated",model.name(10))
-        self.assertEqual(len(GalaxyModel()),42000)
+        self.assertEqual(len(GalaxyModel()),45000)
 
 
 def sample_row(source_id="1234567890123456789"):
@@ -283,3 +283,4 @@ def csv_response(rows):
     writer.writeheader()
     writer.writerows(rows)
     return BytesIO(data.getvalue().encode("utf-8"))
+

@@ -122,6 +122,7 @@ continues at UTC in real time regardless of speed.
 | Home | Explicitly return to solar-system overview |
 | H | Toggle the simulated and named small-body populations |
 | N | Select nearest small body (within selected region if any); G flies to it |
+| Shift+G | Navigate to the sunlit side of the selected small body (or select nearest first), then face it |
 | Tab | Select Halley, 67P, Hartley 2, Tempel 1 or the Orion Nebula |
 | M | Toggle minor-body radar/map and sensor contacts; optical sizes are unchanged |
 | X | Toggle local sensor overlay and crosshair (off by default) |
@@ -226,7 +227,7 @@ To refresh both datasets, run:
 .\.venv\Scripts\python.exe -m universe --download-comets
 ```
 
-The Orion Nebula is a weak gray, spatial ray-marched gas and dust volume
+The Orion Nebula is a contrast-mapped gray, spatial ray-marched gas and dust volume
 at approximately 1,300 light-years. Background stars are attenuated through
 its approximate dust column, and the volume is visible from different
 viewpoints including inside it. The location is observed, but the
@@ -279,7 +280,7 @@ The viewer now extends continuously into interstellar space. The Milky Way
 is modelled as a barred spiral disk with a central bulge, extended disk
 and sparse halo. A 100,000 light-year illustrative disk diameter and
 26,000 light-year solar galactocentric distance establish its scale.
-The separate 42,000-star procedural sample is not a measured density
+The separate 45,000-star procedural sample (including 3,000 illustrative Orion cluster members) is not a measured density
 or an actual observed star catalogue. It rotates at an approximate
 differential galactic rotation rate against the real-time epoch.
 
@@ -432,3 +433,29 @@ See [3D viewer and texture credits](docs/architecture-002-viewer.md).
 
 See [navigation and outer solar system](docs/architecture-003-navigation.md).
 
+
+
+## Optical V6: inspection and visibility
+
+The optical window uses a corrected low-light display transfer curve. M42 is
+rendered by true three-dimensional ray intersection, with the same geometry
+outside and inside the volume; it is not a background photograph. Its dust
+structures, emission and dynamic range are still approximate. A deterministic
+population of 3,000 explicitly simulated members supplements the incomplete
+observed catalogue in and around M42. NASA describes thousands of forming
+stars in the nebula: https://science.nasa.gov/asset/hubble/orion-nebula-3/
+
+Real belts are primarily empty space. The sampled 15,004 small bodies are
+not the full real population. Their positions and sizes are not forced onto
+the flight path. A rapidly passing contact can be unresolved or pass between
+frames. The nearest sampled body and distance are now reported on the HUD.
+
+For a reproducible daylight approach: choose the known comet with Tab, or
+press N after choosing a belt with F2/F3. Set a speed and press Shift+G.
+The ship will travel around the dark side when necessary to reach a sunlit
+inspection position about 4.2 modeled radii from the existing body center.
+The camera faces the body on arrival. This is a geometric inspection route,
+not a collision-avoidance or orbital-insertion simulation. To pass alongside
+after arrival, reduce speed (for example 0.00001 c in B) before moving manually.
+The ordinary G autopilot and the independent X sensor overlay are unchanged.
+Cold Kuiper belt bodies do not artificially acquire glowing tails.
