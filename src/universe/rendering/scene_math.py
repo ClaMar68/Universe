@@ -33,7 +33,7 @@ class ViewState:
     yaw_deg: float = -90.0
     pitch_deg: float = 68.0
     markers: bool = True
-    labels: bool = True
+    labels: bool = False
 
     @property
     def meters_per_unit(self) -> float:
@@ -86,3 +86,4 @@ def projected_sphere(center, camera, radius, max_distance=6000.0):
 
 def disk_resolvable(radius, distance, min_ratio):
     return distance <= radius or radius/max(1e-12, distance) >= min_ratio
+

@@ -17,6 +17,7 @@ from panda3d.core import (
 )
 
 from universe.astronomy.minor_population import MinorPopulation, POPULATIONS
+from universe.astronomy.nebulae import NEBULAE
 from universe.astronomy.galaxy import (
     GalaxyModel, GALACTIC_TARGETS, GALACTIC_EAST, ICRS_TO_GALACTIC, GALAXY_RADIUS_LY,
 )
@@ -32,12 +33,14 @@ from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
 from universe.rendering.geometry import ring_node, sphere_node
 from universe.rendering.minor_field import MinorField, irregular_node
-from universe.rendering.galaxy_field import GalaxyField, StarPoints
-from universe.rendering.optics import EXPOSURE_MODES, MAJOR_ALBEDO, display_brightness, reflected_magnitude
+from universe.rendering.nebula_field import NebulaField
+from universe.rendering.galaxy_field import GalaxyField, StarPoints, apparent_magnitude, model_absolute_magnitude
+from universe.rendering.optics import (EXPOSURE_MODES, EYE_MAGNITUDE, MAJOR_ALBEDO, EyeAdaptation,
+    display_brightness, reflected_magnitude, solar_irradiance_relative, field_illuminance)
 from universe.rendering.procedural import procedural_surface
 from universe.rendering.scene_math import ViewState, local_direction, disk_resolvable, pixel_radius_ratio, projected_sphere, relative_units, unit_direction
 from universe.rendering.texture_catalog import (
-    TextureSource, asset_source, recorded_source, texture_directory, valid_texture,
+    TextureSource, asset_path, asset_source, recorded_source, texture_directory, valid_texture,
 )
 
 KEY_TARGETS = {
@@ -129,6 +132,8 @@ uniform vec3 sunlight;
 uniform vec3 atmosphere;
 uniform float emissive;
 uniform float longitude_offset;
+uniform float illumination;
+uniform float exposure_gain;
 in vec3 local_normal;
 in vec3 view_normal;
 in vec3 view_position;
@@ -136,13 +141,50 @@ in vec2 uv;
 out vec4 fragColor;
 void main() {
     float daylight = max(dot(normalize(local_normal), normalize(sunlight)), 0.0);
-    float lighting = mix(0.13 + 0.87 * daylight, 1.0, emissive);
+    float lighting = daylight * illumination;
     float rim = pow(1.0 - max(dot(normalize(view_normal), normalize(-view_position)), 0.0), 3.0);
-    vec3 surface = texture(p3d_Texture0, uv + vec2(longitude_offset, 0.0)).rgb * lighting;
-    surface += atmosphere * rim * (0.25 + 0.75 * daylight);
-    fragColor = vec4(clamp(surface, 0.0, 1.0), 1.0);
+    vec3 texel = texture(p3d_Texture0, uv + vec2(longitude_offset, 0.0)).rgb;
+    vec3 linear_surface = pow(texel, vec3(2.2)) * lighting;
+    linear_surface += atmosphere * rim * daylight * illumination;
+    vec3 mapped = pow(vec3(1.0) - exp(-linear_surface * exposure_gain), vec3(1.0/2.2));
+    vec3 star_surface = mix(texel, vec3(1.0), 0.7);
+    fragColor = vec4(mix(mapped, star_surface, emissive), 1.0);
 }
 """
+
+
+def ring_shader() -> Shader:
+    return Shader.make(Shader.SL_GLSL, """
+#version 130
+uniform mat4 p3d_ModelViewProjectionMatrix;
+in vec4 p3d_Vertex;
+in vec4 p3d_Color;
+out vec3 local_position;
+out vec4 ring_color;
+void main() {
+    local_position = p3d_Vertex.xyz;
+    ring_color = p3d_Color;
+    gl_Position = p3d_ModelViewProjectionMatrix*p3d_Vertex;
+}
+""", """
+#version 130
+uniform vec3 sunlight;
+uniform float illumination;
+uniform float exposure_gain;
+in vec3 local_position;
+in vec4 ring_color;
+out vec4 fragColor;
+void main() {
+    vec3 light = normalize(sunlight);
+    float t = -dot(local_position, light);
+    vec3 nearest = local_position + max(0.0,t)*light;
+    float shadow = (t>0.0 && dot(nearest,nearest)<1.0) ? 0.0 : 1.0;
+    float lighting = abs(light.z) * illumination * shadow;
+    vec3 linear_color = pow(ring_color.rgb,vec3(2.2))*lighting;
+    vec3 mapped = pow(vec3(1.0)-exp(-linear_color*exposure_gain),vec3(1.0/2.2));
+    fragColor = vec4(mapped,ring_color.a);
+}
+""")
 
 
 def body_shader() -> Shader:
@@ -168,14 +210,14 @@ def configure_texture(texture: Texture) -> Texture:
 
 
 def load_asset(source: TextureSource) -> Texture | None:
-    path = texture_directory() / source.filename
+    path = asset_path(source)
     if valid_texture(path, photo=source.kind == "photo"):
         return TexturePool.loadTexture(Filename.fromOsSpecific(str(path)))
     return None
 
 
 def source_description(source: TextureSource) -> str:
-    if recorded_source(source, texture_directory() / source.filename):
+    if recorded_source(source, asset_path(source)):
         return source.provenance.source
     return "Local image / source unverified"
 
@@ -186,7 +228,7 @@ def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
         texture = load_asset(source)
         if texture is not None:
             offset = source.longitude_offset if recorded_source(
-                source, texture_directory() / source.filename
+                source, asset_path(source)
             ) else 0.0
             return configure_texture(texture), source_description(source), offset
     return procedural_texture(body), "Procedural / illustrative", 0.0
@@ -194,10 +236,12 @@ def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
 
 class SolarSystemViewer(ShowBase):
     def __init__(self) -> None:
-        loadPrcFileData("", "window-title Universe Simulator | Optical v4 + All-sky\nwin-size 1280 800\nshow-frame-rate-meter false")
+        loadPrcFileData("", "window-title Universe Simulator | Optical v5 - Natural Window\nwin-size 1280 800\nshow-frame-rate-meter false")
         super().__init__()
         self.disableMouse()
-        self.setBackgroundColor(0.009, 0.014, 0.025, 1)
+        self.setBackgroundColor(0, 0, 0, 1)
+        self.render.setShaderInput("illumination", 1.0)
+        self.render.setShaderInput("exposure_gain", 180.0)
         self.camLens.setFov(55)
         self.camLens.setNearFar(0.025, 100000)
         self.view = ViewState()
@@ -221,7 +265,8 @@ class SolarSystemViewer(ShowBase):
         self.waypoint_offset = None
         self.minor_visible = True
         self.exposure_index = 0
-        self.sensor_enabled = True
+        self.sensor_enabled = False
+        self.eye_adaptation = EyeAdaptation()
         self.sensor_geometry = None
         self.sensor_count = 0
         self.visible_major = set()
@@ -241,6 +286,7 @@ class SolarSystemViewer(ShowBase):
         self.galaxy_distance_m = 125000*LIGHT_YEAR_M
         self.star_dialog = None
         self.moon_dialog = None
+        self.object_dialog = None
         self.star_entry = None
         self.speed_entry = None
         self.speed_prompt = None
@@ -264,7 +310,7 @@ class SolarSystemViewer(ShowBase):
             properties = WindowProperties()
             properties.setForeground(True)
             self.win.requestProperties(properties)
-        print(f"Universe Simulator ready | Optical v4 + All-sky | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
+        print(f"Universe Simulator ready | Optical v5 - Natural Window | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
         if self.star_catalog.hyg_error:
             print(f"HYG catalogue unavailable: {self.star_catalog.hyg_error}", flush=True)
 
@@ -299,15 +345,25 @@ class SolarSystemViewer(ShowBase):
             self.labels[key] = label
 
         self.rings = self.bodies["saturn"].attachNewNode(ring_node("saturn-rings"))
-        self.rings.setShaderOff()
+        self.rings.setShader(ring_shader())
         self.rings.setLightOff()
+        self.rings.setTransparency(TransparencyAttrib.MAlpha)
         self.rings.setTextureOff()
         self.rings.setTwoSided(True)
 
         self.minor_field = MinorField(
             self.render, self.minor_population, shader,
             procedural_texture("minor-rock"), procedural_texture("minor-ice"),
+            {comet.key: procedural_texture(comet.key) for comet in self.minor_population.known.values()},
         )
+        self.nebula_field = NebulaField(self.render)
+        self.comet_labels = {}
+        for index, comet in self.minor_population.known.items():
+            label = OnscreenText(text=comet.name, parent=self.aspect2d, pos=(0,0),
+                scale=.034, fg=(.80,.88,.97,1), align=TextNode.ALeft, mayChange=True,
+                shadow=(0,0,0,1))
+            label.hide()
+            self.comet_labels[index] = label
         self.galaxy_field = GalaxyField(
             self.render, self.star_catalog, self.galaxy_model, shader,
             tuple(procedural_texture(name) for name in
@@ -385,8 +441,8 @@ class SolarSystemViewer(ShowBase):
                 extraArgs=[action,self._set_preset_speed,(multiple,)],
             )
         for index, (text, action, callback) in enumerate((
-            ("X  Sensor overlay: ON", "x", self._toggle_sensor),
-            ("Z  Wide field", "z", self._toggle_exposure),
+            ("X  Sensor overlay: OFF", "x", self._toggle_sensor),
+            ("Z  Window / naked eye", "z", self._toggle_exposure),
         )):
             self.galactic_buttons[action] = DirectButton(
                 text=text, parent=self.a2dTopCenter, pos=(-.25+index*.5,0,-.18),
@@ -457,7 +513,10 @@ class SolarSystemViewer(ShowBase):
             self.nav_map_last = -100.0
             return
         self.nav_map.show()
-        self.crosshair.show()
+        if self.sensor_enabled:
+            self.crosshair.show()
+        else:
+            self.crosshair.hide()
         real_speed = moved_m / sample.elapsed_seconds if sample.elapsed_seconds else 0.0
         self.nav_map_status.setText(
             f"MOVING  |  {velocity_label(real_speed)}" if real_speed > 0 else
@@ -756,11 +815,14 @@ class SolarSystemViewer(ShowBase):
         button("Speed +", -1.118, 1, "page_up", self._change_speed, True)
         button("B  Custom speed", -1.174, 0, "b", self._open_speed_entry)
         button("N  Nearest small body", -1.174, 1, "n", self._select_nearest_minor)
+        button("TAB  Comets / Nebula", -1.230, 0, "tab", self._open_object_dialog)
 
     def _invoke_control(self, action, callback, args=()) -> None:
         if getattr(self, "star_dialog", None) is not None and action not in ("j", "escape"):
             return
         if getattr(self, "moon_dialog", None) is not None and action not in ("o", "escape"):
+            return
+        if getattr(self, "object_dialog", None) is not None and action not in ("tab", "escape"):
             return
         self.last_control = action.upper()
         callback(*args)
@@ -789,6 +851,7 @@ class SolarSystemViewer(ShowBase):
             ("b", self._open_speed_entry, ()),
             ("h", self._toggle_minor_field, ()),
             ("n", self._select_nearest_minor, ()),
+            ("tab", self._open_object_dialog, ()),
             ("y", self._toggle_galaxy_overview, ()),
             ("o", self._open_moon_dialog, ()),
             ("j", self._open_star_dialog, ()),
@@ -875,6 +938,13 @@ class SolarSystemViewer(ShowBase):
     def _active_body(self) -> str:
         return self.view.focus if self.flight is None else self.flight_target
 
+    def _reference_body(self):
+        body = self._active_body()
+        if body == "minor-object":
+            comet = self.minor_population.known.get(self.minor_target_index)
+            return comet.key if comet is not None else body
+        return body
+
     def _toggle_minor_field(self) -> None:
         if self.speed_entry is None:
             self.minor_visible = not self.minor_visible
@@ -901,6 +971,56 @@ class SolarSystemViewer(ShowBase):
         self._clear_reference()
         self._reset_radar()
 
+
+    def _open_object_dialog(self):
+        if self.speed_entry is not None:
+            return
+        if getattr(self, "object_dialog", None) is not None:
+            self._close_object_dialog()
+            return
+        self.held.clear()
+        panel = DirectFrame(parent=self.aspect2d, frameSize=(-.66,.66,-.48,.48),
+                            frameColor=(.025,.045,.075,.98), sortOrder=85)
+        self.object_dialog = panel
+        self.object_widgets = [OnscreenText(text="KNOWN OBJECTS", parent=panel,
+            pos=(0,.39), scale=.047, fg=(.88,.95,1,1), sort=86)]
+        targets = [(comet.name, self._select_known_comet, (index,))
+                   for index, comet in self.minor_population.known.items()]
+        targets.extend((nebula.name, self._select_nebula, (key,)) for key, nebula in NEBULAE.items())
+        targets.append(("Close (TAB / Esc)", self._close_object_dialog, ()))
+        for row, (label, callback, args) in enumerate(targets):
+            self.object_widgets.append(DirectButton(text=label, parent=panel,
+                pos=(0,0,.26-row*.12), text_scale=.034, text_pos=(0,-.011),
+                frameSize=(-.56,.56,-.041,.041), text_fg=(.88,.94,1,1),
+                frameColor=(.09,.15,.23,1), relief=DGG.FLAT,
+                command=callback, extraArgs=list(args), sortOrder=87))
+
+    def _close_object_dialog(self):
+        if getattr(self, "object_dialog", None) is not None:
+            for widget in self.object_widgets:
+                widget.destroy()
+            self.object_dialog.destroy()
+            self.object_dialog = None
+
+    def _select_known_comet(self, index):
+        self._close_object_dialog()
+        self._enter_flight()
+        if self.flight is None or index not in self.minor_population.known:
+            return
+        self.flight.stop()
+        self.flight_target = "minor-object"
+        self.minor_target_index = index
+        self.stellar_target_index = None
+        self.galaxy_overview = False
+        self.waypoint_offset = None
+        self.minor_visible = True
+        self._clear_reference()
+        self._reset_radar()
+
+    def _select_nebula(self, key):
+        self._close_object_dialog()
+        if key in NEBULAE:
+            self._select_galactic_waypoint(key)
 
     def _toggle_galaxy_overview(self) -> None:
         if self.speed_entry is not None:
@@ -1142,6 +1262,8 @@ class SolarSystemViewer(ShowBase):
             return tuple(self.star_positions_m[self.stellar_target_index])
         if self.flight_target == "model-star":
             return tuple(self.galaxy_positions_m[self.stellar_target_index])
+        if self.flight_target in NEBULAE:
+            return tuple(NEBULAE[self.flight_target].center_m)
         if self.flight_target in GALACTIC_TARGETS:
             return self.galaxy_model.waypoint_m(self.flight_target, self.galaxy_epoch)
         return add(positions["sun"], self.waypoint_offset)
@@ -1155,6 +1277,8 @@ class SolarSystemViewer(ShowBase):
             return float(self.star_catalog.radii_m[self.stellar_target_index])*4.2
         if self.flight_target == "model-star":
             return float(self.galaxy_model.radii_m[self.stellar_target_index])*4.2
+        if self.flight_target in NEBULAE:
+            return 0.0
         if self.flight_target in GALACTIC_TARGETS:
             return LIGHT_YEAR_M*.05
         return 0.0
@@ -1169,6 +1293,8 @@ class SolarSystemViewer(ShowBase):
             return self.star_catalog.stars[self.stellar_target_index].name
         if self.flight_target == "model-star":
             return self.galaxy_model.name(self.stellar_target_index)
+        if self.flight_target in NEBULAE:
+            return NEBULAE[self.flight_target].name
         if self.flight_target in GALACTIC_TARGETS:
             return GALACTIC_TARGETS[self.flight_target]
         if self.flight_target == "minor-object":
@@ -1263,7 +1389,9 @@ class SolarSystemViewer(ShowBase):
             self.speed_cancel = None
 
     def _escape(self) -> None:
-        if getattr(self, "moon_dialog", None) is not None:
+        if getattr(self, "object_dialog", None) is not None:
+            self._close_object_dialog()
+        elif getattr(self, "moon_dialog", None) is not None:
             self._close_moon_dialog()
         elif getattr(self, "star_dialog", None) is not None:
             self._close_star_dialog()
@@ -1290,8 +1418,8 @@ class SolarSystemViewer(ShowBase):
             self._clear_reference()
             return
 
-        body = self._active_body()
-        if body == "minor-object" or body in ("catalog-star", "model-star") or body in GALACTIC_TARGETS:
+        body = self._reference_body()
+        if body == "minor-object" or body in ("catalog-star", "model-star") or body in GALACTIC_TARGETS or body in NEBULAE:
             return
         source = asset_source(body, "photo") or asset_source(body)
         texture = load_asset(source) if source is not None else None
@@ -1303,7 +1431,7 @@ class SolarSystemViewer(ShowBase):
             )
             return
 
-        path = texture_directory() / source.filename
+        path = asset_path(source)
         from panda3d.core import PNMImage
 
         original = PNMImage()
@@ -1381,7 +1509,7 @@ class SolarSystemViewer(ShowBase):
         self.last_refresh = sample.session_elapsed_seconds
 
     def _image_hint(self) -> str:
-        body = self._active_body()
+        body = self._reference_body()
         if asset_source(body, "photo") is not None:
             return "P: historical spacecraft / telescope photograph" + (
                 "  |  V: radar" if body == "venus" else ""
@@ -1447,7 +1575,7 @@ class SolarSystemViewer(ShowBase):
             "Click a target on the right or use the keyboard. F: free flight | C: cruise\n"
             "Arrows: orbit | Wheel / W,S: zoom | Home: overview\n"
             "M: radar markers  |  L: visible-body labels  |  H: small bodies  |  O: moons  |  P: original image\n"
-            "0-9 / F1: direct inspection  |  F2-F6: enter flight and select region  |  Esc: exit"
+            "0-9 / F1: direct inspection  |  F2-F6: select region  |  TAB: comets / nebula  |  Esc: exit"
         )
 
     def _flight_hud(self, sample, positions, moved_m: float) -> None:
@@ -1498,7 +1626,9 @@ class SolarSystemViewer(ShowBase):
         if self.flight_target == "minor-object":
             radius = float(self.minor_population.radius[self.minor_target_index])
             spec = self.minor_population.spec(self.minor_target_index)
-            target_detail = f"{spec.label} | model radius {radius/1000:,.2f} km"
+            comet = self.minor_population.known.get(self.minor_target_index)
+            target_detail = (f"{self.minor_population.orbit_detail(self.minor_target_index, self.galaxy_epoch)} | approximate shape | {self._image_hint()}" if comet else
+                             f"{spec.label} | model radius {radius/1000:,.2f} km")
             altitude_detail = f"Target altitude: {max(0.0, distance-radius)/1000:,.1f} km\n"
         elif self.flight_target == "catalog-star":
             star = self.star_catalog.stars[self.stellar_target_index]
@@ -1512,6 +1642,8 @@ class SolarSystemViewer(ShowBase):
             radius = float(self.galaxy_model.radii_m[self.stellar_target_index])
             target_detail = f"Simulated star | model radius {radius/1000:,.0f} km"
             altitude_detail = f"Target altitude: {max(0., distance-radius)/1000:,.0f} km\n"
+        elif self.flight_target in NEBULAE:
+            target_detail = "Observed position; illustrative gas/dust volume (not measured 3D density)"
         elif self.flight_target in GALACTIC_TARGETS:
             target_detail = "Approximate galactic navigation waypoint, not a black-hole model"
         elif self.flight_target in REGION_WAYPOINTS:
@@ -1547,7 +1679,7 @@ class SolarSystemViewer(ShowBase):
             "Arrows: steer  |  W/S: forward/back  |  A/D: lateral  |  Q/E: down/up  |  C: cruise\n"
             "B: custom speed  |  PgUp/PgDn or wheel: speed  |  G: autopilot  |  Space: stop  |  R: radar/map\n"
             "F7: 0.1c   F8: 0.3c   F9: 1c   F10: 3c   F11: 1,000c   F12: 100,000c\n"
-            "Y: Milky Way | J: stars | O: moons | K/I: nearest star | N: minor body | Home: overview"
+            "Y: Milky Way | J: stars | O: moons | TAB: comets / nebula | N: minor body | L: labels | X: sensors | Z: optics"
         )
 
     def _minor_status(self) -> str:
@@ -1641,6 +1773,36 @@ class SolarSystemViewer(ShowBase):
         height = self.win.getYSize() if self.win is not None else 800
         min_ratio = pixel_radius_ratio(1.0, self.camLens.getFov()[1], height)
         magnitude_limit = EXPOSURE_MODES[self.exposure_index][1]
+        if not self.galaxy_overview:
+            forward = tuple(self.camera.getQuat(self.render).getForward())
+            solar_offset = np.asarray(positions["sun"]) - np.asarray(eye_world)
+            solar_mag = apparent_magnitude(4.83, sun_distance_m)
+            glare = field_illuminance(np.array([solar_offset]), np.array([solar_mag]),
+                                      forward, max(self.camLens.getFov())/2.)
+            stellar_offsets = self.star_positions_m - np.asarray(eye_world)
+            stellar_distances = np.linalg.norm(stellar_offsets, axis=1)
+            stellar_mag = apparent_magnitude(self.star_catalog.absolute_mag, stellar_distances)
+            bright = stellar_mag < -1.
+            if np.any(bright):
+                glare += field_illuminance(stellar_offsets[bright], stellar_mag[bright],
+                                           forward, max(self.camLens.getFov())/2.)
+            for key, position in positions.items():
+                if key == "sun":
+                    continue
+                offset = subtract(position, eye_world)
+                mag = reflected_magnitude(PHYSICAL_BODIES[key].radius_m.value,
+                                          MAJOR_ALBEDO.get(key, .12),
+                                          subtract(position, positions["sun"]), offset)
+                if mag < -1.:
+                    glare += field_illuminance(np.array([offset]), np.array([mag]),
+                                               forward, max(self.camLens.getFov())/2.)
+            eye_limit = self.eye_adaptation.update(glare, sample.elapsed_seconds)
+            if self.exposure_index == 0:
+                magnitude_limit = eye_limit
+                self.render.setShaderInput("exposure_gain", self.eye_adaptation.surface_gain)
+            else:
+                self.render.setShaderInput("exposure_gain", 240. if self.exposure_index == 1 else 1000.)
+        self.nebula_field.update(eye_world, camera, meters_per_unit, magnitude_limit, self.galaxy_overview)
         self.minor_field.update(
             self.minor_positions_m, positions["sun"], origin, meters_per_unit, camera,
             orientation_days, self.minor_visible and not is_interstellar and not self.galaxy_overview,
@@ -1650,6 +1812,13 @@ class SolarSystemViewer(ShowBase):
                                  origin, meters_per_unit, camera, self.galaxy_overview,
                                  self.galaxy_visible, self.flight_target, self.stellar_target_index, min_ratio, magnitude_limit)
         self.label_regions = []
+        for index, label in self.comet_labels.items():
+            label.hide()
+            if (self.view.labels and not is_interstellar and not self.galaxy_overview and
+                    (index in self.minor_field.detailed_indices or self.minor_field.visible_points[index])):
+                center, _ = self._marker_center(relative_units(
+                    add(positions["sun"], tuple(self.minor_positions_m[index])), origin, meters_per_unit), camera)
+                self._project_label(label, center)
         for key, marker in self.galaxy_markers.items():
             marker.hide()
             self.galaxy_labels[key].hide()
@@ -1708,7 +1877,7 @@ class SolarSystemViewer(ShowBase):
             if not disk_resolvable(extent, camera_distance, min_ratio):
                 body.hide()
                 if key == "sun" and self.galaxy_field.show_unresolved_sun(center, camera,
-                                                                        camera_distance*meters_per_unit):
+                                                                        camera_distance*meters_per_unit, magnitude_limit):
                     self.visible_major.add(key)
                     self._project_label(label, projected_center)
                 elif key != "sun" and not is_interstellar:
@@ -1733,6 +1902,9 @@ class SolarSystemViewer(ShowBase):
             body.setQuat(rotation)
             direction = unit_direction(positions[key], positions["sun"])
             body.setShaderInput("sunlight", Vec3(*local_direction(direction, basis)))
+            if key != "sun":
+                irradiance = float(solar_irradiance_relative(hypot(*subtract(positions[key], positions["sun"]))))
+                body.setShaderInput("illumination", irradiance)
             body.show()
 
         self.planet_points.fill(light_positions, light_colors)
@@ -1773,3 +1945,4 @@ def run_viewer() -> None:
         app.run()
     finally:
         app.destroy()
+

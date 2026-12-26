@@ -161,6 +161,34 @@ TEXTURE_SOURCES = (
                    "https://science.nasa.gov/photojournal/charon-in-enhanced-color"),
         "NASA/Johns Hopkins University Applied Physics Laboratory/Southwest Research Institute", kind="photo",
     ),
+    TextureSource(
+        "halley", "halley-giotto.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia17/pia17485/PIA17485.jpg?fit=clip&h=1024&w=1024",
+        Provenance("Giotto 1986 (enhanced nucleus photograph)", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/comet-halley/"),
+        "NASA/ESA/Giotto Project", kind="photo",
+    ),
+    TextureSource(
+        "67p", "67p-navcam.jpg",
+        "https://media.esa.int/legacy/web/images/esa_multimedia/images/2014/12/comet_on_1_december_2014_navcam/15100570-1-eng-GB/Comet_on_1_December_2014_NavCam.jpg?dl=",
+        Provenance("Rosetta NAVCAM 2014 (unaltered reference mosaic)", DataQuality.MEASURED,
+                   "https://www.esa.int/media/comet-on-1-december-2014-navcam"),
+        "European Space Agency - ESA/Rosetta/NAVCAM | CC BY-SA 3.0 IGO | https://creativecommons.org/licenses/by-sa/3.0/igo/", kind="photo",
+    ),
+    TextureSource(
+        "hartley2", "hartley2-epoxi.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia13/pia13570/PIA13570.jpg?fit=clip&h=1024&w=1024",
+        Provenance("EPOXI 2010 (nucleus and jets)", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/introducing-comet-hartley-2/"),
+        "NASA/JPL-Caltech/UMD", kind="photo",
+    ),
+    TextureSource(
+        "tempel1", "tempel1-deep-impact.jpg",
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia02/pia02127/PIA02127.jpg?fit=clip&h=1024&w=1024",
+        Provenance("Deep Impact 2005 (nucleus photograph)", DataQuality.MEASURED,
+                   "https://science.nasa.gov/photojournal/hit-me-with-your-best-shot/"),
+        "NASA/JPL-Caltech/UMD", kind="photo",
+    ),
 )
 
 
@@ -170,6 +198,16 @@ def asset_source(body: str, kind: str = "map") -> TextureSource | None:
 
 def texture_directory() -> Path:
     return Path.cwd() / "data" / "textures"
+
+
+def asset_path(source: TextureSource) -> Path:
+    local = texture_directory() / source.filename
+    if valid_texture(local, photo=source.kind == "photo"):
+        return local
+    bundled = Path(__file__).with_name("data") / source.filename
+    if valid_texture(bundled, photo=source.kind == "photo"):
+        return bundled
+    return local
 
 
 def valid_texture(path: Path, *, photo: bool = False) -> bool:
@@ -212,6 +250,10 @@ def download_textures() -> int:
 
     for source in TEXTURE_SOURCES:
         target = target_dir / source.filename
+        bundled = asset_path(source)
+        if bundled != target and recorded_source(source, bundled):
+            print(f"{source.body} ({source.kind}): bundled original ({bundled}) | {source.credit}")
+            continue
         if valid_texture(target, photo=source.kind == "photo"):
             status = "source recorded" if recorded_source(source, target) else "local image; source unverified"
             print(f"{source.body} ({source.kind}): already present ({target}) | {status}")
@@ -249,3 +291,4 @@ def download_textures() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(1 if download_textures() else 0)
+

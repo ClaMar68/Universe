@@ -2,6 +2,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from universe.astronomy.comet_ephemerides import interpolate_position, load_ephemerides
+from universe.astronomy.known_comets import J2000, load_known_comets
 from universe.astronomy.pluto import ecliptic_to_equatorial
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M
 
@@ -29,7 +31,7 @@ POPULATIONS = (
                    (1, 80), (0.31, 0.37, 0.43, 1), 1.2),
     PopulationSpec("oort-cloud", "Oort cloud nucleus", "OC", 5000, (5000, 100000),
                    (0.5, 15), (0.43, 0.46, 0.52, 1), 1.3),
-    PopulationSpec("comets", "Eccentric comet nucleus", "CM", 600, (0.7, 50),
+    PopulationSpec("comets", "Eccentric comet nucleus", "CM", 600, (0.5, 50),
                    (0.3, 12), (0.64, 0.72, 0.78, 1), 1.8),
 )
 
@@ -38,7 +40,7 @@ CONVERT = np.array([ecliptic_to_equatorial(axis) for axis in
 
 
 class MinorPopulation:
-    def __init__(self, seed: int = DEFAULT_SEED, count_scale: float = 1.0):
+    def __init__(self, seed: int = DEFAULT_SEED, count_scale: float = 1.0, known_comets=None):
         rng = np.random.default_rng(seed)
         self.groups: dict[str, slice] = {}
         self.specs = {spec.key: spec for spec in POPULATIONS}
@@ -79,6 +81,22 @@ class MinorPopulation:
                       rng.uniform(0, 2*np.pi, n), radius, np.full(n, group), rng.uniform(5, 30, n))
             for key, value in zip(arrays, values, strict=True):
                 arrays[key].append(value)
+        comets = load_known_comets() if known_comets is None else known_comets
+        self.known = {}
+        self.ephemerides = load_ephemerides(comets) if known_comets is None else {}
+        comet_group = len(POPULATIONS) - 1
+        for comet in comets:
+            index = start
+            self.known[index] = comet
+            start += 1
+            motion = 2*np.pi / (DAYS_PER_YEAR * comet.a**1.5)
+            values = (comet.a, comet.e, np.deg2rad(comet.inc), np.deg2rad(comet.node),
+                      np.deg2rad(comet.arg), motion*(J2000-comet.perihelion_jd),
+                      comet.radius_km*1000, comet_group, comet.spin_h)
+            for key, value in zip(arrays, values, strict=True):
+                arrays[key].append(np.array([value]))
+        bounds = self.groups["comets"]
+        self.groups["comets"] = slice(bounds.start, start)
         for key, values in arrays.items():
             setattr(self, key, np.concatenate(values))
         self.motion = 2*np.pi / (DAYS_PER_YEAR * self.a**1.5)
@@ -99,7 +117,21 @@ class MinorPopulation:
             E -= (E - self.e*np.sin(E) - mean) / (1 - self.e*np.cos(E))
         x = self.a * (np.cos(E)-self.e)
         y = self.a * self.sqrt_one_minus_e2 * np.sin(E)
-        return (x[:, None]*self.axis_p + y[:, None]*self.axis_q) * ASTRONOMICAL_UNIT_M
+        positions = (x[:, None]*self.axis_p + y[:, None]*self.axis_q) * ASTRONOMICAL_UNIT_M
+        for index, comet in self.known.items():
+            table = self.ephemerides.get(comet.key)
+            if table is not None:
+                exact = interpolate_position(table, tdb_days)
+                if exact is not None:
+                    positions[index] = exact
+        return positions
+
+    def orbit_detail(self, index, tdb_days):
+        comet = self.known[index]
+        table = self.ephemerides.get(comet.key)
+        if table is not None and table[0,0] <= tdb_days <= table[-1,0]:
+            return "JPL Horizons / ICRF daily vectors (interpolated)"
+        return comet.estimate
 
     def nearest(self, position_from_sun_m, positions_m, region=None) -> int:
         region = "oort-cloud" if region in ("oort-inner", "oort-outer") else region
@@ -111,5 +143,8 @@ class MinorPopulation:
         return POPULATIONS[int(self.group[index])]
 
     def name(self, index: int) -> str:
+        if index in self.known:
+            return self.known[index].name
         spec = self.spec(index)
         return f"{spec.prefix}-{index - self.groups[spec.key].start + 1:05d} (simulated)"
+

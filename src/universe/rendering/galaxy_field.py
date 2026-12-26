@@ -1,13 +1,14 @@
 import numpy as np
 from panda3d.core import (
-    Geom, GeomNode, GeomPoints, GeomVertexData, GeomVertexFormat, Vec3,
+    Geom, GeomNode, GeomPoints, GeomVertexData, GeomVertexFormat, TransparencyAttrib, Vec3,
 )
 
+from universe.astronomy.nebulae import extinction_magnitudes
 from universe.astronomy.stellar_catalog import PARSEC_M, SOLAR_RADIUS_M
 from universe.rendering.geometry import sphere_node
 from universe.rendering.scene_math import projected_sphere
 
-from universe.rendering.optics import EYE_MAGNITUDE, display_brightness
+from universe.rendering.optics import EYE_MAGNITUDE, adapted_star_colors, display_brightness
 
 LIMITING_MAGNITUDE = EYE_MAGNITUDE
 
@@ -49,12 +50,15 @@ class StarPoints:
         self.node.setShaderOff()
         self.node.setTextureOff()
         self.node.setDepthWrite(False)
+        self.node.setTransparency(TransparencyAttrib.MAlpha)
         self.buffer = np.empty(count, dtype=POINT_DTYPE)
         self.buffer["color"][:, 3] = 255
 
     def fill(self, positions, color):
         self.buffer["position"] = positions
-        self.buffer["color"][:, :3] = np.clip(color*255, 0, 255).astype(np.uint8)
+        encoded = np.clip(color*255, 0, 255).astype(np.uint8)
+        self.buffer["color"][:, :3] = encoded
+        self.buffer["color"][:, 3] = np.where(np.any(encoded > 0, axis=1), 255, 0)
         geom = self.node.node().modifyGeom(0)
         data = geom.modifyVertexData()
         data.modifyArray(0).modifyHandle().setData(self.buffer.tobytes())
@@ -68,9 +72,9 @@ class GalaxyField:
         self.catalog = catalog
         self.model = model
         self.root = root.attachNewNode("milky-way-star-field")
-        self.catalog_points = StarPoints(self.root, "catalogue-stars", len(catalog), 1.5)
-        self.model_points = StarPoints(self.root, "illustrative-stars", len(model), 1.25)
-        self.sun_point = StarPoints(self.root, "unresolved-sun", 1, 2.0)
+        self.catalog_points = StarPoints(self.root, "catalogue-stars", len(catalog), 1.0)
+        self.model_points = StarPoints(self.root, "illustrative-stars", len(model), 1.0)
+        self.sun_point = StarPoints(self.root, "unresolved-sun", 1, 1.0)
         self.sun_point.node.hide()
         self.visible_catalog = np.zeros(len(catalog), dtype=bool)
         self.visible_model = np.zeros(len(model), dtype=bool)
@@ -81,6 +85,7 @@ class GalaxyField:
             mesh.setShader(shader)
             mesh.setShaderInput("atmosphere", Vec3(0, 0, 0))
             mesh.setShaderInput("emissive", 1.0)
+            mesh.setShaderInput("illumination", 1.0)
             mesh.setShaderInput("sunlight", Vec3(1, 0, 0))
             mesh.setShaderInput("longitude_offset", 0.0)
             mesh.hide()
@@ -137,13 +142,13 @@ class GalaxyField:
                 absolute = data.absolute_mag
             else:
                 absolute = model_absolute_magnitude(data.radii_m, data.temperature_k)
-            brightness = stellar_brightness(absolute, distances, magnitude_limit)
+            brightness = star_brightness(apparent_magnitude(absolute, distances) + extinction_magnitudes(eye_m, offsets), magnitude_limit)
             if kind == "catalog-star":
                 self.visible_catalog[:] = (brightness > 0) | (ratios >= min_ratio)
             else:
                 self.visible_model[:] = (brightness > 0) | (ratios >= min_ratio)
             coords[brightness <= 0] = camera
-            color = data.colors*brightness[:, None]
+            color = adapted_star_colors(data.colors, magnitude_limit)*brightness[:, None]
             points.fill(coords, color)
         close.sort(key=lambda c: (c[1] == selected_kind and c[2] == selected_index, c[0]), reverse=True)
         for mesh, (_, kind, index, center, data) in zip(self.meshes, close):
@@ -154,10 +159,11 @@ class GalaxyField:
             mesh.show()
 
 
-    def show_unresolved_sun(self, center, camera, distance_m):
-        brightness = float(star_brightness(apparent_magnitude(4.83, distance_m)))
+    def show_unresolved_sun(self, center, camera, distance_m, magnitude_limit=LIMITING_MAGNITUDE):
+        brightness = float(star_brightness(apparent_magnitude(4.83, distance_m), magnitude_limit))
         if brightness <= 0:
             return False
         projected, _, _ = projected_sphere(center, camera, 1., max_distance=8000.)
         self.sun_point.fill(np.array([projected]), np.array([[brightness, brightness*.94, brightness*.77]]))
         return True
+

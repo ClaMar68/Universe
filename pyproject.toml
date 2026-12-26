@@ -33,4 +33,6 @@ where = ["src"]
 testpaths = ["tests"]
 
 [tool.setuptools.package-data]
-"universe.astronomy" = ["data/*.csv.gz", "data/*.md"]
+"universe.astronomy" = ["data/*.csv.gz", "data/*.json.gz", "data/*.json", "data/*.md"]
+"universe.rendering" = ["data/*.jpg", "data/*.json"]
+

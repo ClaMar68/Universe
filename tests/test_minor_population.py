@@ -4,6 +4,7 @@ from unittest import TestCase, skipUnless
 import numpy as np
 
 from universe.astronomy.minor_population import MinorPopulation, POPULATIONS
+from universe.astronomy.known_comets import KNOWN_COMETS
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M
 
 
@@ -55,7 +56,7 @@ class MinorPopulationTests(TestCase):
         self.assertEqual(self.model.spec(outer).key, "oort-cloud")
 
     def test_sizes_and_population_count(self):
-        self.assertEqual(len(MinorPopulation()), 15000)
+        self.assertEqual(len(MinorPopulation()), 15000 + len(KNOWN_COMETS))
         for spec in POPULATIONS:
             sizes = self.model.radius[self.model.groups[spec.key]] / 1000
             self.assertGreaterEqual(sizes.min(), spec.radius_km[0])
@@ -94,3 +95,4 @@ class CometDetailTests(TestCase):
         self.assertGreater(comet_activity(1), 0)
         self.assertEqual(comet_activity(40), 0)
         self.assertGreater(dust_tail_node("test").getGeom(0).getPrimitive(0).getNumPrimitives(), 0)
+

@@ -54,13 +54,13 @@ size then grows continuously without a minimum size or exaggerated marker.
 Saturn's rings scale with Saturn and may resolve before its disk. The field
 of view and window resolution determine the threshold. Unresolved luminous
 or reflecting objects can appear as points of light when sufficiently bright.
-The default wide-field camera reaches magnitude 9.0, matching the bundled
-all-sky bright-star supplement. Z cycles wide field, deep camera (14.5)
-and approximate naked eye (6.5). All use a smooth brightness falloff,
-not a minimum brightness floor. The sensor overlay (X)
-uses hollow colored diamonds for optically invisible local radar contacts
-in the camera's field of view, only in flight. These are navigation aids,
-not physical bodies. The catalog and galaxy population remain incomplete.
+The default is the natural window: estimated dark-adapted naked-eye limit
+6.5 with direction-dependent glare and gradual dark adaptation, black space,
+no labels and no sensor diamonds or aiming crosshair. Radar remains separate.
+Z cycles naked eye, wide-field instrument (9.0) and deep camera (14.5).
+L and X explicitly enable labels and navigation overlay. These exposure and
+human-eye models are approximations, not calibrated vision measurements.
+The catalog and galaxy population remain incomplete.
 
 ### Navigation
 
@@ -120,12 +120,13 @@ continues at UTC in real time regardless of speed.
 | G | Autopilot to selected destination |
 | Space | Stop travel, cancel autopilot and target hold |
 | Home | Explicitly return to solar-system overview |
-| H | Toggle the illustrative small-body populations |
-| N | Select nearest simulated small body (within selected region if any); G flies to it |
+| H | Toggle the simulated and named small-body populations |
+| N | Select nearest small body (within selected region if any); G flies to it |
+| Tab | Select Halley, 67P, Hartley 2, Tempel 1 or the Orion Nebula |
 | M | Toggle minor-body radar/map and sensor contacts; optical sizes are unchanged |
-| X | Toggle local sensor overlay (hollow diamonds; on by default in flight) |
-| Z | Cycle wide field (9.0), deep camera (14.5), naked eye (6.5) |
-| L | Toggle labels of optically visible bodies |
+| X | Toggle local sensor overlay and crosshair (off by default) |
+| Z | Cycle naked-eye window, wide-field instrument (9.0), deep camera (14.5) |
+| L | Toggle labels of optically visible bodies (off by default) |
 | P | Open/close the original source image of the selected body |
 | V | Switch Venus between illustrative clouds and measured radar surface |
 | Esc | Close reference image / speed entry, or exit |
@@ -201,17 +202,36 @@ or restores the entire population, and M toggles its radar/sensor contacts.
 To inspect a modeled object, select a region (F2–F6), select a travel
 speed and press G to reach the original region waypoint. Then press N
 (or click Nearest small body) and G again. The new destination is
-explicitly marked simulated. At close range the renderer draws an
-irregular shaded rock or ice nucleus. The added eccentric comet model
-includes an illustrative activity and dust-tail approximation inside 4 AU;
-tails point generally away from the Sun. Cold outer-system bodies do not
-have artificial luminous comet tails. The shader uses illustrative
-virtual-camera exposure so the shape remains visible even far from the Sun.
-All 15,000 objects are generated samples, not observed individual objects.
+marked simulated unless it is a named observed comet. At close range the renderer draws an
+irregular shaded rock or ice nucleus. The eccentric comet renderer adds approximate activity, coma, curved dust tail
+and narrower ion tail near the Sun; cold outer-system nuclei do not have a
+luminous tail. The optical window uses distance-dependent solar irradiance
+and no arbitrary ambient illumination. Generic bodies have stable visual
+variants. The 15,000 generated samples are supplemented by four individually
+named comets, based on actual JPL ephemerides.
 
-Region waypoints remain navigational coordinates. Pluto retains its
-independent astronomical model. Saturn's actual rings and all planetary
-maps remain unchanged. Real minor-body and comet catalogue entries are a future extension.
+### Natural window test destinations
+
+Select **Tab**, then choose the desired comet or the Orion Nebula.
+Set a speed with B or a preset and press G. Use P for the bundled historical
+spacecraft photograph of a selected comet. Its 3D nucleus is an individually
+shaped approximation, not an observed global texture or a measured shape mesh.
+1P/Halley, 67P/Churyumov-Gerasimenko, 103P/Hartley 2 and 9P/Tempel 1 use
+bundled heliocentric ICRF Horizons state vectors for 2026-01-01 to 2028-01-01,
+cubic Hermite interpolation and TDB simulation time. Outside that coverage the
+program explicitly reports a two-body approximation from JPL SBDB elements.
+To refresh both datasets, run:
+
+```powershell
+.\.venv\Scripts\python.exe -m universe --download-comets
+```
+
+The Orion Nebula is a weak gray, spatial ray-marched gas and dust volume
+at approximately 1,300 light-years. Background stars are attenuated through
+its approximate dust column, and the volume is visible from different
+viewpoints including inside it. The location is observed, but the
+three-dimensional density is illustrative, not a reconstruction of M42.
+See [Natural window model and sources](docs/architecture-005-natural-window.md).
 The Milky Way extension provides the surrounding stellar field separately.
 
 Scientific context:
@@ -403,7 +423,7 @@ Vega's parallax is 130.23 mas (Hipparcos revised value).
   solar illumination, illustrative rings/atmospheric rim, and observational map/photo import.
 
 High-precision ephemerides/orientations, collision avoidance, spacecraft
-gravity/acceleration, registered minor-body and comet catalogues, terrain, physical atmospheric scattering, complete observed planet maps,
+gravity/acceleration, complete minor-body catalogues, terrain, physical atmospheric scattering, complete observed planet maps,
 stellar catalogues and extragalactic coordinates are not implemented yet.
 
 See [architecture](docs/architecture-001.md) for design rules and references.
@@ -411,3 +431,4 @@ See [architecture](docs/architecture-001.md) for design rules and references.
 See [3D viewer and texture credits](docs/architecture-002-viewer.md).
 
 See [navigation and outer solar system](docs/architecture-003-navigation.md).
+

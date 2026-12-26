@@ -34,7 +34,7 @@ def test_bundled_data_is_full_sky_not_a_few_tiles():
     dec = np.sin(np.deg2rad([s.dec_deg for s, _ in records]))
     counts, _, _ = np.histogram2d(ra, dec, bins=(12, 6), range=((0, 2*np.pi), (-1, 1)))
     assert np.min(counts) > 100
-    assert EXPOSURE_MODES[0][1] == WIDE_FIELD_MAGNITUDE == 9.
+    assert EXPOSURE_MODES[1][1] == WIDE_FIELD_MAGNITUDE == 9.
 
 
 def test_hyg_merge_preserves_seeds_and_preferred_astrometry(tmp_path):
@@ -70,3 +70,4 @@ def test_gaia_crossmatch_retains_source_identifier(tmp_path):
     assert catalog.find("Sample") == index
     assert catalog.stars[index].name == "Gaia DR3 1234567890"
     assert catalog.hyg_count == 0
+

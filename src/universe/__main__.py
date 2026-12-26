@@ -55,8 +55,15 @@ def main(args: list[str] | None = None) -> None:
     mode.add_argument("--view", action="store_true", help="Open the 3D solar system")
     mode.add_argument("--download-textures", action="store_true", help="Download observational planetary maps and reference photos")
     mode.add_argument("--download-stars", action="store_true", help="Download a Gaia DR3 star catalogue sample")
+    mode.add_argument("--download-comets", action="store_true", help="Refresh named comet orbits from JPL SBDB")
     options = parser.parse_args([] if args is None else args)
 
+    if options.download_comets:
+        from universe.astronomy.known_comets import download_comets
+
+        if download_comets():
+            raise SystemExit(1)
+        return
     if options.download_stars:
         from universe.astronomy.stellar_catalog import download_gaia
 
@@ -102,3 +109,4 @@ def main(args: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main(argv[1:])
+

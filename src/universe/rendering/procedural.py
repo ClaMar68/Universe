@@ -67,6 +67,8 @@ def procedural_surface(body: str, width: int = 512, height: int = 256) -> np.nda
             "phobos": (.36,.32,.29), "deimos": (.44,.39,.33),
             "iapetus": (.53,.50,.46), "phoebe": (.26,.24,.22),
             "mimas": (.63,.64,.65), "tethys": (.71,.73,.73),
+            "halley": (.15,.145,.14), "67p": (.17,.16,.15),
+            "hartley2": (.19,.18,.17), "tempel1": (.22,.205,.19),
             "minor-rock": (0.32, 0.28, 0.24),
             "minor-ice": (0.26, 0.25, 0.23),
             "mercury": (0.58, 0.54, 0.49),
@@ -80,3 +82,4 @@ def procedural_surface(body: str, width: int = 512, height: int = 256) -> np.nda
             image[ice] = (0.82, 0.81, 0.73)
 
     return np.ascontiguousarray(np.clip(image * 255, 0, 255).astype(np.uint8))
+
