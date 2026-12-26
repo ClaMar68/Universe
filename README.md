@@ -249,26 +249,29 @@ To import a larger, measured selection, run once from the repository root:
 cmd.exe /d /c ".venv\Scripts\python.exe -m universe --download-stars 2>&1"
 ```
 
-The importer sends five smaller public synchronous TAP/ADQL queries
-(up to 10,000 rows each; at most 45,000 per run, not a guaranteed count).
-The first three cover nearby distance ranges; the last two sample bright
-stars farther away. Every source must have positive parallax with
-signal-to-noise at least 10 and measured proper motion and radial velocity.
-It tries GAVO, NOIRLab, ARI Heidelberg, CDS VizieR and the ESA Gaia Archive automatically,
-preferring the last successful service for subsequent batches. Each HTTP
-attempt uses a 90-second socket timeout and prints its status, including
-TAP server error details when available. It requests standard VOTable
-results, preserves exact 64-bit Gaia IDs, and validates TLS certificates
-using the operating system trust store plus the installed certifi bundle. The
-successful batches are merged by source ID and saved immediately to the
-git-ignored `data/stars/gaia_dr3.csv`; a later failure leaves the cache
-usable. Re-running retries the queries and merges the results without
-duplicates. An incomplete download returns a nonzero exit code.
-The viewer uses the local file at startup and never queries Gaia while
-rendering. GAVO and VizieR coordinates use the catalogue's J2016.0 epoch;
-GAVO supplies the measured positions and motions, not stellar radii or
-temperatures. VizieR supplies temperatures when available. Missing
-physical values remain model estimates. Gaia DR3 positions are
+The importer first accesses the Space Telescope Science Institute (STScI)
+MAST Gaia DR3 HATS catalog, an anonymous public S3 collection of spatially
+partitioned Parquet files. It selects up to three partitions in each of
+the twelve equal-area HEALPix base faces (up to 36 files), reads only
+the astrometry, photometry, uncertainty and available physical columns,
+and selects up to 1,250 sources per partition. No archive SQL query is
+required for this path. This is a geographically distributed sample, not
+a complete all-sky census; the maximum is 45,000 sources per run,
+not a guaranteed count. Parquet source files can be large, so projected
+reads can still transfer substantial data. The optional GitHub workflow
+avoids that transfer on the user's own computer.
+
+If the public files are unavailable, the importer tries ESA, GAVO,
+NOIRLab, ARI and VizieR through smaller sky-region TAP queries without
+a global sort. Both paths require positive parallax with signal-to-noise
+at least 10 and measured proper motion and radial velocity. Successful
+batches are merged by source ID and saved immediately to the git-ignored
+`data/stars/gaia_dr3.csv`. A later failure preserves the usable cache.
+An incomplete download returns a nonzero exit code.
+TAP requests use VOTable, verified TLS and server diagnostics. The
+importer deliberately does not query `radius_gspphot` from the Gaia
+main source table: it belongs to the astrophysical parameters table.
+Missing physical values remain model estimates. Gaia DR3 positions are
 propagated from each row's reference epoch. The Gaia identifiers are
 stored as decimal strings, not floating point. Close matches to the
 seed stars are deduplicated. Inverting high-quality parallax is an
@@ -285,6 +288,7 @@ See the data model:
 https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_main_source_catalogue/ssec_dm_gaia_source.html
 
 Public catalogue services:
+- STScI/MAST Gaia DR3 HATS public dataset: https://registry.opendata.aws/mast-gaia-dr3/
 - GAVO Gaia DR3 lite: https://dc.g-vo.org/tableinfo/gaia.dr3lite
 - NOIRLab Astro Data Lab: https://datalab.noirlab.edu/data-explorer?showTable=gaia_dr3.gaia_source
 - ARI Heidelberg: https://gaia.ari.uni-heidelberg.de/dr3_tap.html

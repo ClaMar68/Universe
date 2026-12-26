@@ -48,25 +48,31 @@ from the SIMBAD astronomical database (CDS). The precise source
 URLs are in the seed records. Photosphere parameters are representative
 and the seed motions are approximations.
 
-The Gaia DR3 downloader queries public TAP services (GAVO, NOIRLab,
-ARI Heidelberg, CDS VizieR, and ESA) in five smaller distance/brightness batches, trying
-another service on request or data failure. It only admits sources with
-finite six-dimensional astrometric input and positive high-SNR parallax.
-The CSV cache is atomically updated after each successful batch and
-merged by exact source ID. If every service fails, the importer stops
-and retains earlier results; it reports an incomplete download via
-exit status 1. TAP VOTable responses preserve integer source identifiers,
-provide server diagnostic messages, and are retrieved with verified TLS.
-GAVO and VizieR have equivalent core astrometry at epoch 2016.0;
-their imports leave unavailable physical values blank. The optional GitHub Actions catalog workflow provides a downloadable CSV
-artifact for users whose local network cannot reach the sources. No missing radial
-or transverse velocities are fabricated. Missing radius and temperature
-are illustrative defaults; all close views are approximate.
+The primary Gaia DR3 ingestion route reads spatial HATS Parquet
+partitions from the public STScI/MAST S3 collection, with anonymous
+read-only access. It projects only needed columns, filters measured
+astrometry, and samples up to 36 partitions distributed across the
+twelve base HEALPix faces. The local sample is at most 45,000 rows per
+run but may be smaller. No TAP service is needed unless the file
+collection is unavailable.
+
+TAP fallback uses disjoint source-ID sky regions and smaller limits,
+without a global sort. The official main Gaia source table includes
+effective temperature but not `radius_gspphot`, which is in the
+astrophysical parameters table. Radius is left blank if unavailable.
+All paths require measured finite six-dimensional astrometry and
+positive high-SNR parallax. The CSV cache is atomically updated after
+each valid partition or successful query; exact source IDs are preserved.
+Missing radius and temperature are model estimates, not measured data.
+A GitHub Actions workflow can do the projected Parquet reads and
+publish a ZIP containing the final or partial local CSV.
 
 - NASA Milky Way dimensions and solar location:
   https://imagine.gsfc.nasa.gov/science/featured_science/milkyway/
 - GAVO Gaia DR3 lite: https://dc.g-vo.org/tableinfo/gaia.dr3lite
 - NOIRLab Gaia DR3: https://datalab.noirlab.edu/data-explorer?showTable=gaia_dr3.gaia_source
+- STScI/MAST Gaia DR3 HATS: https://registry.opendata.aws/mast-gaia-dr3/
+- Gaia DR3 astrophysical parameters: https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_astrophysical_parameter_tables/ssec_dm_astrophysical_parameters.html
 - ARI Heidelberg Gaia DR3 TAP: https://gaia.ari.uni-heidelberg.de/dr3_tap.html
 - CDS VizieR Gaia DR3 catalogue: https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=I/355
 - ESA Gaia archive: https://gea.esac.esa.int/archive/

@@ -22,25 +22,30 @@ GAIA_COLUMNS = (
     "source_id", "ra", "dec", "parallax", "pmra", "pmdec", "radial_velocity",
     "phot_g_mean_mag", "teff_gspphot", "radius_gspphot", "ref_epoch",
 )
+GAIA_HATS_ROOT = "stpubdata/gaia/gaia_dr3/public/hats/gaia"
+GAIA_HATS_FILES_PER_FACE = 3
+GAIA_HATS_STARS_PER_FILE = 1250
 GAIA_SERVICES = (
+    ("ESA Gaia Archive", "https://gea.esac.esa.int/tap-server/tap/sync", "esa"),
     ("GAVO Data Center", "https://dc.g-vo.org/tap/sync", "gavo"),
     ("NOIRLab Astro Data Lab", "https://datalab.noirlab.edu/tap/sync", "noirlab"),
     ("ARI Heidelberg", "https://gaia.ari.uni-heidelberg.de/tap/sync", "esa"),
     ("CDS VizieR", "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync", "vizier"),
-    ("ESA Gaia Archive", "https://gea.esac.esa.int/tap-server/tap/sync", "esa"),
 )
-GAIA_BATCHES = (
-    (10000, "{p} >= 10 AND {g} < 14", "{p} DESC"),
-    (10000, "{p} >= 5 AND {p} < 10 AND {g} < 14", "{p} DESC"),
-    (10000, "{p} >= 2 AND {p} < 5 AND {g} < 14", "{p} DESC"),
-    (5000, "{p} >= 0.1 AND {p} < 2 AND {g} < 7", "{g} ASC"),
-    (10000, "{p} >= 0.1 AND {p} < 2 AND {g} >= 7 AND {g} < 9", "{g} ASC"),
+GAIA_BATCHES = tuple(
+    (limit, selection, face)
+    for limit, selection in (
+        (2500, "{p} >= 2 AND {g} < 14"),
+        (1250, "{p} >= 0.1 AND {p} < 2 AND {g} < 9"),
+    )
+    for face in range(12)
 )
 GAIA_REQUIRED = tuple(key for key in GAIA_COLUMNS if key not in ("teff_gspphot", "radius_gspphot"))
 
 
 def gaia_query(batch, schema="esa"):
-    limit, selection, ordering = batch
+    limit, selection, face = batch
+    lower, upper = face * 2**59, (face + 1) * 2**59
     if schema == "vizier":
         columns = (
             '"Source" AS source_id, "RA_ICRS" AS ra, "DE_ICRS" AS dec, '
@@ -49,24 +54,24 @@ def gaia_query(batch, schema="esa"):
             '"Teff" AS teff_gspphot'
         )
         table = '"I/355/gaiadr3"'
-        p, g = '"Plx"', '"Gmag"'
+        p, g, sid = '"Plx"', '"Gmag"', '"Source"'
         snr = '"e_Plx" > 0 AND "Plx" >= 10 * "e_Plx"'
         motion = '"pmRA" IS NOT NULL AND "pmDE" IS NOT NULL AND "RV" IS NOT NULL'
     else:
-        p, g = "parallax", "phot_g_mean_mag"
+        p, g, sid = "parallax", "phot_g_mean_mag", "source_id"
         motion = "pmra IS NOT NULL AND pmdec IS NOT NULL AND radial_velocity IS NOT NULL"
         if schema == "gavo":
             columns = ", ".join(key for key in GAIA_REQUIRED if key != "ref_epoch")
             table = "gaia.dr3lite"
             snr = "parallax_error > 0 AND parallax >= 10 * parallax_error"
         else:
-            columns = ", ".join(GAIA_COLUMNS)
+            columns = ", ".join(key for key in GAIA_COLUMNS if key != "radius_gspphot")
             table = "gaia_dr3.gaia_source" if schema == "noirlab" else "gaiadr3.gaia_source"
             snr = "parallax_over_error >= 10"
     return (
         f"SELECT TOP {limit} {columns} FROM {table} "
         f"WHERE {p} > 0 AND {snr} AND {motion} AND {g} IS NOT NULL "
-        f"AND {selection.format(p=p, g=g)} ORDER BY {ordering.format(p=p, g=g)}"
+        f"AND {sid} >= {lower} AND {sid} < {upper} AND {selection.format(p=p, g=g)}"
     )
 
 
@@ -358,13 +363,159 @@ def _save_gaia_cache(path, records):
     tmp.replace(path)
 
 
+def _merge_gaia_records(records, incoming):
+    for source_id, record in incoming.items():
+        previous = records.get(source_id, {})
+        for key in ("teff_gspphot", "radius_gspphot"):
+            if not record[key] and previous.get(key):
+                record[key] = previous[key]
+        records[source_id] = record
+
+
+def _hats_partitions(filesystem):
+    import pyarrow.fs as fs
+
+    try:
+        with filesystem.open_input_file(f"{GAIA_HATS_ROOT}/partition_info.csv") as handle:
+            reader = csv.DictReader(StringIO(handle.read().decode("utf-8-sig")))
+            partitions = []
+            for raw in reader:
+                row = {key.strip().casefold(): value for key, value in raw.items()}
+                partitions.append((int(row["norder"]), int(row["npix"])))
+            if partitions:
+                return partitions
+    except Exception as error:
+        print(f"HATS partition index unavailable; listing catalog files: {error}", flush=True)
+    partitions = []
+    for item in filesystem.get_file_info(fs.FileSelector(f"{GAIA_HATS_ROOT}/dataset", recursive=True)):
+        if not item.path.endswith(".parquet"):
+            continue
+        chunks = item.path.split("/")
+        order = next((part[7:] for part in chunks if part.startswith("Norder=")), None)
+        pixel = next((part[5:-8] for part in chunks if part.startswith("Npix=") and part.endswith(".parquet")), None)
+        if order is not None and pixel is not None:
+            partitions.append((int(order), int(pixel)))
+    return partitions
+
+
+def _select_hats_partitions(partitions):
+    faces = [[] for _ in range(12)]
+    for order, pixel in set(partitions):
+        if not 0 <= order <= 29 or not 0 <= pixel < 12*4**order:
+            continue
+        face = pixel // 4**order
+        center = (pixel + .5)/4**order - face
+        faces[face].append((center, order, pixel))
+    selected = []
+    for i in range(GAIA_HATS_FILES_PER_FACE):
+        target = (i + .5)/GAIA_HATS_FILES_PER_FACE
+        for items in faces:
+            available = [item for item in items if item[1:] not in selected]
+            if available:
+                _, order, pixel = min(available, key=lambda item: (abs(item[0]-target), item[1], item[2]))
+                selected.append((order, pixel))
+    return selected
+
+
+def _hats_file_records(filesystem, file_path):
+    import pyarrow.dataset as ds
+
+    dataset = ds.dataset(file_path, filesystem=filesystem, format="parquet")
+    names = set(dataset.schema.names)
+    required = set(GAIA_REQUIRED) - {"ref_epoch"}
+    if not required.issubset(names):
+        raise RuntimeError(f"Incomplete HATS astrometry columns: {', '.join(sorted(required-names))}")
+    columns = [key for key in GAIA_COLUMNS if key in names]
+    p, g = ds.field("parallax"), ds.field("phot_g_mean_mag")
+    if "parallax_over_error" in names:
+        quality = ds.field("parallax_over_error") >= 10
+    elif "parallax_error" in names:
+        error = ds.field("parallax_error")
+        quality = (error > 0) & (p >= error*10)
+    else:
+        raise RuntimeError("HATS catalog has no parallax uncertainty column")
+    selection = quality & (
+        ((p >= 2) & (g < 14)) | ((p >= .1) & (p < 2) & (g < 9))
+    )
+    for name in ("pmra", "pmdec", "radial_velocity"):
+        selection = selection & ds.field(name).is_valid()
+    table = dataset.to_table(columns=columns, filter=selection)
+    nearby, distant = [], []
+    for row in table.to_pylist():
+        row.setdefault("ref_epoch", 2016.0)
+        record = {key: "" if row.get(key) is None else str(row[key]) for key in GAIA_COLUMNS}
+        star = gaia_star(record)
+        if star is not None:
+            (nearby if star.parallax_mas >= 2 else distant).append(record)
+    nearby.sort(key=lambda row: float(row["parallax"]), reverse=True)
+    distant.sort(key=lambda row: float(row["phot_g_mean_mag"]))
+    limit = GAIA_HATS_STARS_PER_FILE
+    distant_quota = min(len(distant), limit*3//10)
+    near_count = min(len(nearby), limit-distant_quota)
+    distant_count = min(len(distant), limit-near_count)
+    return {row["source_id"]: row for row in nearby[:near_count] + distant[:distant_count]}
+
+
+def _download_hats(path, records):
+    from pyarrow.fs import S3FileSystem
+
+    print("Reading Gaia DR3 directly from the public STScI/MAST HATS Parquet catalog.", flush=True)
+    try:
+        filesystem = S3FileSystem(anonymous=True, region="us-east-1", connect_timeout=15, request_timeout=60)
+        partitions = _select_hats_partitions(_hats_partitions(filesystem))
+        if not partitions:
+            raise RuntimeError("No Gaia catalog partitions found")
+    except Exception as error:
+        print(f"MAST catalog unavailable: {error}", flush=True)
+        return None
+    successful = failed = consecutive_failures = valid_partitions = 0
+    for index, (order, pixel) in enumerate(partitions, 1):
+        file_path = f"{GAIA_HATS_ROOT}/dataset/Norder={order}/Dir={pixel//10000*10000}/Npix={pixel}.parquet"
+        print(f"MAST partition {index}/{len(partitions)}: order {order}, pixel {pixel}", flush=True)
+        try:
+            incoming = _hats_file_records(filesystem, file_path)
+        except Exception as error:
+            failed += 1
+            consecutive_failures += 1
+            print(f"MAST partition failed: {error}", flush=True)
+            if consecutive_failures >= 2:
+                break
+            continue
+        consecutive_failures = 0
+        successful += 1
+        if incoming:
+            valid_partitions += 1
+            _merge_gaia_records(records, incoming)
+            _save_gaia_cache(path, records)
+        print(f"MAST: {len(incoming):,} valid rows; {len(records):,} unique Gaia DR3 sources cached.", flush=True)
+    if not valid_partitions:
+        print("MAST returned no usable catalog; trying TAP services.", flush=True)
+        return None
+    if failed:
+        print(f"MAST download partial: {successful}/{len(partitions)} partitions; {len(records):,} cached stars.", flush=True)
+        return 1
+    print(f"MAST download complete: {len(records):,} unique Gaia DR3 sources available offline.", flush=True)
+    return 0
+
+
 def download_gaia(path=CATALOG_PATH):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     records = _read_gaia_cache(path)
+    print(f"Downloading Gaia DR3 six-dimensional star sample ({len(records):,} cached sources).", flush=True)
+    try:
+        result = _download_hats(path, records)
+    except ImportError as error:
+        print(f"Direct Parquet import unavailable: {error}", flush=True)
+        result = None
+    if result is not None:
+        return result
+    return _download_tap(path, records)
+
+
+def _download_tap(path, records):
     completed = 0
     services = list(GAIA_SERVICES)
-    print(f"Downloading Gaia DR3 six-dimensional star sample ({len(records):,} cached sources).", flush=True)
     for index, batch in enumerate(GAIA_BATCHES, 1):
         for service in services:
             print(f"Batch {index}/{len(GAIA_BATCHES)}: {service[0]} (up to {batch[0]:,} stars)...", flush=True)
@@ -373,12 +524,7 @@ def download_gaia(path=CATALOG_PATH):
             except Exception as error:
                 print(f"{service[0]} failed: {error}", flush=True)
                 continue
-            for source_id, record in incoming.items():
-                previous = records.get(source_id, {})
-                for key in ("teff_gspphot", "radius_gspphot"):
-                    if not record[key] and previous.get(key):
-                        record[key] = previous[key]
-                records[source_id] = record
+            _merge_gaia_records(records, incoming)
             _save_gaia_cache(path, records)
             completed += 1
             print(f"Saved {len(records):,} unique Gaia DR3 sources to {path}", flush=True)

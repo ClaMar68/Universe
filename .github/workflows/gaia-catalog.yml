@@ -27,7 +27,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install catalog dependencies
-        run: python -m pip install numpy astropy certifi
+        run: python -m pip install numpy astropy certifi pyarrow
 
       - name: Download Gaia DR3 from public archives
         env:

@@ -17,6 +17,7 @@ from universe.astronomy.galaxy import (
 from universe.astronomy.stellar_catalog import (
     StarCatalog, SEED_STARS, GAIA_COLUMNS, GAIA_BATCHES, GAIA_SERVICES,
     gaia_star, download_gaia, gaia_query, _gaia_request, _gaia_ssl_context,
+    _download_tap, _hats_file_records, _select_hats_partitions, _hats_partitions, _read_gaia_cache,
 )
 from universe.navigation.travel import LIGHT_YEAR_M
 
@@ -100,16 +101,16 @@ class StarCatalogTests(TestCase):
             self.assertEqual(parameters["FORMAT"], ["votable"])
             self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
             self.assertTrue(context.check_hostname)
-            self.assertIn("parallax >= 10 * parallax_error", parameters["QUERY"][0])
+            self.assertIn("parallax_over_error >= 10", parameters["QUERY"][0])
             return csv_response([row, row, invalid])
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/"catalog.csv"
             with patch("universe.astronomy.stellar_catalog.urlopen", side_effect=response):
-                self.assertEqual(download_gaia(path), 0)
+                self.assertEqual(_download_tap(path, _read_gaia_cache(path)), 0)
             original = path.read_bytes()
             self.assertEqual(len(StarCatalog(path)), len(SEED_STARS)+1)
             with patch("universe.astronomy.stellar_catalog.urlopen", side_effect=TimeoutError("offline")) as call:
-                self.assertEqual(download_gaia(path), 1)
+                self.assertEqual(_download_tap(path, _read_gaia_cache(path)), 1)
             self.assertEqual(call.call_count, len(GAIA_SERVICES))
             self.assertEqual(path.read_bytes(), original)
 
@@ -129,10 +130,10 @@ class StarCatalogTests(TestCase):
             return csv_response([row])
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/"catalog.csv"
-            with patch("universe.astronomy.stellar_catalog.GAIA_SERVICES", (GAIA_SERVICES[0], GAIA_SERVICES[3])), \
+            with patch("universe.astronomy.stellar_catalog.GAIA_SERVICES", (GAIA_SERVICES[0], GAIA_SERVICES[4])), \
                  patch("universe.astronomy.stellar_catalog.urlopen", side_effect=response):
-                self.assertEqual(download_gaia(path), 0)
-            self.assertEqual(attempted, [GAIA_SERVICES[0][1]] + [GAIA_SERVICES[3][1]]*len(GAIA_BATCHES))
+                self.assertEqual(_download_tap(path, _read_gaia_cache(path)), 0)
+            self.assertEqual(attempted, [GAIA_SERVICES[0][1]] + [GAIA_SERVICES[4][1]]*len(GAIA_BATCHES))
             catalog = StarCatalog(path)
             star = catalog.stars[catalog.find(row["source_id"])]
             self.assertEqual(star.epoch, 2016)
@@ -146,12 +147,12 @@ class StarCatalogTests(TestCase):
             path = Path(tmp)/"catalog.csv"
             with patch("universe.astronomy.stellar_catalog.urlopen",
                        side_effect=[csv_response([original])]+[TimeoutError("offline")]*len(GAIA_SERVICES)):
-                self.assertEqual(download_gaia(path), 1)
+                self.assertEqual(_download_tap(path, _read_gaia_cache(path)), 1)
             self.assertEqual(len(StarCatalog(path)), len(SEED_STARS)+1)
             newer = dict(original, radius_gspphot="", teff_gspphot="")
             with patch("universe.astronomy.stellar_catalog.urlopen",
                        side_effect=lambda *a, **k: csv_response([newer, extra])):
-                self.assertEqual(download_gaia(path), 0)
+                self.assertEqual(_download_tap(path, _read_gaia_cache(path)), 0)
             catalog = StarCatalog(path)
             self.assertEqual(len(catalog), len(SEED_STARS)+2)
             star = catalog.stars[catalog.find(original["source_id"])]
@@ -163,13 +164,16 @@ class StarCatalogTests(TestCase):
             path = Path(tmp)/"catalog.csv"
             with patch("universe.astronomy.stellar_catalog.urlopen",
                        side_effect=lambda *a, **k: BytesIO(b"<html>error</html>")):
-                self.assertEqual(download_gaia(path), 1)
+                self.assertEqual(_download_tap(path, _read_gaia_cache(path)), 1)
             self.assertFalse(path.exists())
 
     def test_queries_are_limited_and_use_quality_conditions(self):
         self.assertEqual(sum(batch[0] for batch in GAIA_BATCHES), 45000)
         for batch in GAIA_BATCHES:
-            self.assertLessEqual(batch[0], 10000)
+            self.assertLessEqual(batch[0], 2500)
+            self.assertNotIn("radius_gspphot", gaia_query(batch))
+            self.assertNotIn("ORDER BY", gaia_query(batch))
+            self.assertIn(f"source_id >= {batch[2] * 2**59}", gaia_query(batch))
             self.assertIn("parallax_over_error >= 10", gaia_query(batch))
             self.assertIn('"e_Plx" > 0', gaia_query(batch, "vizier"))
 
@@ -181,7 +185,7 @@ class StarCatalogTests(TestCase):
         buffer = BytesIO()
         table.write(buffer, format="votable")
         with patch("universe.astronomy.stellar_catalog.urlopen", return_value=BytesIO(buffer.getvalue())):
-            records = _gaia_request(GAIA_SERVICES[0], GAIA_BATCHES[0])
+            records = _gaia_request(GAIA_SERVICES[1], GAIA_BATCHES[0])
         self.assertIn(row["source_id"], records)
         self.assertEqual(records[row["source_id"]]["ref_epoch"], "2016.0")
         self.assertEqual(records[row["source_id"]]["radius_gspphot"], "")
@@ -199,6 +203,50 @@ class StarCatalogTests(TestCase):
         context = _gaia_ssl_context()
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(context.check_hostname)
+
+    def test_hats_parquet_reads_measured_rows_and_retains_exact_id(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        from pyarrow.fs import LocalFileSystem
+        def observed(sid, parallax, gmag, radial, snr):
+            return dict(source_id=sid, ra=45., dec=12., parallax=parallax,
+                        pmra=13., pmdec=-15., radial_velocity=radial,
+                        phot_g_mean_mag=gmag, parallax_over_error=snr, teff_gspphot=5200.)
+        rows = [
+            observed(1234567890123456789, 10., 8., 25., 100.),
+            observed(1234567890123456790, 1., 8., 15., 30.),
+            observed(1234567890123456791, 10., 8., None, 100.),
+            observed(1234567890123456792, 10., 8., 25., 5.),
+            observed(1234567890123456793, 1., 12., 25., 100.),
+        ]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"test.parquet"
+            pq.write_table(pa.Table.from_pylist(rows), path)
+            results = _hats_file_records(LocalFileSystem(), str(path))
+        self.assertEqual(set(results), {"1234567890123456789", "1234567890123456790"})
+        self.assertEqual(results["1234567890123456789"]["ref_epoch"], "2016.0")
+        self.assertEqual(results["1234567890123456789"]["radius_gspphot"], "")
+
+    def test_hats_selects_across_all_sky_faces(self):
+        partitions = [(2, pixel) for pixel in range(192)]
+        chosen = _select_hats_partitions(partitions)
+        self.assertEqual(len(chosen), 36)
+        self.assertEqual(len(set(chosen)), 36)
+        self.assertEqual({pixel//16 for _, pixel in chosen}, set(range(12)))
+        self.assertEqual({pixel//16 for _, pixel in chosen[:12]}, set(range(12)))
+
+    def test_hats_path_first_and_tap_only_on_no_result(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"catalog.csv"
+            with patch("universe.astronomy.stellar_catalog._download_hats", return_value=0) as hats, \
+                 patch("universe.astronomy.stellar_catalog._download_tap") as tap:
+                self.assertEqual(download_gaia(path), 0)
+                hats.assert_called_once()
+                tap.assert_not_called()
+            with patch("universe.astronomy.stellar_catalog._download_hats", return_value=None), \
+                 patch("universe.astronomy.stellar_catalog._download_tap", return_value=1) as tap:
+                self.assertEqual(download_gaia(path), 1)
+                tap.assert_called_once()
 
     def test_cli_reports_incomplete_download(self):
         from universe.__main__ import main
