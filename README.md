@@ -48,16 +48,18 @@ ready message after the first scene update.
 
 The viewer opens in solar-system overview mode. Distances use linear scaling
 in an ICRS-aligned, target-relative coordinate frame. The optical 3D view
-uses actual angular size: a planet or moon is not drawn or labelled until
-its projected diameter reaches about one screen pixel. Angular size then
-grows continuously without a minimum size or exaggerated marker. Saturn’s
-rings scale with Saturn and may resolve before its disk. The field of view
-and window resolution determine the threshold. Unresolved luminous stars
-may be visible as points of light, but only when sufficiently bright
-(approximate dark-sky limiting magnitude 6.5); fainter sources are hidden.
-M affects the radar's minor-body markers only, never optical sizes. The
-view may be sparse: the catalog and simulated galaxy are incomplete and
-there is no diffuse Milky Way background or atmospheric exposure model.
+uses actual angular size: a planet or moon is drawn as a resolved disk
+only when its projected diameter reaches about one screen pixel. Angular
+size then grows continuously without a minimum size or exaggerated marker.
+Saturn's rings scale with Saturn and may resolve before its disk. The field
+of view and window resolution determine the threshold. Unresolved luminous
+or reflecting objects can appear as points of light when sufficiently bright.
+The default illustrative camera exposure reaches magnitude 14.5; Z switches
+to the approximate unaided-eye limit of magnitude 6.5. Both have a smooth
+brightness falloff, not a minimum brightness floor. The sensor overlay (X)
+uses hollow colored diamonds for optically invisible local radar contacts
+in the camera's field of view, only in flight. These are navigation aids,
+not physical bodies. The catalog and galaxy population remain incomplete.
 
 ### Navigation
 
@@ -119,7 +121,9 @@ continues at UTC in real time regardless of speed.
 | Home | Explicitly return to solar-system overview |
 | H | Toggle the illustrative small-body populations |
 | N | Select nearest simulated small body (within selected region if any); G flies to it |
-| M | Toggle minor-body radar/map markers; optical sizes are unchanged |
+| M | Toggle minor-body radar/map and sensor contacts; optical sizes are unchanged |
+| X | Toggle local sensor overlay (hollow diamonds; on by default in flight) |
+| Z | Switch illustrative camera exposure / naked-eye exposure |
 | L | Toggle labels of optically visible bodies |
 | P | Open/close the original source image of the selected body |
 | V | Switch Venus between illustrative clouds and measured radar surface |
@@ -186,10 +190,12 @@ ship's speed. There are no mutual gravitational interactions, measured
 orbital elements, exact resonances or physical comet outgassing in this
 illustrative model. Optical sizes are never exaggerated: up to 32
 resolved irregular nuclei or resolved comet tails are drawn. A distant
-unresolved nucleus remains invisible even when selected. The belt is
-therefore mostly empty in the optical view; radar can still show the
-locations of the simulated objects. H hides or restores the entire
-simulated population, and M toggles its radar markers.
+unresolved nucleus appears optically only when its estimated reflected
+sunlight exceeds the current exposure threshold. Albedos and Lambertian
+phase brightness are approximations, not measured photometry. Radar can
+still show the locations of the simulated objects; X projects hidden local
+contacts in the view as hollow diamonds, never as enlarged rocks. H hides
+or restores the entire population, and M toggles its radar/sensor contacts.
 
 To inspect a modeled object, select a region (F2–F6), select a travel
 speed and press G to reach the original region waypoint. Then press N

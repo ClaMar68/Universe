@@ -24,10 +24,12 @@ its render radius and center distance scaled by the same factor when needed
 to fit the viewing range. Their ratio preserves physical angular size.
 Planets and moons are culled below a one-pixel projected diameter
 (Saturn’s ring extent counts separately). There is no minimum rendered size,
-artificial point marker or label for an unresolved planet, moon or nucleus.
-The solar and stellar points of light are a photometric approximation:
-Gaia/seed absolute magnitudes or model luminosity estimates determine
-apparent magnitude by the distance modulus, with a fade to zero at 6.5.
+artificial size floor for an unresolved planet, moon or nucleus.
+Unresolved sunlit bodies use approximate geometric albedo, Lambert phase
+and inverse-square illumination and observer distance to estimate reflected
+light. Gaia/seed absolute magnitudes or model luminosity estimates determine
+stellar apparent magnitude by the distance modulus. The default illustrative
+camera exposure fades to zero at 14.5; Z toggles the eye limit of 6.5.
 No distance-independent minimum brightness is used. Stellar photospheres
 use physical angular radii once resolved. Galactic overview and radar are
 explicit schematic navigation displays, not optical renderings.
@@ -128,7 +130,7 @@ and Kuiper belt are inclined disk distributions, the scattered population
 has more eccentric orbits, and the Oort sample has isotropic orbital
 planes. The Oort cloud remains a hypothesis, not a mapped region.
 Up to 32 sufficiently resolved irregular bodies/tails are rendered without
-visual amplification; unresolved bodies are not drawn in the optical view.
+visual amplification; unresolved bodies can be points of reflected light, if sufficiently bright.
 Actual positions, nominal dimensions and navigation distances remain unchanged. The additional
 600 eccentric simulated comet nuclei can show illustrative dust tails
 pointing away from the Sun when within 4 AU. This is not a physical
@@ -138,7 +140,7 @@ cloud, exposure is schematic, not photometry. N selects the nearest
 simulated object in the current selected region; if no region is selected
 it chooses the nearest sample across the populations. The existing
 autopilot then pursues that object's moving position.
-H toggles the synthetic population; M toggles its radar markers only.
+H toggles the synthetic population; M toggles its radar/sensor contacts.
 Saturn's physical ring geometry is unaffected.
 
 The local flight radar uses the current spacecraft position as origin at
@@ -147,7 +149,10 @@ the selected velocity multiplied by 25 seconds, rounded up to a 1/2/5/10
 power-of-ten distance. The cyan flight trail contains actual sampled
 positions reprojected about the spacecraft; amber is the projected target
 or its off-scale direction. True target separation is shown numerically.
-It is a local navigation projection, not a sensor simulation. Press R to
+The local contacts use a shared spherical range test and sample for radar
+and the 3D viewing direction. X toggles hollow sensor diamonds in the
+flight camera for contacts not otherwise rendered optically. This is a
+navigation projection, not a real radar detection/visibility model. Press R to
 switch to the whole-system navigation map, a linear ecliptic projection
 with a dynamic range;
 objects above or below the plane have projected positions, not true

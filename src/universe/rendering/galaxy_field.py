@@ -7,20 +7,21 @@ from universe.astronomy.stellar_catalog import PARSEC_M, SOLAR_RADIUS_M
 from universe.rendering.geometry import sphere_node
 from universe.rendering.scene_math import projected_sphere
 
-LIMITING_MAGNITUDE = 6.5
+from universe.rendering.optics import EYE_MAGNITUDE, display_brightness
+
+LIMITING_MAGNITUDE = EYE_MAGNITUDE
 
 
 def apparent_magnitude(absolute_mag, distance_m):
     return np.asarray(absolute_mag) + 5*np.log10(np.maximum(np.asarray(distance_m)/PARSEC_M, 1e-15)/10)
 
 
-def star_brightness(apparent_mag):
-    m = np.asarray(apparent_mag)
-    return np.clip(10**(-.16*(m-1)), 0, 1) * np.clip((LIMITING_MAGNITUDE-m)/1.5, 0, 1)
+def star_brightness(apparent_mag, magnitude_limit=LIMITING_MAGNITUDE):
+    return display_brightness(apparent_mag, magnitude_limit)
 
 
-def stellar_brightness(absolute_mag, distance_m):
-    return star_brightness(apparent_magnitude(absolute_mag, distance_m))
+def stellar_brightness(absolute_mag, distance_m, magnitude_limit=LIMITING_MAGNITUDE):
+    return star_brightness(apparent_magnitude(absolute_mag, distance_m), magnitude_limit)
 
 
 def model_absolute_magnitude(radii_m, temperature_k):
@@ -67,11 +68,12 @@ class GalaxyField:
         self.catalog = catalog
         self.model = model
         self.root = root.attachNewNode("milky-way-star-field")
-        self.catalog_points = StarPoints(self.root, "catalogue-stars", len(catalog), 1.0)
-        self.model_points = StarPoints(self.root, "illustrative-stars", len(model), 1.0)
-        self.sun_point = StarPoints(self.root, "unresolved-sun", 1, 1.0)
+        self.catalog_points = StarPoints(self.root, "catalogue-stars", len(catalog), 1.5)
+        self.model_points = StarPoints(self.root, "illustrative-stars", len(model), 1.25)
+        self.sun_point = StarPoints(self.root, "unresolved-sun", 1, 2.0)
         self.sun_point.node.hide()
         self.visible_catalog = np.zeros(len(catalog), dtype=bool)
+        self.visible_model = np.zeros(len(model), dtype=bool)
         self.meshes = []
         self.textures = textures
         for i in range(6):
@@ -97,11 +99,12 @@ class GalaxyField:
         return coords*factor[:, None]+camera, offsets, distance
 
     def update(self, catalog_m, model_m, origin, scale_m, camera, overview, model_visible,
-               selected_kind=None, selected_index=None, min_ratio=.0009):
+               selected_kind=None, selected_index=None, min_ratio=.0009, magnitude_limit=LIMITING_MAGNITUDE):
         camera = np.asarray(camera, dtype=float)
         eye_m = np.asarray(origin)+camera*scale_m
         self.sun_point.node.hide()
         self.visible_catalog[:] = False
+        self.visible_model[:] = False
         for mesh in self.meshes:
             mesh.hide()
         if overview:
@@ -134,9 +137,11 @@ class GalaxyField:
                 absolute = data.absolute_mag
             else:
                 absolute = model_absolute_magnitude(data.radii_m, data.temperature_k)
-            brightness = stellar_brightness(absolute, distances)
+            brightness = stellar_brightness(absolute, distances, magnitude_limit)
             if kind == "catalog-star":
                 self.visible_catalog[:] = (brightness > 0) | (ratios >= min_ratio)
+            else:
+                self.visible_model[:] = (brightness > 0) | (ratios >= min_ratio)
             coords[brightness <= 0] = camera
             color = data.colors*brightness[:, None]
             points.fill(coords, color)

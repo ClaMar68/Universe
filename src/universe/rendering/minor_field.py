@@ -8,6 +8,8 @@ from panda3d.core import (
 
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M
 from universe.rendering.geometry import sphere_node
+from universe.rendering.galaxy_field import StarPoints
+from universe.rendering.optics import EYE_MAGNITUDE, display_brightness, reflected_magnitude
 from universe.rendering.scene_math import projected_sphere
 
 
@@ -76,6 +78,10 @@ class MinorField:
         self.tails = []
         self.detailed_indices = set()
         self.root = root.attachNewNode("generated-minor-bodies")
+        self.points = StarPoints(self.root, "unresolved-minor-light", len(population), 1.)
+        self.visible_points = np.zeros(len(population), dtype=bool)
+        self.albedos = np.array([.12, .09, .07, .04, .04])[population.group]
+        self.point_colors = np.array([(.9,.83,.73),(.77,.85,.96),(.77,.85,.96),(.76,.83,.94),(.8,.88,1.)])[population.group]
         for i in range(DETAIL_POOL_SIZE):
             mesh = self.root.attachNewNode(irregular_node(f"small-body-{i}", i))
             mesh.setShader(shader)
@@ -97,8 +103,10 @@ class MinorField:
         self.ice_texture = ice_texture
 
     def update(self, heliocentric, sun_m, origin, meters_per_unit, camera, tdb_days,
-               visible: bool, min_ratio: float, selected_index=None):
+               visible: bool, min_ratio: float, selected_index=None, magnitude_limit=EYE_MAGNITUDE):
         self.detailed_indices = set()
+        self.visible_points[:] = False
+        self.points.node.hide()
         for mesh, tail in zip(self.meshes, self.tails):
             mesh.hide()
             tail.hide()
@@ -124,6 +132,16 @@ class MinorField:
             close = close[np.argsort(priority)[-len(self.meshes):]]
         nearby = set(map(int, close))
         self.detailed_indices = {index for index in nearby if angles[index] >= min_ratio}
+        magnitude = reflected_magnitude(self.population.radius, self.albedos, heliocentric, offsets)
+        brightness = display_brightness(magnitude, magnitude_limit)
+        if self.detailed_indices:
+            brightness[list(self.detailed_indices)] = 0.
+        self.visible_points[:] = brightness > 0
+        coordinates = offsets/meters_per_unit
+        coordinates *= np.minimum(1., 6000./np.maximum(distances/meters_per_unit, 1e-12))[:, None]
+        coordinates += camera
+        coordinates[~self.visible_points] = camera
+        self.points.fill(coordinates, self.point_colors*brightness[:, None])
         for mesh, tail, index in zip(self.meshes, self.tails, close):
             center, radius, _ = projected_sphere(
                 offsets[index]/meters_per_unit+camera, camera,

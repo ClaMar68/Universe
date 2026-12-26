@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from math import floor, hypot, isfinite, log10
 
+import numpy as np
+
 from universe.core.celestial_object import Vector3
 from universe.navigation.flight import normalized, subtract
 
@@ -51,3 +53,12 @@ class RadarFrame:
 
     def needs_recenter(self, position_m: Vector3) -> bool:
         return hypot(*self.coordinates(position_m)) >= 0.82
+
+
+def radar_contact_indices(offsets_m, radius_m, limit=250):
+    offsets = np.asarray(offsets_m, dtype=float)
+    squared = np.einsum("ij,ij->i", offsets, offsets)
+    indices = np.flatnonzero(squared <= (.97*radius_m)**2)
+    if len(indices) > limit:
+        indices = indices[np.linspace(0, len(indices)-1, limit, dtype=int)]
+    return indices

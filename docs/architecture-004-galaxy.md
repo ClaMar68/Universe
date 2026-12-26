@@ -30,7 +30,8 @@ in separate catalogue and synthetic buffers. The latter is not a
 photometric reconstruction; color and brightness are illustrative. In ship
 view the synthetic stars use a bolometric luminosity proxy from radius and
 temperature and inverse-square distance, compressed for display with a
-fade to zero at limiting magnitude 6.5 instead of a visibility floor.
+fade to zero at limiting magnitude 14.5 (illustrative camera exposure) or
+6.5 (approximate naked-eye exposure, Z) instead of a visibility floor.
 The nearest optically visible catalogue stars can be labelled with their
 true distance. The galaxy overview retains illustrative brightness.
 The coordinate origin continues to be locally rebased for numerical
