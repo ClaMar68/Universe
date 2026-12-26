@@ -1,0 +1,116 @@
+from collections import deque
+from importlib.util import find_spec
+from types import SimpleNamespace
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+
+from universe.astronomy.physical import PHYSICAL_BODIES
+from universe.rendering.scene_math import ViewState
+
+
+@skipUnless(find_spec("panda3d"), "Panda3D unavailable")
+class ViewerControlsTests(TestCase):
+    def setUp(self):
+        from direct.showbase.MessengerGlobal import messenger
+        from universe.rendering.viewer import SolarSystemViewer
+
+        self.messenger = messenger
+        self.viewer = SolarSystemViewer.__new__(SolarSystemViewer)
+        viewer = self.viewer
+        viewer.held = set()
+        viewer.last_control = "Ready"
+        viewer.control_foreground = None
+        viewer.view = ViewState()
+        viewer.flight = None
+        viewer.flight_speed_c = 1.0
+        viewer.flight_target = "sun"
+        viewer.positions = {
+            "sun": (0.0, 0.0, 0.0),
+            "earth": (1.5e11, 0.0, 0.0),
+            "pluto": (6e12, 0.0, 0.0),
+        }
+        viewer.speed_entry = None
+        viewer.reference_image = None
+        viewer.reference_caption = None
+        viewer.radar_local = True
+        viewer.radar_trail = deque(maxlen=300)
+        viewer._bind_controls()
+        self.addCleanup(viewer.ignoreAll)
+
+    def test_key_press_and_release_are_delivered(self):
+        self.messenger.send("arrow_right")
+        self.assertIn("arrow_right", self.viewer.held)
+        self.assertEqual(self.viewer.last_control, "ARROW_RIGHT")
+        self.messenger.send("arrow_right-up")
+        self.assertNotIn("arrow_right", self.viewer.held)
+
+    def test_false_focus_notification_does_not_discard_valid_key_events(self):
+        from direct.showbase.ShowBase import ShowBase
+        from panda3d.core import WindowProperties
+
+        properties = WindowProperties()
+        properties.setForeground(False)
+        self.viewer.win = SimpleNamespace(getProperties=lambda: properties)
+        with patch.object(ShowBase, "windowEvent"):
+            self.viewer.windowEvent(self.viewer.win)
+            self.messenger.send("w")
+            self.viewer.windowEvent(self.viewer.win)
+            self.assertIn("w", self.viewer.held)
+            properties.setForeground(True)
+            self.viewer.windowEvent(self.viewer.win)
+            properties.setForeground(False)
+            self.viewer.windowEvent(self.viewer.win)
+            self.assertEqual(self.viewer.held, set())
+
+    def test_select_earth_enter_flight_and_autopilot_from_key_events(self):
+        self.messenger.send("3")
+        self.assertEqual(self.viewer.view.focus, "earth")
+        self.messenger.send("f9")
+        self.assertIsNotNone(self.viewer.flight)
+        self.assertEqual(self.viewer.flight.speed.light_speed_multiple, 1)
+        self.messenger.send("f1")
+        self.messenger.send("g")
+        self.assertTrue(self.viewer.flight.autopilot)
+        self.assertEqual(self.viewer.flight_target, "pluto")
+        moved = self.viewer.flight.advance(1, self.viewer._target_position(self.viewer.positions),
+                                           self.viewer._stop_radius())
+        self.assertAlmostEqual(moved, 299792458, places=2)
+        self.messenger.send("space")
+        self.assertFalse(self.viewer.flight.autopilot)
+        self.assertEqual(self.viewer.held, set())
+
+    def test_cruise_enters_flight_from_overview(self):
+        self.messenger.send("c")
+        self.assertTrue(self.viewer.flight.cruise)
+        self.messenger.send("c")
+        self.assertFalse(self.viewer.flight.cruise)
+
+    def test_button_and_keyboard_commands_share_dispatch(self):
+        self.viewer._invoke_control("3", self.viewer.focus_on, ("earth",))
+        self.assertEqual(self.viewer.view.focus, "earth")
+        before = self.viewer.view.yaw_deg
+        self.viewer._invoke_control("turn right", self.viewer._turn_step, (12, 0))
+        self.assertNotEqual(self.viewer.view.yaw_deg, before)
+        self.viewer._invoke_control("f7", self.viewer._set_preset_speed, (0.1,))
+        self.assertEqual(self.viewer.flight.speed.light_speed_multiple, 0.1)
+        self.assertEqual(self.viewer.last_control, "F7")
+        self.viewer._invoke_control("r", self.viewer._toggle_radar)
+        self.assertFalse(self.viewer.radar_local)
+
+    def test_steering_cancels_autopilot_and_moves_direction(self):
+        self.messenger.send("f9")
+        self.messenger.send("f1")
+        self.messenger.send("g")
+        initial = self.viewer.flight.yaw_deg
+        self.viewer._steer(12, 0)
+        self.assertFalse(self.viewer.flight.autopilot)
+        self.assertNotEqual(initial, self.viewer.flight.yaw_deg)
+
+    def test_zoom_in_orbit_and_speed_change_from_overview(self):
+        self.messenger.send("3")
+        initial = self.viewer.view.distance_m
+        self.messenger.send("wheel_up")
+        self.assertLess(self.viewer.view.distance_m, initial)
+        self.assertGreater(self.viewer.view.distance_m, PHYSICAL_BODIES["earth"].radius_m.value)
+        self.messenger.send("page_up")
+        self.assertEqual(self.viewer.flight.speed.light_speed_multiple, 3.0)

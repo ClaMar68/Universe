@@ -1,6 +1,7 @@
 from collections import deque
 from math import asin, cos, degrees, hypot, pi, sin, sqrt
 
+from direct.gui import DirectGuiGlobals as DGG
 from direct.gui.DirectButton import DirectButton
 from direct.gui.DirectEntry import DirectEntry
 from direct.gui.OnscreenImage import OnscreenImage
@@ -9,7 +10,7 @@ from direct.showbase.ShowBase import ShowBase
 from direct.task import Task
 from panda3d.core import (
     CardMaker, Filename, LineSegs, Mat3, NodePath, Point2, Point3, Quat, Shader,
-    TextNode, Texture, TexturePool, TransparencyAttrib, Vec3, loadPrcFileData,
+    TextNode, Texture, TexturePool, TransparencyAttrib, Vec3, WindowProperties, loadPrcFileData,
 )
 
 from universe.astronomy.physical import PHYSICAL_BODIES
@@ -206,6 +207,8 @@ class SolarSystemViewer(ShowBase):
         self.snapshot_tdb = 0.0
         self.last_refresh = -100.0
         self.held = set()
+        self.last_control = "Ready - click the window or a button"
+        self.control_foreground = None
         self.bodies = {}
         self.markers = {}
         self.labels = {}
@@ -235,6 +238,11 @@ class SolarSystemViewer(ShowBase):
         self._bind_controls()
         self.taskMgr.add(self.update, "universe-realtime")
         self.update(Task)
+        if self.win is not None and hasattr(self.win, "requestProperties"):
+            properties = WindowProperties()
+            properties.setForeground(True)
+            self.win.requestProperties(properties)
+        print("Universe Simulator ready. Click the 3D window or use its navigation buttons.", flush=True)
 
     def _create_scene(self) -> None:
         shader = body_shader()
@@ -299,14 +307,7 @@ class SolarSystemViewer(ShowBase):
             align=TextNode.ALeft, scale=0.038, fg=(0.85, 0.91, 0.98, 1),
             mayChange=True,
         )
-        self.keys_text = OnscreenText(
-            text="TARGET\n 0   Sun\n 1   Mercury\n 2   Venus\n 3   Earth\n 4   Mars\n 5   Jupiter\n"
-                 " 6   Saturn\n 7   Uranus\n 8   Neptune\n 9   Moon\n F1   Pluto\n"
-                 " F2   Asteroid belt\n F3   Kuiper belt\n F4   Scattered disk\n"
-                 " F5   Inner Oort cloud\n F6   Outer Oort cloud",
-            parent=self.a2dTopRight, pos=(-0.055, -0.09), scale=0.037,
-            align=TextNode.ARight, fg=(0.76, 0.86, 0.99, 1),
-        )
+        self._create_control_panel()
         self.help_text = OnscreenText(
             text="",
             parent=self.a2dBottomLeft, pos=(0.055, 0.18), scale=0.032, mayChange=True,
@@ -512,33 +513,125 @@ class SolarSystemViewer(ShowBase):
         self.nav_map_geometry.setDepthWrite(False)
         self.nav_map_geometry.setBin("fixed", 2)
 
+    def _create_control_panel(self) -> None:
+        self.control_panel = self.a2dTopRight.attachNewNode("flight-controls")
+        self.control_panel.setPos(-0.43, 0, 0)
+        self.control_buttons = {}
+
+        def heading(text, y):
+            return OnscreenText(
+                text=text, parent=self.control_panel, pos=(0, y), scale=0.034,
+                fg=(0.80, 0.90, 1, 1),
+            )
+
+        def button(label, y, col, action, callback, *args):
+            widget = DirectButton(
+                text=label, parent=self.control_panel,
+                pos=(-0.192 if col == 0 else 0.192, 0, y),
+                text_scale=0.028, text_pos=(0, -0.009),
+                text_fg=(0.86, 0.93, 1, 1),
+                frameSize=(-0.184, 0.184, -0.025, 0.025),
+                frameColor=((0.045, 0.075, 0.12, 0.96), (0.12, 0.24, 0.35, 1),
+                            (0.09, 0.16, 0.23, 1), (0.03, 0.04, 0.06, 1)),
+                relief=DGG.FLAT, suppressKeys=0,
+                command=self._invoke_control, extraArgs=[action, callback, args],
+            )
+            self.control_buttons[action] = widget
+
+        self.target_heading = heading("SELECT TARGET", -0.055)
+        targets = (
+            *((f"{key.upper()}  {body.title()}", key, self.focus_on, body)
+              for key, body in KEY_TARGETS.items()),
+            *((label, key, self.select_region, KEY_REGIONS[key]) for label, key in (
+                ("F2  Asteroid belt", "f2"), ("F3  Kuiper belt", "f3"),
+                ("F4  Scattered disk", "f4"), ("F5  Inner Oort", "f5"),
+                ("F6  Outer Oort", "f6"),
+            )),
+        )
+        for index, (label, key, callback, arg) in enumerate(targets):
+            button(label, -0.105 - (index // 2) * 0.056, index % 2, key, callback, arg)
+
+        self.navigation_heading = heading("NAVIGATION", -0.565)
+        commands = (
+            ("F  Free / Orbit", "f", self._toggle_flight, ()),
+            ("C  Cruise", "c", self._toggle_cruise, ()),
+            ("G  Autopilot", "g", self._start_autopilot, ()),
+            ("SPACE  Stop", "space", self._stop_flight, ()),
+            ("Turn left", "turn left", self._turn_step, (-12, 0)),
+            ("Turn right", "turn right", self._turn_step, (12, 0)),
+            ("Pitch up", "pitch up", self._turn_step, (0, 12)),
+            ("Pitch down", "pitch down", self._turn_step, (0, -12)),
+            ("HOME  Overview", "home", self._overview, ()),
+            ("R  Radar / Map", "r", self._toggle_radar, ()),
+        )
+        for index, (label, action, callback, args) in enumerate(commands):
+            button(label, -0.615 - (index // 2) * 0.056, index % 2, action, callback, *args)
+
+        self.speed_heading = heading("FLIGHT SPEED", -0.9)
+        for index, (key, multiple) in enumerate(KEY_SPEEDS.items()):
+            button(f"{key.upper()}  {multiple:g}c", -0.95 - (index // 2) * 0.056,
+                   index % 2, key, self._set_preset_speed, multiple)
+        button("Speed -", -1.118, 0, "page_down", self._change_speed, False)
+        button("Speed +", -1.118, 1, "page_up", self._change_speed, True)
+        button("B  Custom speed", -1.174, 0, "b", self._open_speed_entry)
+
+    def _invoke_control(self, action, callback, args=()) -> None:
+        self.last_control = action.upper()
+        callback(*args)
+
     def _bind_controls(self) -> None:
-        for key, target in KEY_TARGETS.items():
-            self.accept(key, self.focus_on, [target])
-        for key, target in KEY_REGIONS.items():
-            self.accept(key, self.select_region, [target])
-        for key, multiple in KEY_SPEEDS.items():
-            self.accept(key, self._set_preset_speed, [multiple])
-        self.accept("r", self._toggle_radar)
+        commands = (
+            *((key, self.focus_on, (target,)) for key, target in KEY_TARGETS.items()),
+            *((key, self.select_region, (target,)) for key, target in KEY_REGIONS.items()),
+            *((key, self._set_preset_speed, (multiple,)) for key, multiple in KEY_SPEEDS.items()),
+            ("r", self._toggle_radar, ()),
+            ("wheel_up", self.zoom, (0.78,)),
+            ("wheel_down", self.zoom, (1.28,)),
+            ("home", self._overview, ()),
+            ("m", self._toggle_markers, ()),
+            ("l", self._toggle_labels, ()),
+            ("p", self._toggle_reference, ()),
+            ("v", self._toggle_venus_radar, ()),
+            ("f", self._toggle_flight, ()),
+            ("g", self._start_autopilot, ()),
+            ("c", self._toggle_cruise, ()),
+            ("space", self._stop_flight, ()),
+            ("page_up", self._change_speed, (True,)),
+            ("page_down", self._change_speed, (False,)),
+            ("b", self._open_speed_entry, ()),
+            ("h", self._toggle_guides, ()),
+            ("escape", self._escape, ()),
+        )
+        for key, callback, args in commands:
+            self.accept(key, self._invoke_control, [key, callback, args])
         for key in ("arrow_left", "arrow_right", "arrow_up", "arrow_down", "w", "s", "a", "d", "q", "e"):
-            self.accept(key, self._press, [key])
+            self.accept(key, self._invoke_control, [key, self._press, (key,)])
             self.accept(f"{key}-up", self._release, [key])
-        self.accept("wheel_up", self.zoom, [0.78])
-        self.accept("wheel_down", self.zoom, [1.28])
-        self.accept("home", self._overview)
-        self.accept("m", self._toggle_markers)
-        self.accept("l", self._toggle_labels)
-        self.accept("p", self._toggle_reference)
-        self.accept("v", self._toggle_venus_radar)
-        self.accept("f", self._toggle_flight)
-        self.accept("g", self._start_autopilot)
-        self.accept("c", self._toggle_cruise)
-        self.accept("space", self._stop_flight)
-        self.accept("page_up", self._change_speed, [True])
-        self.accept("page_down", self._change_speed, [False])
-        self.accept("b", self._open_speed_entry)
-        self.accept("h", self._toggle_guides)
-        self.accept("escape", self._escape)
+
+    def windowEvent(self, win):
+        super().windowEvent(win)
+        if win != self.win or not hasattr(self, "held"):
+            return
+        properties = win.getProperties()
+        if not properties.hasForeground():
+            return
+        foreground = properties.getForeground()
+        if self.control_foreground is True and not foreground:
+            self.held.clear()
+        self.control_foreground = foreground
+
+    def _turn_step(self, yaw: float, pitch: float) -> None:
+        if self.speed_entry is not None:
+            return
+        self._steer(yaw, pitch)
+
+    def _steer(self, yaw: float, pitch: float) -> None:
+        if self.flight is None:
+            self.view.orbit(yaw, pitch)
+        elif yaw or pitch:
+            if self.flight.autopilot:
+                self.flight.stop()
+            self.flight.steer(-yaw, pitch)
 
     def _press(self, key: str) -> None:
         if self.speed_entry is None:
@@ -646,7 +739,10 @@ class SolarSystemViewer(ShowBase):
             self._reset_radar()
 
     def _toggle_cruise(self) -> None:
-        if self.speed_entry is not None or self.flight is None:
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is None:
             return
         cruising = not self.flight.cruise
         self.flight.stop()
@@ -666,12 +762,18 @@ class SolarSystemViewer(ShowBase):
             self.nav_map_last = -100.0
 
     def _change_speed(self, increase: bool) -> None:
-        if self.speed_entry is None and self.flight is not None:
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is not None:
             self.flight.change_speed(increase)
             self.nav_map_last = -100.0
 
     def _open_speed_entry(self) -> None:
-        if self.flight is None or self.speed_entry is not None:
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is None:
             return
         self.held.clear()
         self.speed_prompt = OnscreenText(
@@ -886,6 +988,7 @@ class SolarSystemViewer(ShowBase):
         self.info.setText(
             f"{sample.utc.strftime('%Y-%m-%d  %H:%M:%S')} UTC  |  REAL TIME 1:1\n"
             f"ORBIT / OVERVIEW  |  Focus: {self.view.focus.title()}\n"
+            f"Last input: {self.last_control}\n"
             f"Diameter: {diameter_km:,.0f} km  |  Mass: {physical.mass_kg.value:.3e} kg\n"
             f"Rotation: {physical.rotation.period_seconds / 3600:,.2f} h"
             f"{' (negative rotation rate)' if physical.rotation.retrograde else ''}\n"
@@ -897,7 +1000,8 @@ class SolarSystemViewer(ShowBase):
             "Approximate ephemeris / mean orientation"
         )
         self.help_text.setText(
-            "F: free flight  |  Arrows: orbit  |  Wheel / W,S: zoom  |  Home: overview\n"
+            "Click a target on the right or use the keyboard. F: free flight | C: cruise\n"
+            "Arrows: orbit | Wheel / W,S: zoom | Home: overview\n"
             "M: markers  |  L: labels  |  H: schematic regions  |  P: original image  |  V: Venus radar\n"
             "0-9 / F1: direct inspection  |  F2-F6: enter flight and select region  |  Esc: exit"
         )
@@ -948,6 +1052,7 @@ class SolarSystemViewer(ShowBase):
         self.info.setText(
             f"{sample.utc.strftime('%Y-%m-%d  %H:%M:%S')} UTC  |  REAL TIME 1:1\n"
             f"FLIGHT  |  {status}\n"
+            f"Last input: {self.last_control}\n"
             f"Destination: {self._target_name()}\n"
             f"Selected: {speed_label(selected_speed)} = {velocity_label(flight.speed.meters_per_second)}\n"
             f"Moving: {speed_label(actual)} = {velocity_label(actual_m_s)}\n"
@@ -992,13 +1097,11 @@ class SolarSystemViewer(ShowBase):
         self.positions = positions
         orientation_days = self.snapshot_tdb + wall_delta / 86400.0
         dt = min(sample.elapsed_seconds, 0.1)
-        if self.win is not None and hasattr(self.win, "getProperties") and not self.win.getProperties().getForeground():
-            self.held.clear()
         yaw = 75 * dt * (("arrow_right" in self.held) - ("arrow_left" in self.held))
         pitch = 75 * dt * (("arrow_up" in self.held) - ("arrow_down" in self.held))
         moved_m = 0.0
+        self._steer(yaw, pitch)
         if self.flight is None:
-            self.view.orbit(yaw, pitch)
             if "w" in self.held:
                 self.zoom(0.18 ** dt)
             if "s" in self.held:
@@ -1010,10 +1113,6 @@ class SolarSystemViewer(ShowBase):
             self.camera.lookAt(0, 0, 0)
         else:
             flight = self.flight
-            if yaw or pitch:
-                if flight.autopilot:
-                    flight.stop()
-                flight.steer(-yaw, pitch)
             manual = flight.manual_direction(
                 ("w" in self.held) - ("s" in self.held),
                 ("d" in self.held) - ("a" in self.held),

@@ -40,6 +40,24 @@ movement to the remaining distance and holds its arrival offset relative
 to the moving target. Its ETA is an estimate based on current separation.
 Manual flight or the Space key cancel the autopilot/hold.
 
+## Input and Windows startup
+
+The right-hand controls and keyboard bindings dispatch through the same
+command path. The HUD displays the latest received command. Discrete
+mouse steering buttons rotate in 12-degree steps; held keyboard keys
+provide continuous steering and translational motion.
+
+Window focus is requested at startup. A confirmed transition from focused
+to unfocused clears held keys; the continuous scene update does not
+discard input based on a potentially stale foreground property.
+Panda3D retains its normal window-event processing. The viewer does not
+automatically focus other applications or require administrator access.
+
+The Windows PowerShell 5.1 launch example merges standard error into
+standard output within cmd.exe. Normal graphics-pipe initialization and
+Git progress messages are not evidence of failure. Actual errors remain
+visible.
+
 ## Pluto and regions
 
 Pluto's heliocentric position is calculated from the JPL/Standish Table 1

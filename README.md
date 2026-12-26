@@ -29,8 +29,22 @@ JPL/Standish Keplerian approximation for 1800–2050.
 ## 3D viewer
 
 ```powershell
-.\.venv\Scripts\python.exe -m universe --view
+cmd.exe /d /c ".venv\Scripts\python.exe -m universe --view 2>&1"
 ```
+
+On Windows PowerShell 5.1, the native program's standard error stream can be
+displayed as a `NativeCommandError` even for normal Git progress or Panda3D
+startup information. `Known pipe types: wglGraphicsPipe` is informational,
+not a graphics failure. Use the command above to keep those messages in
+the normal console output. To update the checkout, use:
+
+```powershell
+cmd.exe /d /c "git pull 2>&1"
+$LASTEXITCODE
+```
+
+A Git exit code of zero means the update succeeded. The viewer prints a
+ready message after the first scene update.
 
 The viewer opens with a solar-system overview. Distances use linear scaling
 in an ICRS-aligned, target-relative coordinate frame. Small bodies are shown
@@ -39,7 +53,22 @@ their measured mean radii. Press M to disable the exaggerated markers.
 
 ### Navigation
 
-The viewer begins in orbit/inspection mode. Select Earth with 3, then press F
+The viewer begins in orbit/inspection mode and requests foreground focus.
+The right-hand navigation panel has clickable target, steering, speed,
+autopilot, cruise, stop, and radar commands. The HUD's Last input field
+shows the most recently received keyboard or mouse button command.
+Click the 3D viewer window before using the keyboard. Held keys are cleared
+on an observed focus-loss transition, not on every frame reporting an
+unfocused window.
+
+For a short input check, click Earth or press 3, hold an arrow key, then
+release it. The view must rotate while held. Click F or a speed preset,
+select Pluto, click F9 (1 c), and click G (autopilot). Verify the Moving
+speed, accumulated distance, local radar trail and Last input field.
+Click Stop or press Space to stop. C, B, speed presets and Page Up/Down
+can also initiate free-flight mode directly from the overview.
+
+Select Earth with 3, then press F
 to enter free flight at the current camera position. Select a destination
 with 0–9 or F1–F6, press B to set a speed in multiples of c (for example
 3, 100000, or 0.00001), then G to engage autopilot. The autopilot pursues
