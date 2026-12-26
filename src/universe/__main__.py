@@ -1,11 +1,77 @@
-from importlib.metadata import version
+from argparse import ArgumentParser
+from importlib.metadata import PackageNotFoundError, version
+from math import hypot
+from sys import argv
+from time import sleep
 
-def main():
-    print("=" * 60)
-    print("Universe Simulator")
-    print(f"Version: {version('universe-simulator')}")
-    print("Project initialized")
-    print("=" * 60)
+from universe.astronomy.solar_system import SolarSystem, solar_id
+from universe.core.relations import UniverseModel
+from universe.core.universe_clock import UniverseClock
+from universe.navigation.travel import ASTRONOMICAL_UNIT_M
+
+
+def format_report(model: UniverseModel) -> str:
+    sun = model.get_object(solar_id("sun")).state
+    earth = model.get_object(solar_id("earth")).state
+    if sun is None or earth is None or sun.velocity_m_s is None:
+        raise ValueError("The solar system snapshot is incomplete")
+
+    lines = [
+        f"UTC: {sun.epoch_utc.isoformat(timespec='milliseconds')}",
+        f"Ephemeris: {sun.provenance.source}",
+        "Frame: ICRS; positions and velocities relative to the Sun",
+        "",
+        f"{'Body':<23}{'X [AU]':>14}{'Y [AU]':>14}{'Z [AU]':>14}"
+        f"{'Dist. Earth [km]':>21}{'Speed [km/s]':>16}",
+        "-" * 102,
+    ]
+
+    for body in model.objects:
+        state = body.state
+        if state is None or state.velocity_m_s is None:
+            raise ValueError(f"Missing ephemeris state: {body.name}")
+        position_au = tuple(
+            (value - origin) / ASTRONOMICAL_UNIT_M
+            for value, origin in zip(state.position_m, sun.position_m, strict=True)
+        )
+        velocity = tuple(
+            value - origin
+            for value, origin in zip(state.velocity_m_s, sun.velocity_m_s, strict=True)
+        )
+        lines.append(
+            f"{body.name:<23}"
+            f"{position_au[0]:14.6f}{position_au[1]:14.6f}{position_au[2]:14.6f}"
+            f"{state.distance_to_m(earth) / 1000:21,.1f}"
+            f"{hypot(*velocity) / 1000:16.3f}"
+        )
+
+    return "\n".join(lines)
+
+
+def main(args: list[str] | None = None) -> None:
+    parser = ArgumentParser(description="Universe Simulator | Real-time solar system")
+    parser.add_argument("--watch", action="store_true", help="Refresh once per second")
+    options = parser.parse_args([] if args is None else args)
+
+    try:
+        project_version = version("universe-simulator")
+    except PackageNotFoundError:
+        project_version = "source checkout"
+
+    print(f"Universe Simulator | {project_version}", flush=True)
+    clock = UniverseClock()
+    solar_system = SolarSystem()
+
+    try:
+        while True:
+            sample = clock.sample()
+            print(format_report(solar_system.snapshot(sample.utc)), flush=True)
+            if not options.watch:
+                break
+            sleep(1)
+    except KeyboardInterrupt:
+        print("\nUniverse Simulator closed.")
+
 
 if __name__ == "__main__":
-    main()
+    main(argv[1:])
