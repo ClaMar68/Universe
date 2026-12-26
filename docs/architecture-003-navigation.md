@@ -96,10 +96,32 @@ Sources:
 - https://science.nasa.gov/solar-system/kuiper-belt/facts/
 - https://science.nasa.gov/solar-system/oort-cloud/facts/
 
-The renderer shows optional approximate ecliptic boundary circles and
-great-circle guides for the hypothesized spherical Oort cloud, not solid
-rings, observed object densities or fabricated comet positions. The
-local flight radar uses a fixed barycentric origin and plane along the
+The renderer no longer shows schematic ecliptic boundary circles and
+great-circle guides. Instead, it generates a separately identified,
+deterministic illustrative sample of small bodies. Each object carries
+an orbital semimajor axis, eccentricity, inclination, node, periapsis
+argument, mean anomaly at J2000, nominal radius and spin period.
+The mean anomaly advances according to Kepler's third law at the
+absolute TDB epoch; Kepler's equation yields heliocentric coordinates
+in the fixed ICRS-aligned axes. No perturbations, actual comet catalog
+elements, or physical population-density estimates are inferred.
+
+The belt markers are distant location indicators showing a subset of
+synthetic objects, not physical sizes or brightness. The asteroid belt
+and Kuiper belt are inclined disk distributions, the scattered population
+has more eccentric orbits, and the Oort sample has isotropic orbital
+planes. The Oort cloud remains a hypothesis, not a mapped region.
+At small angular separation, a true-position, nominal-size, irregular
+3D body replaces the marker. Local illumination and procedural surfaces
+are illustrative; cold bodies have no fabricated tails. Near the outer
+cloud, exposure is schematic, not photometry. N selects the nearest
+simulated object in the current selected region; if no region is selected
+it chooses the nearest sample across the populations. The existing
+autopilot then pursues that object's moving position.
+H toggles the synthetic population; M toggles distant location markers.
+Saturn's physical ring geometry is unaffected.
+
+The local flight radar uses a fixed barycentric origin and plane along the
 course when initialized. Its radius is the selected velocity multiplied by
 25 seconds, rounded up to a 1/2/5/10 power-of-ten distance. It recentres
 when the craft moves outside 82 percent of that range or the velocity

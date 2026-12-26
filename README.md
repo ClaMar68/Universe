@@ -104,7 +104,8 @@ The astronomical epoch continues at UTC in real time regardless of speed.
 | G | Autopilot to selected destination |
 | Space | Stop travel, cancel autopilot and target hold |
 | Home | Explicitly return to solar-system overview |
-| H | Toggle schematic region boundary guides |
+| H | Toggle the illustrative small-body populations |
+| N | Select nearest simulated small body (within selected region if any); G flies to it |
 | M | Toggle enlarged navigation markers |
 | L | Toggle marker labels |
 | P | Open/close the original source image of the selected body |
@@ -122,11 +123,56 @@ adapted to the selected speed, approximately 25–50 seconds of travel. It
 keeps a fixed local origin between recalibrations, records the actual flight
 trail and indicates the target bearing. Press R to switch to the previous
 linear, top-down ecliptic system map. Cyan is the spacecraft and its trail;
-amber is the destination or approximate direction to an off-scale target. Region
-waypoints are navigational coordinates, not cataloged astronomical objects.
-The Oort cloud is hypothesized; its boundaries are approximate. No
-invented asteroids or comets are shown. The line guides are not solid rings.
-Outside the planetary system there is not yet a stellar background catalogue.
+amber is the destination or approximate direction to an off-scale target.
+The old schematic orbital and region boundary lines are no longer drawn.
+Local radar range circles and the spacecraft's course and target bearing
+remain. Saturn's physical rings remain visible.
+
+### Illustrative minor-body populations
+
+Four distinct, deterministic synthetic populations supplement the measured
+planetary model. They are illustrative samples, not a catalog of observed
+asteroids or comets, nor measured population counts or densities.
+
+| Region | Samples | Distribution |
+| --- | ---: | --- |
+| Main asteroid belt | 3,000 | Rocky bodies on low-to-moderate inclination orbits, 2.2–3.2 AU |
+| Kuiper belt | 5,200 | Thick disk of icy bodies, 30–50 AU |
+| Scattered disk | 1,200 | Eccentric and inclined trans-Neptunian orbits, 30–1,000 AU |
+| Oort cloud | 5,000 | Hypothesized, roughly isotropic icy population, 5,000–100,000 AU |
+
+Each model object has a repeatable orbital phase, inclination,
+eccentricity, nominal size and spin period. Positions update from the
+absolute astronomical epoch using independent Kepler orbits, not the
+ship's speed. There are no mutual gravitational interactions, measured
+orbital elements, exact resonances or physical comet outgassing in this
+illustrative model. Distant point markers are intentionally enlarged and
+subsampled at some viewing distances. Press M to hide those markers
+and retain only bodies large enough to resolve at their actual angular
+size; the scene may then look almost empty. H hides or restores the
+entire simulated small-body population. The Oort population's distant
+point indicators appear only when approaching or zooming toward the cloud.
+
+To inspect a modeled object, select a region (F2–F6), select a travel
+speed and press G to reach the original region waypoint. Then press N
+(or click Nearest small body) and G again. The new destination is
+explicitly marked simulated. At close range the renderer draws an
+irregular shaded rock or ice nucleus at its modeled radius. Cold
+outer-system bodies do not have artificial luminous comet tails.
+The shader uses illustrative virtual-camera exposure so the shape
+remains visible even far from the Sun.
+
+Region waypoints remain navigational coordinates. Pluto retains its
+independent astronomical model. Saturn's actual rings and all planetary
+maps remain unchanged. Outside the planetary system there is not yet a
+stellar background catalogue; real minor-body and comet catalog entries
+are a future extension.
+
+Scientific context:
+- https://science.nasa.gov/solar-system/asteroids/facts/
+- https://science.nasa.gov/solar-system/kuiper-belt/facts/
+- https://science.nasa.gov/solar-system/oort-cloud/facts/
+- https://science.nasa.gov/learn/basics-of-space-flight/chapter1-3/
 
 To download the observational maps and reference photographs from NASA, JPL
 and ESA/Hubble, run this from the project directory before starting the viewer:
@@ -171,6 +217,7 @@ and geographic alignment is approximate.
 - Real-time free flight in barycentric metres, independent of astronomical time;
   direct-destination autopilot, speed presets/custom input, and target hold.
 - Pluto's fitted elliptical orbit and outer solar-system navigation waypoints.
+- Deterministic illustrative small-body populations with real-time Keplerian motion and close-range geometry.
 - Explicit source and data-quality metadata.
 - JPL/NASA mean radii and masses, secular IAU spin model, target-relative 3D drawing,
   solar illumination, illustrative rings/atmospheric rim, and observational map/photo import.

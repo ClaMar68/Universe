@@ -55,6 +55,8 @@ def procedural_surface(body: str, width: int = 512, height: int = 256) -> np.nda
     else:
         base = {
             "moon": (0.52, 0.51, 0.49),
+            "minor-rock": (0.32, 0.28, 0.24),
+            "minor-ice": (0.26, 0.25, 0.23),
             "mercury": (0.58, 0.54, 0.49),
             "mars": (0.70, 0.36, 0.18),
             "pluto": (0.70, 0.59, 0.49),

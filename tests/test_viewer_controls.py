@@ -114,3 +114,21 @@ class ViewerControlsTests(TestCase):
         self.assertGreater(self.viewer.view.distance_m, PHYSICAL_BODIES["earth"].radius_m.value)
         self.messenger.send("page_up")
         self.assertEqual(self.viewer.flight.speed.light_speed_multiple, 3.0)
+
+    def test_select_simulated_body_in_selected_region_and_arrive(self):
+        from universe.astronomy.minor_population import MinorPopulation
+
+        viewer = self.viewer
+        viewer.minor_population = MinorPopulation(count_scale=.01)
+        viewer.minor_positions_m = viewer.minor_population.positions_m(9000)
+        self.messenger.send("f3")
+        self.messenger.send("n")
+        self.assertEqual(viewer.flight_target, "minor-object")
+        self.assertEqual(viewer.minor_population.spec(viewer.minor_target_index).key, "kuiper-belt")
+        self.assertIn("simulated", viewer._target_name())
+        viewer.flight.set_speed(1e8)
+        self.messenger.send("g")
+        target = viewer._target_position(viewer.positions)
+        viewer.flight.advance(1, target, viewer._stop_radius())
+        self.assertTrue(viewer.flight.arrived)
+        self.assertAlmostEqual(viewer.flight.remaining_m(target, viewer._stop_radius()), 0, places=2)

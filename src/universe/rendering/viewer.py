@@ -1,6 +1,8 @@
 from collections import deque
 from math import asin, cos, degrees, hypot, pi, sin, sqrt
 
+import numpy as np
+
 from direct.gui import DirectGuiGlobals as DGG
 from direct.gui.DirectButton import DirectButton
 from direct.gui.DirectEntry import DirectEntry
@@ -13,6 +15,7 @@ from panda3d.core import (
     TextNode, Texture, TexturePool, TransparencyAttrib, Vec3, WindowProperties, loadPrcFileData,
 )
 
+from universe.astronomy.minor_population import MinorPopulation, POPULATIONS
 from universe.astronomy.physical import PHYSICAL_BODIES
 from universe.astronomy.pluto import equatorial_to_ecliptic
 from universe.astronomy.solar_system import SolarSystem, solar_id
@@ -21,7 +24,8 @@ from universe.navigation.flight import FlightState, add, angles, arrival_radius,
 from universe.navigation.radar import RadarFrame, local_radar_range
 from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
-from universe.rendering.geometry import region_guide_node, ring_node, sphere_node
+from universe.rendering.geometry import ring_node, sphere_node
+from universe.rendering.minor_field import MinorField
 from universe.rendering.procedural import procedural_surface
 from universe.rendering.scene_math import ViewState, local_direction, marker_radius, relative_units, unit_direction
 from universe.rendering.texture_catalog import (
@@ -50,17 +54,6 @@ KEY_SPEEDS = {
     "f11": 1000.0,
     "f12": 100000.0,
 }
-
-
-REGION_GUIDES = (
-    (2.2, (0.32, 0.27, 0.18, 1.0), False),
-    (3.2, (0.32, 0.27, 0.18, 1.0), False),
-    (30.0, (0.16, 0.36, 0.44, 1.0), False),
-    (50.0, (0.16, 0.36, 0.44, 1.0), False),
-    (1000.0, (0.21, 0.24, 0.33, 1.0), False),
-    (5000.0, (0.28, 0.23, 0.39, 1.0), True),
-    (100000.0, (0.28, 0.23, 0.39, 1.0), True),
-)
 
 
 def speed_label(multiple: float) -> str:
@@ -218,11 +211,13 @@ class SolarSystemViewer(ShowBase):
         self.flight_speed_c = 1.0
         self.flight_target = "sun"
         self.waypoint_offset = None
-        self.guides_visible = True
+        self.minor_visible = True
+        self.minor_population = MinorPopulation()
+        self.minor_positions_m = None
+        self.minor_target_index = None
         self.speed_entry = None
         self.speed_prompt = None
         self.speed_cancel = None
-        self.guides = []
         self.nav_map_last = -100.0
         self.nav_map_geometry = None
         self.radar_local = True
@@ -279,12 +274,10 @@ class SolarSystemViewer(ShowBase):
         self.rings.setTextureOff()
         self.rings.setTwoSided(True)
 
-        for radius_au, color, spherical in REGION_GUIDES:
-            guide = self.render.attachNewNode(region_guide_node(
-                f"region-{radius_au:g}-au", color, spherical
-            ))
-            guide.setLightOff()
-            self.guides.append((radius_au * ASTRONOMICAL_UNIT_M, guide))
+        self.minor_field = MinorField(
+            self.render, self.minor_population, shader,
+            procedural_texture("minor-rock"), procedural_texture("minor-ice"),
+        )
         self.waypoint_marker = marker_mesh.copyTo(self.render)
         self.waypoint_marker.setColor(1.0, 0.78, 0.22, 1.0)
         self.waypoint_marker.setLightOff()
@@ -462,6 +455,15 @@ class SolarSystemViewer(ShowBase):
             circle(1.0, (0.27, 0.37, 0.46, 1))
             circle(0.5, (0.16, 0.28, 0.36, 1))
             mark(0, 0, (0.30, 0.39, 0.46, 1), 0.022)
+            if self.minor_visible and self.view.markers:
+                offsets = self.minor_positions_m - np.asarray(subtract(frame.anchor_m, positions["sun"]))
+                projected = offsets @ np.asarray((frame.right, frame.forward, frame.normal)).T / frame.radius_m
+                visible = np.flatnonzero((np.hypot(projected[:, 0], projected[:, 1]) <= .97) &
+                                         (np.abs(projected[:, 2]) <= .97))
+                step = max(1, (len(visible)+249)//250)
+                for index in visible[::step]:
+                    bx, by, _ = projected[index]
+                    mark(bx, by, self.minor_population.spec(int(index)).color, .009)
             for key, world in positions.items():
                 bx, by, bz = project(world)
                 if hypot(bx, by) <= 0.97 and abs(bz) <= 0.97:
@@ -489,10 +491,17 @@ class SolarSystemViewer(ShowBase):
                 return x/range_m, y/range_m, z/range_m
 
             self.nav_map_title.setText("SYSTEM MAP (R)")
-            for radius_au, color, _ in REGION_GUIDES:
-                r = radius_au / range_au
-                if 0.028 <= r <= 1:
-                    circle(r, color)
+            if self.minor_visible and self.view.markers:
+                for spec in POPULATIONS:
+                    if spec.key == "oort-cloud" and range_au < 2500:
+                        continue
+                    bounds = self.minor_population.groups[spec.key]
+                    step = max(1, (bounds.stop-bounds.start)//160)
+                    for offset in self.minor_positions_m[bounds][::step]:
+                        bx, by, _ = equatorial_to_ecliptic(tuple(offset))
+                        bx, by = bx/range_m, by/range_m
+                        if hypot(bx, by) <= .97:
+                            mark(bx, by, spec.color, .008)
             for key, world in positions.items():
                 bx, by, _ = project(world)
                 mark(bx, by, (*PHYSICAL_BODIES[key].marker_color, 1), 0.045 if key == "sun" else 0.026)
@@ -574,6 +583,7 @@ class SolarSystemViewer(ShowBase):
         button("Speed -", -1.118, 0, "page_down", self._change_speed, False)
         button("Speed +", -1.118, 1, "page_up", self._change_speed, True)
         button("B  Custom speed", -1.174, 0, "b", self._open_speed_entry)
+        button("N  Nearest small body", -1.174, 1, "n", self._select_nearest_minor)
 
     def _invoke_control(self, action, callback, args=()) -> None:
         self.last_control = action.upper()
@@ -599,7 +609,8 @@ class SolarSystemViewer(ShowBase):
             ("page_up", self._change_speed, (True,)),
             ("page_down", self._change_speed, (False,)),
             ("b", self._open_speed_entry, ()),
-            ("h", self._toggle_guides, ()),
+            ("h", self._toggle_minor_field, ()),
+            ("n", self._select_nearest_minor, ()),
             ("escape", self._escape, ()),
         )
         for key, callback, args in commands:
@@ -663,9 +674,30 @@ class SolarSystemViewer(ShowBase):
     def _active_body(self) -> str:
         return self.view.focus if self.flight is None else self.flight_target
 
-    def _toggle_guides(self) -> None:
+    def _toggle_minor_field(self) -> None:
         if self.speed_entry is None:
-            self.guides_visible = not self.guides_visible
+            self.minor_visible = not self.minor_visible
+            self.nav_map_last = -100.0
+
+    def _select_nearest_minor(self) -> None:
+        if self.speed_entry is not None or self.minor_positions_m is None:
+            return
+        self._enter_flight()
+        if self.flight is None:
+            return
+        region = self.flight_target if self.flight_target in REGION_WAYPOINTS else None
+        if self.flight_target == "minor-object":
+            region = self.minor_population.spec(self.minor_target_index).key
+        self.minor_target_index = self.minor_population.nearest(
+            subtract(self.flight.position_m, self.positions["sun"]), self.minor_positions_m, region,
+        )
+        self.flight.stop()
+        self.flight_target = "minor-object"
+        self.waypoint_offset = None
+        self.minor_visible = True
+        self._clear_reference()
+        self._reset_radar()
+
 
     def _enter_flight(self) -> None:
         if self.flight is not None or not self.positions:
@@ -676,6 +708,7 @@ class SolarSystemViewer(ShowBase):
         self.flight.orient(scale(camera_offset, -1.0))
         self.flight.set_speed(self.flight_speed_c)
         self.flight_target = self.view.focus
+        self.minor_target_index = None
         self.waypoint_offset = None
         self._reset_radar(clear_trail=True)
         self.held.clear()
@@ -709,6 +742,7 @@ class SolarSystemViewer(ShowBase):
         self._clear_reference()
         self.flight.stop()
         self.flight_target = key
+        self.minor_target_index = None
         self.waypoint_offset = REGION_WAYPOINTS[key].offset_from_sun(
             subtract(self.flight.position_m, self.positions["sun"])
         )
@@ -716,14 +750,20 @@ class SolarSystemViewer(ShowBase):
     def _target_position(self, positions):
         if self.flight_target in PHYSICAL_BODIES:
             return positions[self.flight_target]
+        if self.flight_target == "minor-object":
+            return add(positions["sun"], tuple(self.minor_positions_m[self.minor_target_index]))
         return add(positions["sun"], self.waypoint_offset)
 
     def _stop_radius(self) -> float:
         if self.flight_target in PHYSICAL_BODIES:
             return arrival_radius(self.flight_target, PHYSICAL_BODIES[self.flight_target].radius_m.value)
+        if self.flight_target == "minor-object":
+            return float(self.minor_population.radius[self.minor_target_index]) * 4.2
         return 0.0
 
     def _target_name(self) -> str:
+        if self.flight_target == "minor-object":
+            return self.minor_population.name(self.minor_target_index)
         if self.flight_target in REGION_WAYPOINTS:
             return REGION_WAYPOINTS[self.flight_target].name + " waypoint"
         return self.flight_target.title()
@@ -837,6 +877,8 @@ class SolarSystemViewer(ShowBase):
             return
 
         body = self._active_body()
+        if body == "minor-object":
+            return
         source = asset_source(body, "photo") or asset_source(body)
         texture = load_asset(source) if source is not None else None
         if texture is None:
@@ -892,6 +934,7 @@ class SolarSystemViewer(ShowBase):
         if self.flight is not None:
             self.flight.stop()
             self.flight_target = key
+            self.minor_target_index = None
             self.waypoint_offset = None
         else:
             self.view.focus_on(key, PHYSICAL_BODIES[key].radius_m.value)
@@ -952,27 +995,16 @@ class SolarSystemViewer(ShowBase):
             return add(camera, scale(displacement, 8000 / distance)), 8000.0
         return center, distance
 
-    def _update_guides(self, positions, origin, meters_per_unit, camera) -> None:
-        center = relative_units(positions["sun"], origin, meters_per_unit)
-        sun_distance = hypot(*subtract(center, camera))
-        for radius_m, guide in self.guides:
-            radius = radius_m / meters_per_unit
-            if (self.guides_visible and 0.035 <= radius <= 90000
-                    and radius <= 4 * max(sun_distance, 1.0) and hypot(*center) < 190000):
-                guide.setPos(*center)
-                guide.setScale(radius)
-                guide.show()
-            else:
-                guide.hide()
-
     def _update_waypoint(self, positions, origin, meters_per_unit, camera) -> None:
         self.waypoint_marker.hide()
         self.waypoint_label.hide()
-        if self.flight is None or self.flight_target not in REGION_WAYPOINTS or not self.view.markers:
+        if (self.flight is None or not self.view.markers or
+                self.flight_target not in REGION_WAYPOINTS and self.flight_target != "minor-object"):
             return
         center = relative_units(self._target_position(positions), origin, meters_per_unit)
         center, distance = self._marker_center(center, camera)
-        if distance < 0.06:
+        if distance < 0.06 or (self.flight_target == "minor-object" and
+                self.minor_population.radius[self.minor_target_index] / self.scene_meters_per_unit >= distance * .0009):
             return
         self.waypoint_marker.setPos(*center)
         self.waypoint_marker.setScale(marker_radius(distance) * 1.4)
@@ -997,12 +1029,13 @@ class SolarSystemViewer(ShowBase):
             f"{radius_note}\n"
             f"Surface: {self.surface_sources[self.view.focus]}\n"
             f"{self._image_hint()}\n"
+            f"Small bodies: {self._minor_status()}\n"
             "Approximate ephemeris / mean orientation"
         )
         self.help_text.setText(
             "Click a target on the right or use the keyboard. F: free flight | C: cruise\n"
             "Arrows: orbit | Wheel / W,S: zoom | Home: overview\n"
-            "M: markers  |  L: labels  |  H: schematic regions  |  P: original image  |  V: Venus radar\n"
+            "M: markers  |  L: labels  |  H: simulated small bodies  |  P: original image  |  V: Venus radar\n"
             "0-9 / F1: direct inspection  |  F2-F6: enter flight and select region  |  Esc: exit"
         )
 
@@ -1044,11 +1077,16 @@ class SolarSystemViewer(ShowBase):
             altitude_detail = f"Target altitude: {altitude / 1000:,.1f} km\n"
         progress = flight.route_progress(target, self._stop_radius())
         progress_detail = f"Approach progress: {progress*100:.4f} %\n" if progress is not None else ""
-        target_detail = (
-            REGION_WAYPOINTS[self.flight_target].description
-            if self.flight_target in REGION_WAYPOINTS else
-            f"Surface: {self.surface_sources[self.flight_target]}"
-        )
+        if self.flight_target == "minor-object":
+            radius = float(self.minor_population.radius[self.minor_target_index])
+            spec = self.minor_population.spec(self.minor_target_index)
+            target_detail = f"{spec.label} | model radius {radius/1000:,.2f} km"
+            altitude_detail = f"Target altitude: {max(0.0, distance-radius)/1000:,.1f} km\n"
+        elif self.flight_target in REGION_WAYPOINTS:
+            target_detail = REGION_WAYPOINTS[self.flight_target].description
+        else:
+            target_detail = f"Surface: {self.surface_sources[self.flight_target]}"
+
         self.info.setText(
             f"{sample.utc.strftime('%Y-%m-%d  %H:%M:%S')} UTC  |  REAL TIME 1:1\n"
             f"FLIGHT  |  {status}\n"
@@ -1057,7 +1095,7 @@ class SolarSystemViewer(ShowBase):
             f"Selected: {speed_label(selected_speed)} = {velocity_label(flight.speed.meters_per_second)}\n"
             f"Moving: {speed_label(actual)} = {velocity_label(actual_m_s)}\n"
             f"Distance flown: {flight.travelled_m/1000:,.1f} km\n"
-            f"Target distance: {distance / ASTRONOMICAL_UNIT_M:,.6f} AU\n"
+            f"Target distance: {distance_label(distance)}\n"
             f"{altitude_detail}"
             f"Remaining: {distance_label(remaining)}  |  ETA approx.: {eta}\n"
             f"{progress_detail}"
@@ -1065,14 +1103,21 @@ class SolarSystemViewer(ShowBase):
             f"  ({sun_distance / LIGHT_YEAR_M:.5g} ly)\n"
             f"{region}\n"
             f"{target_detail}\n"
-            "Schematic region guides; not mapped objects"
+            f"Small bodies: {self._minor_status()}"
         )
         self.help_text.setText(
             "Arrows: steer  |  W/S: forward/back  |  A/D: lateral  |  Q/E: down/up  |  C: cruise\n"
             "B: custom speed  |  PgUp/PgDn or wheel: speed  |  G: autopilot  |  Space: stop  |  R: radar/map\n"
             "F7: 0.1c   F8: 0.3c   F9: 1c   F10: 3c   F11: 1,000c   F12: 100,000c\n"
-            "0-9 / F1-F6: targets  |  F: orbit  |  H: guides  |  P/V: images  |  Home: overview"
+            "0-9 / F1-F6: targets  |  F: orbit  |  H: small bodies  |  N: nearest simulated body  |  P/V: images  |  Home: overview"
         )
+
+    def _minor_status(self) -> str:
+        if not self.minor_visible:
+            return "hidden (H)"
+        if not self.view.markers:
+            return "simulated, true angular size (M)"
+        return "simulated point markers (M/H)"
 
     def update(self, task):
         sample = self.universe_clock.sample()
@@ -1096,6 +1141,7 @@ class SolarSystemViewer(ShowBase):
         }
         self.positions = positions
         orientation_days = self.snapshot_tdb + wall_delta / 86400.0
+        self.minor_positions_m = self.minor_population.positions_m(orientation_days)
         dt = min(sample.elapsed_seconds, 0.1)
         yaw = 75 * dt * (("arrow_right" in self.held) - ("arrow_left" in self.held))
         pitch = 75 * dt * (("arrow_up" in self.held) - ("arrow_down" in self.held))
@@ -1122,13 +1168,18 @@ class SolarSystemViewer(ShowBase):
                                      self._stop_radius(), manual)
             origin = flight.position_m
             camera = (0.0, 0.0, 0.0)
-            meters_per_unit = max(1.0, min(
-                hypot(*subtract(center, origin)) for center in positions.values()
-            ) / 10.0)
+            nearest_major = min(hypot(*subtract(center, origin)) for center in positions.values())
+            minor_offsets = self.minor_positions_m - np.asarray(subtract(origin, positions["sun"]))
+            nearest_minor = float(np.sqrt(np.min(np.einsum("ij,ij->i", minor_offsets, minor_offsets))))
+            meters_per_unit = max(1.0, min(nearest_major, nearest_minor) / 10.0)
             self.camera.setPos(0, 0, 0)
             self.camera.lookAt(Point3(*flight.direction), Vec3(*flight.manual_direction(0, 0, 1)))
 
-        self._update_guides(positions, origin, meters_per_unit, camera)
+        self.scene_meters_per_unit = meters_per_unit
+        self.minor_field.update(
+            self.minor_positions_m, positions["sun"], origin, meters_per_unit, camera,
+            orientation_days, self.minor_visible, self.view.markers, self.minor_target_index,
+        )
         self.label_regions = []
         for key, body in sorted(self.bodies.items(), key=lambda item: item[0] != self._active_body()):
             physical = PHYSICAL_BODIES[key]
