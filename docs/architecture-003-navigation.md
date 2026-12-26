@@ -141,12 +141,12 @@ autopilot then pursues that object's moving position.
 H toggles the synthetic population; M toggles its radar markers only.
 Saturn's physical ring geometry is unaffected.
 
-The local flight radar uses a fixed barycentric origin and plane along the
-course when initialized. Its radius is the selected velocity multiplied by
-25 seconds, rounded up to a 1/2/5/10 power-of-ten distance. It recentres
-when the craft moves outside 82 percent of that range or the velocity
-requires a new range. The cyan flight trail contains actual sampled
-positions; amber is the projected target or its off-scale direction.
+The local flight radar uses the current spacecraft position as origin at
+every update and a plane aligned with its current heading. Its radius is
+the selected velocity multiplied by 25 seconds, rounded up to a 1/2/5/10
+power-of-ten distance. The cyan flight trail contains actual sampled
+positions reprojected about the spacecraft; amber is the projected target
+or its off-scale direction. True target separation is shown numerically.
 It is a local navigation projection, not a sensor simulation. Press R to
 switch to the whole-system navigation map, a linear ecliptic projection
 with a dynamic range;

@@ -3,7 +3,7 @@ from panda3d.core import (
     Geom, GeomNode, GeomPoints, GeomVertexData, GeomVertexFormat, Vec3,
 )
 
-from universe.astronomy.stellar_catalog import PARSEC_M
+from universe.astronomy.stellar_catalog import PARSEC_M, SOLAR_RADIUS_M
 from universe.rendering.geometry import sphere_node
 from universe.rendering.scene_math import projected_sphere
 
@@ -17,6 +17,15 @@ def apparent_magnitude(absolute_mag, distance_m):
 def star_brightness(apparent_mag):
     m = np.asarray(apparent_mag)
     return np.clip(10**(-.16*(m-1)), 0, 1) * np.clip((LIMITING_MAGNITUDE-m)/1.5, 0, 1)
+
+
+def stellar_brightness(absolute_mag, distance_m):
+    return star_brightness(apparent_magnitude(absolute_mag, distance_m))
+
+
+def model_absolute_magnitude(radii_m, temperature_k):
+    luminosity = (np.asarray(radii_m)/SOLAR_RADIUS_M)**2 * (np.asarray(temperature_k)/5772.)**4
+    return 4.74 - 2.5*np.log10(np.maximum(luminosity, 1e-12))
 
 
 POINT_DTYPE = np.dtype([("position", np.float32, 3), ("color", np.uint8, 4)])
@@ -124,10 +133,8 @@ class GalaxyField:
             if kind == "catalog-star":
                 absolute = data.absolute_mag
             else:
-                luminosity = (data.radii_m/6.957e8)**2 * (data.temperature_k/5772.)**4
-                absolute = 4.83-2.5*np.log10(np.maximum(luminosity, 1e-12))
-            apparent = apparent_magnitude(absolute, distances)
-            brightness = star_brightness(apparent)
+                absolute = model_absolute_magnitude(data.radii_m, data.temperature_k)
+            brightness = stellar_brightness(absolute, distances)
             if kind == "catalog-star":
                 self.visible_catalog[:] = (brightness > 0) | (ratios >= min_ratio)
             coords[brightness <= 0] = camera

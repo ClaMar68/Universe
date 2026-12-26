@@ -163,6 +163,18 @@ class FlightInstrumentationTests(TestCase):
         fast = local_radar_range(LIGHT_SPEED_M_S)
         self.assertEqual(fast, 10 * slow)
 
+    def test_ship_relative_radar_centers_ship_and_moves_target(self):
+        from universe.navigation.radar import RadarFrame
+
+        target = (8000, 0, 0)
+        start = RadarFrame.at((0, 0, 0), (1, 0, 0), 10000)
+        later = RadarFrame.at((4000, 0, 0), (1, 0, 0), 10000)
+        self.assertEqual(start.coordinates((0, 0, 0)), (0, 0, 0))
+        self.assertEqual(later.coordinates((4000, 0, 0)), (0, 0, 0))
+        self.assertEqual(start.coordinates(target), (0, .8, 0))
+        self.assertEqual(later.coordinates(target), (0, .4, 0))
+        self.assertEqual(later.coordinates((0, 0, 0)), (0, -.4, 0))
+
     def test_radar_motion_at_point_one_c_is_visible_in_projection(self):
         from universe.navigation.radar import RadarFrame, local_radar_range
 

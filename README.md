@@ -133,8 +133,8 @@ For continued motion press C (cruise), hold W (manual flight), or press G
 
 The lower-right panel defaults to a local flight radar whose range is
 adapted to the selected speed, approximately 25–50 seconds of travel. It
-keeps a fixed local origin between recalibrations, records the actual flight
-trail and indicates the target bearing. Press R to switch to the previous
+keeps the spacecraft at its center, projects the actual past flight trail
+and indicates the target bearing and true distance. Press R to switch to the previous
 linear, top-down ecliptic system map. Cyan is the spacecraft and its trail;
 amber is the destination or approximate direction to an off-scale target.
 The old schematic orbital and region boundary lines are no longer drawn.
@@ -280,7 +280,10 @@ orbits and exoplanet systems are not yet modeled.
 The galactic overview uses arrow keys to rotate and the wheel or W/S to
 zoom; cruise/autopilot continues independently of that view. Select a
 named star with J, pick a speed and press G. The same autopilot brings
-the ship to a modeled photosphere standoff distance. The galactic center
+the ship to a modeled photosphere standoff distance. In normal flight the
+observer-relative star field updates with position; nearby optically visible
+catalogue star labels show actual distances (L to toggle). Model stars have
+illustrative distance-dependent brightness, not true measured photometry. The galactic center
 and far-side disk are navigation waypoints only, not a reconstruction of
 Sagittarius A* or a physical black-hole simulation.
 
