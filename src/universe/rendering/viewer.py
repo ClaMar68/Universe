@@ -1,4 +1,5 @@
-from math import asin, cos, degrees, hypot, pi, sin
+from collections import deque
+from math import asin, cos, degrees, hypot, pi, sin, sqrt
 
 from direct.gui.DirectButton import DirectButton
 from direct.gui.DirectEntry import DirectEntry
@@ -16,6 +17,7 @@ from universe.astronomy.pluto import equatorial_to_ecliptic
 from universe.astronomy.solar_system import SolarSystem, solar_id
 from universe.core.universe_clock import UniverseClock
 from universe.navigation.flight import FlightState, add, angles, arrival_radius, scale, subtract
+from universe.navigation.radar import RadarFrame, local_radar_range
 from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
 from universe.rendering.geometry import region_guide_node, ring_node, sphere_node
@@ -39,6 +41,16 @@ KEY_REGIONS = {
     "f6": "oort-outer",
 }
 
+KEY_SPEEDS = {
+    "f7": 0.1,
+    "f8": 0.3,
+    "f9": 1.0,
+    "f10": 3.0,
+    "f11": 1000.0,
+    "f12": 100000.0,
+}
+
+
 REGION_GUIDES = (
     (2.2, (0.32, 0.27, 0.18, 1.0), False),
     (3.2, (0.32, 0.27, 0.18, 1.0), False),
@@ -48,6 +60,31 @@ REGION_GUIDES = (
     (5000.0, (0.28, 0.23, 0.39, 1.0), True),
     (100000.0, (0.28, 0.23, 0.39, 1.0), True),
 )
+
+
+def speed_label(multiple: float) -> str:
+    if 0 < multiple < 1e-6:
+        return f"{multiple:.2e} c"
+    return f"{multiple:,.6f}".rstrip("0").rstrip(".") + " c"
+
+
+def velocity_label(m_s: float) -> str:
+    if m_s == 0:
+        return "0 km/s"
+    if m_s < 1000:
+        return f"{m_s:,.3f} m/s"
+    km_s = m_s / 1000.0
+    return f"{km_s:,.1f} km/s" if km_s < 100 else f"{km_s:,.0f} km/s"
+
+
+def distance_label(meters: float) -> str:
+    if meters >= LIGHT_YEAR_M:
+        return f"{meters / LIGHT_YEAR_M:,.5f} ly"
+    if meters >= ASTRONOMICAL_UNIT_M:
+        return f"{meters / ASTRONOMICAL_UNIT_M:,.5f} AU"
+    if meters >= 1000:
+        return f"{meters / 1000:,.1f} km"
+    return f"{meters:,.1f} m"
 
 
 def duration_label(seconds: float) -> str:
@@ -185,6 +222,11 @@ class SolarSystemViewer(ShowBase):
         self.guides = []
         self.nav_map_last = -100.0
         self.nav_map_geometry = None
+        self.radar_local = True
+        self.radar_frame = None
+        self.radar_trail = deque(maxlen=300)
+        self.radar_previous = None
+        self.radar_travelled = 0.0
         self.venus_radar = False
         self.reference_image = None
         self.reference_caption = None
@@ -267,7 +309,7 @@ class SolarSystemViewer(ShowBase):
         )
         self.help_text = OnscreenText(
             text="",
-            parent=self.a2dBottomLeft, pos=(0.055, 0.15), scale=0.032, mayChange=True,
+            parent=self.a2dBottomLeft, pos=(0.055, 0.18), scale=0.032, mayChange=True,
             align=TextNode.ALeft, fg=(0.72, 0.83, 0.97, 1),
         )
 
@@ -282,12 +324,20 @@ class SolarSystemViewer(ShowBase):
         panel.setDepthWrite(False)
         panel.setBin("fixed", 1)
         self.nav_map_title = OnscreenText(
-            text="ECLIPTIC NAVIGATION MAP", parent=self.nav_map, pos=(0, 0.255),
-            scale=0.031, fg=(0.80, 0.90, 1, 1), sort=2,
+            text="LOCAL FLIGHT RADAR (R)", parent=self.nav_map, pos=(0, 0.255),
+            scale=0.034, fg=(0.80, 0.90, 1, 1), sort=2, mayChange=True,
         )
         self.nav_map_scale = OnscreenText(
-            text="", parent=self.nav_map, pos=(0, -0.258), scale=0.029,
+            text="", parent=self.nav_map, pos=(0, -0.235), scale=0.028,
             fg=(0.74, 0.84, 0.95, 1), sort=3, mayChange=True,
+        )
+        self.nav_map_status = OnscreenText(
+            text="", parent=self.nav_map, pos=(0, 0.205),
+            scale=0.031, fg=(0.52, 0.93, 1.0, 1), sort=3, mayChange=True,
+        )
+        self.nav_map_details = OnscreenText(
+            text="", parent=self.nav_map, pos=(0, -0.275),
+            scale=0.027, fg=(0.72, 0.82, 0.94, 1), sort=3, mayChange=True,
         )
         self.nav_map.hide()
         self.crosshair = OnscreenText(
@@ -296,7 +346,22 @@ class SolarSystemViewer(ShowBase):
         )
         self.crosshair.hide()
 
-    def _update_nav_map(self, sample, positions) -> None:
+    def _reset_radar(self, clear_trail: bool = False) -> None:
+        self.radar_frame = None
+        self.radar_previous = self.flight.position_m if self.flight is not None else None
+        if clear_trail:
+            self.radar_travelled = 0.0
+            self.radar_trail.clear()
+            if self.radar_previous is not None:
+                self.radar_trail.append(self.radar_previous)
+        self.nav_map_last = -100.0
+
+    def _toggle_radar(self) -> None:
+        if self.flight is not None and self.speed_entry is None:
+            self.radar_local = not self.radar_local
+            self._reset_radar()
+
+    def _update_nav_map(self, sample, positions, moved_m: float) -> None:
         if self.flight is None:
             self.nav_map.hide()
             self.crosshair.hide()
@@ -304,73 +369,157 @@ class SolarSystemViewer(ShowBase):
             return
         self.nav_map.show()
         self.crosshair.show()
-        if sample.session_elapsed_seconds - self.nav_map_last < 0.15:
+        real_speed = moved_m / sample.elapsed_seconds if sample.elapsed_seconds else 0.0
+        self.nav_map_status.setText(
+            f"MOVING  |  {velocity_label(real_speed)}" if real_speed > 0 else
+            ("TARGET HOLD" if self.flight.arrived else "STOPPED")
+        )
+        if sample.session_elapsed_seconds - self.nav_map_last < 0.08:
             return
         self.nav_map_last = sample.session_elapsed_seconds
-        sun = positions["sun"]
-        observer = equatorial_to_ecliptic(subtract(self.flight.position_m, sun))
-        target = equatorial_to_ecliptic(subtract(self._target_position(positions), sun))
-        range_au = max(50.0, hypot(*observer) / ASTRONOMICAL_UNIT_M * 1.15,
-                       hypot(*target) / ASTRONOMICAL_UNIT_M * 1.15)
-        extent = 0.212
-        map_scale = extent / (range_au * ASTRONOMICAL_UNIT_M)
-
-        def project(vector):
-            return (vector[0] * map_scale, 0, vector[1] * map_scale - 0.01)
-
-        def mark(x, z, color, size=0.005):
-            lines.setColor(*color)
-            lines.moveTo(x-size, 0, z)
-            lines.drawTo(x+size, 0, z)
-            lines.moveTo(x, 0, z-size)
-            lines.drawTo(x, 0, z+size)
+        ship_m = self.flight.position_m
+        target_m = self._target_position(positions)
+        if not self.radar_trail or self.flight.travelled_m > self.radar_travelled:
+            self.radar_trail.append(ship_m)
+        self.radar_travelled = self.flight.travelled_m
+        displacement = subtract(ship_m, self.radar_previous) if self.radar_previous is not None else (0.0, 0.0, 0.0)
+        extent = 0.177
+        center_y = -0.015
 
         lines = LineSegs("navigation-map-lines")
-        lines.setThickness(1)
-        lines.setColor(0.25, 0.32, 0.42, 1)
-        for radius_au, color, _ in REGION_GUIDES:
-            r = radius_au / range_au * extent
-            if not 0.006 <= r <= extent:
-                continue
+        lines.setThickness(1.5)
+
+        def point(x, y):
+            return x*extent, 0, y*extent + center_y
+
+        def mark(x, y, color, size=0.035):
+            lines.setColor(*color)
+            lines.moveTo(*point(x-size, y))
+            lines.drawTo(*point(x+size, y))
+            lines.moveTo(*point(x, y-size))
+            lines.drawTo(*point(x, y+size))
+
+        def circle(radius, color):
             lines.setColor(*color)
             for i in range(65):
                 angle = 2*pi*i/64
-                point = (r*cos(angle), 0, r*sin(angle)-0.01)
+                p = point(radius*cos(angle), radius*sin(angle))
                 if i == 0:
-                    lines.moveTo(*point)
+                    lines.moveTo(*p)
                 else:
-                    lines.drawTo(*point)
-        for key, position in positions.items():
-            x, _, z = project(equatorial_to_ecliptic(subtract(position, sun)))
-            color = (*PHYSICAL_BODIES[key].marker_color, 1)
-            mark(x, z, color, 0.009 if key == "sun" else 0.0045)
-        x, _, z = project(observer)
-        tx, _, tz = project(target)
-        lines.setColor(0.95, 0.72, 0.29, 1)
-        lines.moveTo(x, 0, z)
-        lines.drawTo(tx, 0, tz)
-        mark(tx, tz, (0.95, 0.72, 0.29, 1), 0.012)
-        heading = equatorial_to_ecliptic(self.flight.direction)
-        h = hypot(heading[0], heading[1])
-        if h > 1e-6:
-            dx, dz = heading[0] / h * 0.032, heading[1] / h * 0.032
-            lines.setColor(0.52, 0.93, 1.0, 1)
-            lines.moveTo(x, 0, z)
-            lines.drawTo(x+dx, 0, z+dz)
-        mark(x, z, (0.52, 0.93, 1.0, 1), 0.011)
+                    lines.drawTo(*p)
+
+        def draw_trail(project):
+            previous = None
+            lines.setColor(0.20, 0.69, 0.82, 1)
+            for world in self.radar_trail:
+                x, y, depth = project(world)
+                if hypot(x, y) <= 0.98 and abs(depth) <= 0.98:
+                    if previous is None:
+                        lines.moveTo(*point(x, y))
+                    else:
+                        lines.drawTo(*point(x, y))
+                    previous = (x, y)
+                else:
+                    previous = None
+
+        def route(x, y, tx, ty):
+            dx, dy = tx-x, ty-y
+            if hypot(tx, ty) > 0.97:
+                a = dx*dx + dy*dy
+                if a:
+                    b = x*dx + y*dy
+                    c = x*x + y*y - 0.97**2
+                    t = (-b + sqrt(max(0.0, b*b - a*c))) / a
+                    tx, ty = x + dx*t, y + dy*t
+            lines.setColor(0.95, 0.72, 0.29, 1)
+            lines.moveTo(*point(x, y))
+            lines.drawTo(*point(tx, ty))
+            mark(tx, ty, (0.95, 0.72, 0.29, 1), 0.055)
+
+        def heading_mark(x, y, hx, hy):
+            length = hypot(hx, hy)
+            if length:
+                lines.setColor(0.52, 0.93, 1.0, 1)
+                lines.moveTo(*point(x, y))
+                lines.drawTo(*point(x+0.12*hx/length, y+0.12*hy/length))
+            mark(x, y, (0.52, 0.93, 1.0, 1), 0.055)
+
+        if self.radar_local:
+            radius_m = local_radar_range(self.flight.speed.meters_per_second)
+            frame = self.radar_frame
+            if (frame is None or frame.radius_m != radius_m or frame.needs_recenter(ship_m)):
+                direction = displacement if hypot(*displacement) > 0 else self.flight.direction
+                anchor = ship_m
+                if frame is None and self.radar_previous is not None and hypot(*displacement) < 0.72 * radius_m:
+                    anchor = self.radar_previous
+                frame = RadarFrame.at(anchor, direction, radius_m)
+                self.radar_frame = frame
+
+            project = frame.coordinates
+            self.nav_map_title.setText("LOCAL FLIGHT RADAR (R)")
+            circle(1.0, (0.27, 0.37, 0.46, 1))
+            circle(0.5, (0.16, 0.28, 0.36, 1))
+            mark(0, 0, (0.30, 0.39, 0.46, 1), 0.022)
+            for key, world in positions.items():
+                bx, by, bz = project(world)
+                if hypot(bx, by) <= 0.97 and abs(bz) <= 0.97:
+                    mark(bx, by, (*PHYSICAL_BODIES[key].marker_color, 1), 0.035)
+            draw_trail(project)
+            x, y, _ = project(ship_m)
+            tx, ty, depth = project(target_m)
+            route(x, y, tx, ty)
+            hx, hy, _ = project(add(ship_m, scale(self.flight.direction, frame.radius_m)))
+            heading_mark(x, y, hx-x, hy-y)
+            beyond_range = hypot(tx, ty, depth) > 1
+            self.nav_map_scale.setText(f"Range: {distance_label(frame.radius_m)}  |  cyan: ship/trail")
+            self.nav_map_details.setText("Amber: target bearing (off scale)" if beyond_range else
+                                        "Amber: target projection")
+        else:
+            sun = positions["sun"]
+            observer = equatorial_to_ecliptic(subtract(ship_m, sun))
+            target = equatorial_to_ecliptic(subtract(target_m, sun))
+            range_au = max(50.0, hypot(*observer)/ASTRONOMICAL_UNIT_M*1.15,
+                           hypot(*target)/ASTRONOMICAL_UNIT_M*1.15)
+            range_m = range_au * ASTRONOMICAL_UNIT_M
+
+            def project(world):
+                x, y, z = equatorial_to_ecliptic(subtract(world, sun))
+                return x/range_m, y/range_m, z/range_m
+
+            self.nav_map_title.setText("SYSTEM MAP (R)")
+            for radius_au, color, _ in REGION_GUIDES:
+                r = radius_au / range_au
+                if 0.028 <= r <= 1:
+                    circle(r, color)
+            for key, world in positions.items():
+                bx, by, _ = project(world)
+                mark(bx, by, (*PHYSICAL_BODIES[key].marker_color, 1), 0.045 if key == "sun" else 0.026)
+            draw_trail(project)
+            x, y, _ = project(ship_m)
+            tx, ty, _ = project(target_m)
+            route(x, y, tx, ty)
+            hx, hy, _ = equatorial_to_ecliptic(self.flight.direction)
+            heading_mark(x, y, hx, hy)
+            self.nav_map_scale.setText(f"Linear +/-{range_au:,.0f} AU")
+            self.nav_map_details.setText("Cyan: ship/trail  |  Amber: target")
+
+        self.radar_previous = ship_m
         if self.nav_map_geometry is not None:
             self.nav_map_geometry.removeNode()
         self.nav_map_geometry = self.nav_map.attachNewNode(lines.create())
         self.nav_map_geometry.setDepthTest(False)
         self.nav_map_geometry.setDepthWrite(False)
         self.nav_map_geometry.setBin("fixed", 2)
-        self.nav_map_scale.setText(f"Linear +/-{range_au:,.0f} AU  |  cyan: ship  amber: target")
 
     def _bind_controls(self) -> None:
         for key, target in KEY_TARGETS.items():
             self.accept(key, self.focus_on, [target])
         for key, target in KEY_REGIONS.items():
             self.accept(key, self.select_region, [target])
+        for key, multiple in KEY_SPEEDS.items():
+            self.accept(key, self._set_preset_speed, [multiple])
+        self.accept("r", self._toggle_radar)
         for key in ("arrow_left", "arrow_right", "arrow_up", "arrow_down", "w", "s", "a", "d", "q", "e"):
             self.accept(key, self._press, [key])
             self.accept(f"{key}-up", self._release, [key])
@@ -435,6 +584,7 @@ class SolarSystemViewer(ShowBase):
         self.flight.set_speed(self.flight_speed_c)
         self.flight_target = self.view.focus
         self.waypoint_offset = None
+        self._reset_radar(clear_trail=True)
         self.held.clear()
 
     def _toggle_flight(self) -> None:
@@ -492,6 +642,8 @@ class SolarSystemViewer(ShowBase):
         if self.flight is not None:
             self.held.clear()
             self.flight.start_autopilot()
+            self.flight.orient(subtract(self._target_position(self.positions), self.flight.position_m))
+            self._reset_radar()
 
     def _toggle_cruise(self) -> None:
         if self.speed_entry is not None or self.flight is None:
@@ -505,16 +657,25 @@ class SolarSystemViewer(ShowBase):
             self.flight.stop()
             self.held.clear()
 
+    def _set_preset_speed(self, multiple: float) -> None:
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is not None:
+            self.flight.set_speed(multiple)
+            self.nav_map_last = -100.0
+
     def _change_speed(self, increase: bool) -> None:
         if self.speed_entry is None and self.flight is not None:
             self.flight.change_speed(increase)
+            self.nav_map_last = -100.0
 
     def _open_speed_entry(self) -> None:
         if self.flight is None or self.speed_entry is not None:
             return
         self.held.clear()
         self.speed_prompt = OnscreenText(
-            text=f"Set speed in multiples of c (0 to 1e12)\nCurrent: {self.flight.speed.light_speed_multiple:g} c  |  Enter: apply",
+            text=f"Set speed in multiples of c (0 to 1e12)\nCurrent: {speed_label(self.flight.speed.light_speed_multiple)} = {velocity_label(self.flight.speed.meters_per_second)}",
             parent=self.aspect2d, pos=(0, 0.28), scale=0.05, fg=(1, 1, 1, 1),
             bg=(0.025, 0.035, 0.055, 1), mayChange=True, sort=60,
         )
@@ -536,6 +697,7 @@ class SolarSystemViewer(ShowBase):
             self.speed_entry["focus"] = 1
             return
         self._close_speed_entry()
+        self.nav_map_last = -100.0
 
     def _close_speed_entry(self) -> None:
         if self.speed_entry is not None:
@@ -751,7 +913,8 @@ class SolarSystemViewer(ShowBase):
         latitude = degrees(asin(max(-1.0, min(1.0, ecliptic[2] / sun_distance)))) if sun_distance else 0.0
         region = heliocentric_region(sun_distance / ASTRONOMICAL_UNIT_M, latitude)
         selected_speed = flight.speed.light_speed_multiple
-        actual = moved_m / sample.elapsed_seconds / LIGHT_SPEED_M_S if sample.elapsed_seconds else 0.0
+        actual_m_s = moved_m / sample.elapsed_seconds if sample.elapsed_seconds else 0.0
+        actual = actual_m_s / LIGHT_SPEED_M_S
         if remaining == 0 or flight.arrived:
             eta = "arrived"
         elif selected_speed == 0:
@@ -775,6 +938,8 @@ class SolarSystemViewer(ShowBase):
         if self.flight_target in PHYSICAL_BODIES and distance < 0.01 * ASTRONOMICAL_UNIT_M:
             altitude = max(0.0, distance - PHYSICAL_BODIES[self.flight_target].radius_m.value)
             altitude_detail = f"Target altitude: {altitude / 1000:,.1f} km\n"
+        progress = flight.route_progress(target, self._stop_radius())
+        progress_detail = f"Approach progress: {progress*100:.4f} %\n" if progress is not None else ""
         target_detail = (
             REGION_WAYPOINTS[self.flight_target].description
             if self.flight_target in REGION_WAYPOINTS else
@@ -784,11 +949,13 @@ class SolarSystemViewer(ShowBase):
             f"{sample.utc.strftime('%Y-%m-%d  %H:%M:%S')} UTC  |  REAL TIME 1:1\n"
             f"FLIGHT  |  {status}\n"
             f"Destination: {self._target_name()}\n"
-            f"Set speed: {selected_speed:.8g} c  |  {flight.speed.meters_per_second / 1000:,.3g} km/s\n"
-            f"Relative travel speed: {actual:.5g} c\n"
+            f"Selected: {speed_label(selected_speed)} = {velocity_label(flight.speed.meters_per_second)}\n"
+            f"Moving: {speed_label(actual)} = {velocity_label(actual_m_s)}\n"
+            f"Distance flown: {flight.travelled_m/1000:,.1f} km\n"
             f"Target distance: {distance / ASTRONOMICAL_UNIT_M:,.6f} AU\n"
             f"{altitude_detail}"
-            f"Remaining: {remaining / ASTRONOMICAL_UNIT_M:,.6f} AU  |  ETA approx.: {eta}\n"
+            f"Remaining: {distance_label(remaining)}  |  ETA approx.: {eta}\n"
+            f"{progress_detail}"
             f"Sun distance: {sun_distance / ASTRONOMICAL_UNIT_M:,.5f} AU"
             f"  ({sun_distance / LIGHT_YEAR_M:.5g} ly)\n"
             f"{region}\n"
@@ -797,8 +964,9 @@ class SolarSystemViewer(ShowBase):
         )
         self.help_text.setText(
             "Arrows: steer  |  W/S: forward/back  |  A/D: lateral  |  Q/E: down/up  |  C: cruise\n"
-            "B: enter speed (c)  |  PgUp/PgDn or wheel: speed  |  G: autopilot  |  Space: stop\n"
-            "0-9 / F1-F6: targets  |  F: orbit  |  H: guides  |  M/L: markers/labels  |  P/V: images  |  Home: overview"
+            "B: custom speed  |  PgUp/PgDn or wheel: speed  |  G: autopilot  |  Space: stop  |  R: radar/map\n"
+            "F7: 0.1c   F8: 0.3c   F9: 1c   F10: 3c   F11: 1,000c   F12: 100,000c\n"
+            "0-9 / F1-F6: targets  |  F: orbit  |  H: guides  |  P/V: images  |  Home: overview"
         )
 
     def update(self, task):
@@ -897,7 +1065,7 @@ class SolarSystemViewer(ShowBase):
             body.show()
 
         self._update_waypoint(positions, origin, meters_per_unit, camera)
-        self._update_nav_map(sample, positions)
+        self._update_nav_map(sample, positions, moved_m)
         if self.flight is None:
             self._orbit_hud(sample)
         else:

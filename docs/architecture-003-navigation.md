@@ -25,7 +25,16 @@ or range. Marker exaggeration is clearly designated and may be disabled.
 
 The speed entry accepts nonnegative multiples of the defined speed of light
 up to 1e12 (one trillion c). The upper bound avoids impractical jumps at
-this development stage. Page Up/Down and wheel select speed steps. The
+this development stage. Page Up/Down and wheel select speed steps.
+F7–F12 provide direct 0.1, 0.3, 1, 3, 1,000 and 100,000 c presets.
+The default flight speed is 1 c, but the ship is stationary until a flight
+direction or cruise/autopilot command is active. The actual displayed
+relative travel speed is based on the commanded position change divided
+by elapsed real time; it can be below the selected speed in the final
+arrival frame. The distance counter accumulates only commanded flight
+movement, not the motion of the body while holding position relative to it.
+The approach progress is an estimate based on remaining distance versus
+the initial destination separation and can change with target motion. The
 autopilot steers towards the current destination, caps its per-frame
 movement to the remaining distance and holds its arrival offset relative
 to the moving target. Its ETA is an estimate based on current separation.
@@ -72,6 +81,14 @@ Sources:
 The renderer shows optional approximate ecliptic boundary circles and
 great-circle guides for the hypothesized spherical Oort cloud, not solid
 rings, observed object densities or fabricated comet positions. The
-navigation map is a linear ecliptic projection with a dynamic range;
+local flight radar uses a fixed barycentric origin and plane along the
+course when initialized. Its radius is the selected velocity multiplied by
+25 seconds, rounded up to a 1/2/5/10 power-of-ten distance. It recentres
+when the craft moves outside 82 percent of that range or the velocity
+requires a new range. The cyan flight trail contains actual sampled
+positions; amber is the projected target or its off-scale direction.
+It is a local navigation projection, not a sensor simulation. Press R to
+switch to the whole-system navigation map, a linear ecliptic projection
+with a dynamic range;
 objects above or below the plane have projected positions, not true
 three-dimensional distances. The flight HUD reports the true 3D range.

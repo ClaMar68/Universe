@@ -65,6 +65,13 @@ The astronomical epoch continues at UTC in real time regardless of speed.
 | C | Toggle cruise in the current direction |
 | B | Set arbitrary numerical speed in multiples of c (0–1e12) |
 | Page Up / Page Down, mouse wheel | Change speed in flight / wheel zoom in orbit |
+| F7 | 0.1 c (29,979 km/s) |
+| F8 | 0.3 c (89,938 km/s) |
+| F9 | 1 c (299,792 km/s) |
+| F10 | 3 c |
+| F11 | 1,000 c |
+| F12 | 100,000 c |
+| R | Toggle local flight radar / whole-system map |
 | G | Autopilot to selected destination |
 | Space | Stop travel, cancel autopilot and target hold |
 | Home | Explicitly return to solar-system overview |
@@ -75,8 +82,18 @@ The astronomical epoch continues at UTC in real time regardless of speed.
 | V | Switch Venus between illustrative clouds and measured radar surface |
 | Esc | Close reference image / speed entry, or exit |
 
-The lower-right map uses a linear, top-down ecliptic projection.
-The cyan marker is the spacecraft, amber is the destination. Region
+The selected speed and the actual commanded travel speed are displayed
+in multiples of c and conventional km/s or m/s, together with the travelled
+distance and estimated approach progress. The default flight speed is 1 c.
+For continued motion press C (cruise), hold W (manual flight), or press G
+(autopilot). Low speeds remain available for manoeuvring near a body.
+
+The lower-right panel defaults to a local flight radar whose range is
+adapted to the selected speed, approximately 25–50 seconds of travel. It
+keeps a fixed local origin between recalibrations, records the actual flight
+trail and indicates the target bearing. Press R to switch to the previous
+linear, top-down ecliptic system map. Cyan is the spacecraft and its trail;
+amber is the destination or approximate direction to an off-scale target. Region
 waypoints are navigational coordinates, not cataloged astronomical objects.
 The Oort cloud is hypothesized; its boundaries are approximate. No
 invented asteroids or comets are shown. The line guides are not solid rings.

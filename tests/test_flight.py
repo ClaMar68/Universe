@@ -123,3 +123,60 @@ class PlutoOrbitTests(TestCase):
         transformed = equatorial_to_ecliptic(ecliptic_to_equatorial(vector))
         for expected, actual in zip(vector, transformed, strict=True):
             self.assertAlmostEqual(expected, actual)
+
+
+class FlightInstrumentationTests(TestCase):
+    def test_distance_counter_tracks_actual_manual_and_cruise_path(self):
+        flight = FlightState((0, 0, 0))
+        flight.set_speed(0.1)
+        flight.advance(2, (0, 0, 0), 0, flight.manual_direction(1, 0, 0))
+        flight.cruise = True
+        flight.advance(3, (0, 0, 0), 0)
+        self.assertAlmostEqual(flight.travelled_m, 0.1 * LIGHT_SPEED_M_S * 5)
+
+    def test_autopilot_progress_and_actual_distance(self):
+        flight = FlightState((0, 0, 0))
+        flight.set_speed(1)
+        target = (10 * LIGHT_SPEED_M_S, 0, 0)
+        flight.start_autopilot()
+        flight.advance(3, target, 0)
+        self.assertAlmostEqual(flight.route_progress(target, 0), 0.3)
+        flight.advance(100, target, 0)
+        self.assertEqual(flight.route_progress(target, 0), 1.0)
+        self.assertEqual(flight.travelled_m, 10 * LIGHT_SPEED_M_S)
+        flight.stop()
+        self.assertIsNone(flight.route_progress(target, 0))
+
+    def test_target_hold_does_not_count_as_commanded_flight(self):
+        flight = FlightState((0, 0, 0))
+        flight.set_speed(1)
+        flight.start_autopilot()
+        flight.advance(1, (1000, 0, 0), 0)
+        flight.advance(10, (2000, 0, 0), 0)
+        self.assertEqual(flight.position_m, (2000, 0, 0))
+        self.assertEqual(flight.travelled_m, 1000)
+
+    def test_radar_range_changes_in_proportion_to_speed(self):
+        from universe.navigation.radar import local_radar_range
+
+        slow = local_radar_range(0.1 * LIGHT_SPEED_M_S)
+        fast = local_radar_range(LIGHT_SPEED_M_S)
+        self.assertEqual(fast, 10 * slow)
+
+    def test_radar_motion_at_point_one_c_is_visible_in_projection(self):
+        from universe.navigation.radar import RadarFrame, local_radar_range
+
+        speed = 0.1 * LIGHT_SPEED_M_S
+        frame = RadarFrame.at((0, 0, 0), (1, 0, 0), local_radar_range(speed))
+        x, y, depth = frame.coordinates((speed * 5, 0, 0))
+        self.assertEqual(x, 0)
+        self.assertGreater(y, 0.1)
+        self.assertEqual(depth, 0)
+        self.assertFalse(frame.needs_recenter((speed * 5, 0, 0)))
+        self.assertTrue(frame.needs_recenter((frame.radius_m, 0, 0)))
+
+    def test_radar_can_show_vertical_flight(self):
+        from universe.navigation.radar import RadarFrame
+
+        frame = RadarFrame.at((0, 0, 0), (0, 0, 1), 10000)
+        self.assertEqual(frame.coordinates((0, 0, 5000)), (0, 0.5, 0))
