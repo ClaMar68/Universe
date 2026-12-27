@@ -595,8 +595,18 @@ in the normal window. Binary relative orbits are modeled and are not
 precise barycentric ephemerides; Luhman 16 uses observed barycentric
 astrometry and a split relative orbit.
 
-Clusters use a limited deterministic sample of additional illustrative
-stars around an observed center; they are not full measured memberships.
+Optical V9.1 models M13 with 300,000 stars (an illustrative count within
+NASA's hundreds-of-thousands estimate) and M45 with 1,000 model stars.
+Individual absolute magnitudes follow an illustrative population mix and
+are normalized to the catalogued integrated visual magnitude. M13 uses a
+truncated Plummer density profile with an approximate 12 ly scale radius,
+not measured individual positions. Visible members use their own observer
+distance, not the cluster center distance. Overlapping light points use
+bounded screen blending; faint stars are not individually drawn below the
+selected magnitude limit. Far unresolved clusters may appear as a single
+integrated point. The HUD distinguishes modeled cluster members from the
+other catalogue/galaxy stars. Individual members are not separate flight
+targets, and some model members of M45 may overlap real catalogue stars.
 Supernova remnants use a filamentary shell integrated along the line of
 sight, with approximate visible-light brightness, not a false-color
 infrared image. This is a fixed illustrative shell at the measured
@@ -608,3 +618,15 @@ standoff based on floating-point resolution. Distances and phases
 are subject to astrometric uncertainty, and FTL remains fictional.
 
 Sources, query and data checksum: [External catalogue provenance](src/universe/astronomy/data/EXTERNAL_SOURCES.md).
+
+
+### Optical V9.1: star cluster visibility regression
+
+At the existing M13 arrival distance of 91 light-years, all three optical
+modes are now tested using rendered-pixel differences with the cluster
+hidden versus visible. The test verifies thousands of distinct visible
+light pixels rather than just the visibility flag on the scene node.
+A near-cluster HUD records the modeled membership, light-point count within
+a conservative forward sight cone, and distance to the nearest modeled
+member. No artificial translucent cluster billboard or enlarged stars
+are added.

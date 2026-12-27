@@ -1,15 +1,16 @@
 import numpy as np
 from panda3d.core import (
     Geom, GeomNode, GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter,
-    Mat3, Quat, Shader, TransparencyAttrib, Vec3,
+    ColorBlendAttrib, Mat3, Quat, Shader, TransparencyAttrib, Vec3,
 )
 
 from universe.astronomy.extras import direction_basis, stable_fraction, AU
-from universe.astronomy.stellar_catalog import SOLAR_RADIUS_M
+from universe.astronomy.cluster_population import ClusterPopulation
+from universe.astronomy.stellar_catalog import PARSEC_M, SOLAR_RADIUS_M
 from universe.rendering.galaxy_field import StarPoints, apparent_magnitude
 from universe.rendering.geometry import sphere_node
 from universe.rendering.optics import (display_brightness, reflected_magnitude, solar_irradiance_relative,
-    resolved_surface_peak, EYE_MAGNITUDE)
+    adapted_star_colors, resolved_surface_peak, EYE_MAGNITUDE)
 from universe.rendering.scene_math import projected_sphere
 
 VOLUME_VERTEX = """
@@ -131,6 +132,8 @@ class ExtraField:
         self.disks={}
         self.cluster_points={}
         self.cluster_data={}
+        self.cluster_visible_counts={}
+        self.cluster_nearest={}
         self.planet_albedo=np.array([t.albedo for t in catalog.targets])
         for i in range(24):
             mesh=self.root.attachNewNode(sphere_node(f"external-body-{i}",64,32))
@@ -173,23 +176,18 @@ class ExtraField:
                 node.hide()
                 self.disks[i]=node
             elif t.mode=="cluster":
-                rng=np.random.default_rng(int(stable_fraction(t.name)*2**31))
-                directions=rng.normal(size=(t.count,3))
-                directions/=np.linalg.norm(directions,axis=1)[:,None]
-                r=rng.beta(1.5,4.2,t.count) if "M13" in t.name else rng.random(t.count)**(1/3)
-                positions=directions*r[:,None]*t.radius_m
-                mag=rng.uniform(3.,11.,t.count)
-                if "M13" in t.name:
-                    giants=rng.random(t.count)<.035
-                    mag[giants]=rng.uniform(-1.5,2.,giants.sum())
-                colors=np.tile((1.,.88,.75) if "M13" in t.name else (.78,.87,1.),(t.count,1))
-                self.cluster_data[i]=(positions,mag,colors)
-                self.cluster_points[i]=StarPoints(self.root,t.name,t.count,1.)
-                self.cluster_points[i].node.hide()
+                self.cluster_data[i]=ClusterPopulation.from_target(t)
+                points=StarPoints(self.root,t.name,1,1.)
+                points.node.setAttrib(ColorBlendAttrib.make(
+                    ColorBlendAttrib.MAdd, ColorBlendAttrib.OOne, ColorBlendAttrib.OOneMinusIncomingColor))
+                points.node.hide()
+                self.cluster_points[i]=points
 
     def update(self,positions,stellar_positions,eye,camera,scale,forward,field_deg,min_ratio,limit,overview,selected):
         self.visible[:]=False
         self.resolved.clear()
+        self.cluster_visible_counts.clear()
+        self.cluster_nearest.clear()
         for mesh in self.meshes:
             mesh.hide()
         for node in (*self.volumes.values(),*self.disks.values()):
@@ -270,16 +268,35 @@ class ExtraField:
                 self.visible[i]=True
             brightness[i]=0.
         for i,points in self.cluster_points.items():
+            population=self.cluster_data[i]
+            offset=offsets[i]
+            if distance[i]<max(3.*c.radius[i],10.*AU):
+                self.cluster_nearest[i]=float(population.tree.query(-offset)[0])
             if ratio[i]<min_ratio:
                 continue
-            members,mag,colors=self.cluster_data[i]
-            delta=positions[i]-eye+members
+            if distance[i]>c.radius[i]:
+                angular_radius=np.arcsin(min(1.,ratio[i]))
+                if np.dot(offset,forward)/distance[i]<np.cos(min(np.pi,np.deg2rad(field_deg*1.35)+angular_radius)):
+                    continue
+            count=population.candidates(distance[i],limit,PARSEC_M)
+            delta=offset+population.positions[:count]
             d=np.linalg.norm(delta,axis=1)
-            bright=display_brightness(apparent_magnitude(mag,d),limit)
-            coord=camera+delta/scale*np.minimum(1.,6000./np.maximum(d/scale,1.e-12))[:,None]
-            points.fill(coord,colors*bright[:,None])
-            self.visible[i]=bool(np.any(bright>0))
-            brightness[i]=0.
+            bright=display_brightness(apparent_magnitude(population.magnitudes[:count],d),limit)
+            in_view=np.sum(delta*np.asarray(forward),axis=1)>d*np.cos(np.deg2rad(min(89.,field_deg*1.45)))
+            mask=(bright*255>=1.)&in_view
+            self.cluster_visible_counts[i]=int(np.count_nonzero(mask))
+            if np.any(mask):
+                delta=delta[mask]
+                d=d[mask]
+                coord=camera+delta/scale*np.minimum(1.,6000./np.maximum(d/scale,1.e-12))[:,None]
+                color=adapted_star_colors(population.colors[:count][mask],limit)*bright[mask,None]
+                points.fill(coord,color)
+                self.visible[i]=True
+                brightness[i]=0.
+            elif distance[i]>c.radius[i]:
+                self.visible[i]=brightness[i]>0.
+            else:
+                brightness[i]=0.
         color=np.tile((.82,.83,.85),(len(c.targets),1))*brightness[:,None]
         color[c.mode=="black"]=0.
         self.visible|=np.any(color*255>=1.,axis=1)

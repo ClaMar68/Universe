@@ -52,3 +52,24 @@ explicit in the source code and HUD. These are curated examples.
 All shaders, illustrative surfaces and supplemental populations are generated
 locally by the simulator. No catalogue photographs are represented as
 measured 3D densities or resolved exoplanet surfaces.
+
+
+## Optical V9.1 cluster population model
+
+- M13: [NASA Hubble, Glittering Metropolis](https://science.nasa.gov/missions/hubble/glittering-metropolis/)
+  describes hundreds of thousands of stars in a cluster about 150 light-years
+  across. [NASA M13](https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/messier-13/)
+  supplies 25,000 ly and apparent visual magnitude 5.8. The 300,000-star
+  population, 70 ly truncation radius, 12 ly Plummer scale and population
+  mixture are model choices. The scale is informed by the approximate
+  projected half-light radius (1.69 arcmin in the [Harris catalogue](https://physics.mcmaster.ca/~harris/Databases.html)).
+  The model's summed V magnitude is normalized to the NASA apparent
+  magnitude at the adopted distance (approximately -8.62 absolute).
+- M45: [Probing the Nature of Rotation in the Pleiades, Alpha Persei, and
+  Hyades Clusters](https://doi.org/10.3847/1538-4357/ad2459) reports more
+  than 1,000 member stars. Our illustrative 1,000-star population is
+  normalized to the adopted integrated visual magnitude; it is not a
+  membership cross-match with HYG or Gaia. Its modeled extent represents
+  the central concentration, not the whole tidal region.
+
+No individual modeled cluster star is claimed as a measured position.

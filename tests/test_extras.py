@@ -69,3 +69,25 @@ def test_binary_components_use_separation_and_compact_standoff(extras):
         i=extras.matches(name)[0]
         t=extras.targets[i]
         assert extras.stop_radius(i,pos[i])>=4.2*t.radius_m
+
+
+def test_cluster_population_matches_integrated_visible_light(extras):
+    from universe.astronomy.cluster_population import ClusterPopulation, integrated_magnitude
+    from universe.astronomy.stellar_catalog import PARSEC_M
+    from universe.rendering.galaxy_field import apparent_magnitude
+    for name in ("M13", "M45"):
+        target=extras.targets[extras.matches(name)[0]]
+        population=ClusterPopulation.from_target(target)
+        assert len(population.positions)==target.count
+        assert np.all(np.linalg.norm(population.positions,axis=1)<=target.radius_m)
+        assert integrated_magnitude(population.magnitudes)==pytest.approx(target.absolute_mag,abs=1.e-10)
+        assert np.all(np.diff(population.magnitudes)>=0.)
+        distance=target.radius_m*1.3
+        d=np.linalg.norm(population.positions+np.array((0.,distance,0.)),axis=1)
+        for limit in (6.5,9.,14.5):
+            n=population.candidates(distance,limit,PARSEC_M)
+            assert np.all(apparent_magnitude(population.magnitudes[n:],d[n:])>=limit)
+        if name=="M13":
+            assert target.count==300000
+            assert np.count_nonzero(apparent_magnitude(population.magnitudes,d)<6.5)>10000
+            assert np.median(np.linalg.norm(population.positions,axis=1))<20*LY

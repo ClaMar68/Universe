@@ -55,6 +55,18 @@ class StarPoints:
         self.buffer["color"][:, 3] = 255
 
     def fill(self, positions, color):
+        count = len(positions)
+        if count == 0:
+            self.node.hide()
+            return
+        if count != len(self.buffer):
+            self.buffer = np.empty(count, dtype=POINT_DTYPE)
+            geom = self.node.node().modifyGeom(0)
+            geom.modifyVertexData().setNumRows(count)
+            primitive = geom.modifyPrimitive(0)
+            primitive.clearVertices()
+            primitive.addConsecutiveVertices(0, count)
+            primitive.closePrimitive()
         self.buffer["position"] = positions
         encoded = np.clip(color*255, 0, 255).astype(np.uint8)
         self.buffer["color"][:, :3] = encoded

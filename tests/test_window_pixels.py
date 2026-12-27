@@ -137,8 +137,33 @@ def test_natural_window_pixels_inside_nebula_and_near_named_comets():
         assert not viewer.extra_field.volumes[index].isHidden()
         assert np.percentile(values,90)>2
         index=place_extra("Hercules Cluster")
-        sample()
-        assert not viewer.extra_field.cluster_points[index].node.isHidden()
+        def cluster_pixels():
+            shot=PNMImage()
+            assert viewer.win.getScreenshot(shot)
+            w,h=shot.getXSize(),shot.getYSize()
+            return np.array([shot.getGray(x,y)*255 for y in range(h//3,2*h//3)
+                             for x in range(w//3,2*w//3)])
+        for exposure in range(3):
+            viewer.exposure_index=exposure
+            sample()
+            cluster=viewer.extra_field.cluster_points[index].node
+            assert not cluster.isHidden()
+            count=viewer.extra_field.cluster_visible_counts[index]
+            assert count>5000, (exposure,count)
+            visible=cluster_pixels()
+            cluster.hide()
+            viewer.graphicsEngine.renderFrame()
+            viewer.graphicsEngine.renderFrame()
+            baseline=cluster_pixels()
+            changed=np.count_nonzero(visible-baseline>15)
+            assert changed>1500, (exposure,count,changed)
+            cluster.show()
+            viewer.graphicsEngine.renderFrame()
+            if os.getenv("UNIVERSE_RENDER_CAPTURE"):
+                shot=PNMImage()
+                assert viewer.win.getScreenshot(shot)
+                shot.write(os.path.join(os.getenv("UNIVERSE_RENDER_CAPTURE"),f"m13-v91-{exposure}.png"))
+        viewer.exposure_index=2
         index=viewer.extras.matches("HL Tauri disk")[0]
         normal=viewer.extra_field.disks[index].getQuat().getUp()
         place_extra("HL Tauri disk",tuple(normal))

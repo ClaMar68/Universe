@@ -298,7 +298,7 @@ def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
 
 class SolarSystemViewer(ShowBase):
     def __init__(self) -> None:
-        loadPrcFileData("", "window-title Universe Simulator | Optical v9 - Natural Window\nwin-size 1280 800\nshow-frame-rate-meter false")
+        loadPrcFileData("", "window-title Universe Simulator | Optical v9.1 - Natural Window\nwin-size 1280 800\nshow-frame-rate-meter false")
         super().__init__()
         self.disableMouse()
         self.setBackgroundColor(0, 0, 0, 1)
@@ -386,7 +386,7 @@ class SolarSystemViewer(ShowBase):
             properties = WindowProperties()
             properties.setForeground(True)
             self.win.requestProperties(properties)
-        print(f"Universe Simulator ready | Optical v9 - Natural Window | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
+        print(f"Universe Simulator ready | Optical v9.1 - Natural Window | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
         if self.star_catalog.hyg_error:
             print(f"HYG catalogue unavailable: {self.star_catalog.hyg_error}", flush=True)
 
@@ -650,7 +650,7 @@ class SolarSystemViewer(ShowBase):
         lines = []
         if self.nearest_star is not None:
             kind,index,distance = self.nearest_star
-            lines.append(f"Nearest other star (3D): {self._encounter_name(kind,index)} | {distance_label(distance)}")
+            lines.append(f"Nearest catalogue/galaxy star: {self._encounter_name(kind,index)} | {distance_label(distance)}")
         for group, label in ((("minor",), "Closest minor pass"),(("observed star","model star"), "Closest other star pass")):
             candidates = [(self.closest_passes[kind].distance_m,kind,self.closest_passes[kind].index)
                           for kind in group if kind in self.closest_passes]
@@ -2052,6 +2052,12 @@ class SolarSystemViewer(ShowBase):
             target_detail=t.detail
             if t.uncertainty_m:
                 target_detail+=f" | catalogue distance uncertainty ~{distance_label(t.uncertainty_m)}"
+            if t.mode=="cluster":
+                count=self.extra_field.cluster_visible_counts.get(self.extra_target_index,0)
+                altitude_detail=f"Cluster: {t.count:,} modeled stars | {count:,} light points in sight cone\n"
+                nearest=self.extra_field.cluster_nearest.get(self.extra_target_index)
+                if nearest is not None:
+                    altitude_detail+=f"Nearest modeled cluster member: {distance_label(nearest)}\n"
             if t.mode not in ("waypoint","cluster","disk","remnant"):
                 altitude_detail=f"Model radius: {t.radius_m/1000:,.1f} km | clearance: {max(0.,distance-t.radius_m)/1000:,.1f} km\n"
             if self._inspection_active():

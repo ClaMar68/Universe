@@ -287,12 +287,12 @@ def special_targets(catalog, hosts):
            pmra=-8123.7,pmdec=673.2,temperature=250.,aliases=("WISE 0855",))
     moving("Pleiades (M45)","Star clusters","03 46 24.2","+24 06 50",445,7.2*LY,"cluster",
            "https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/messier-45/",
-           "Open cluster; observed center, supplemental model members; not a measured 3D membership catalogue",
-           pmra=19.997,pmdec=-45.548,rv=5.88,absolute_mag=abs_mag(1.6,445),count=480,aliases=("M45","Seven Sisters"))
+           "Open cluster; observed center, illustrative population, integrated V magnitude normalized; not measured individual positions",
+           pmra=19.997,pmdec=-45.548,rv=5.88,absolute_mag=abs_mag(1.6,445),count=1000,aliases=("M45","Seven Sisters"))
     fixed("Hercules Cluster (M13)","Star clusters","16 41 41.634","+36 27 40.75",25000,70*LY,"cluster",
           "https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/messier-13/",
-          "Globular cluster; approximate extent and sampled model membership, not individual measured positions",
-          absolute_mag=abs_mag(5.8,25000),count=2400,aliases=("M13","Hercules"))
+          "Globular cluster; approximate extent, 300,000 modeled stars; population normalized to integrated V magnitude; not measured individual positions",
+          absolute_mag=abs_mag(5.8,25000),count=300000,aliases=("M13","Hercules"))
     fixed("Crab Nebula (M1)","Supernova remnants","05 34 31.8","+22 01 03",6500,3*LY,"remnant",
           "https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/messier-1/",
           "Observed six-light-year extent; illustrative expanding-filament emission volume, optical brightness approximate",
