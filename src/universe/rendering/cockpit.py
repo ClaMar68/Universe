@@ -108,6 +108,9 @@ class Cockpit:
         self.button("L  Labels", 1.406, .397, .322, "l", viewer._toggle_labels)
         self.button("Sunlit view", 1.406, .324, .322, "shift-g", viewer._start_minor_inspection)
         self.optics = self.label("", 1.245, .253, .026, DIM, True)
+        self.button("Object info / Shift+I", 1.406, .181, .322, "shift-i", viewer._show_target_info)
+        self.sr_clock = self.label("", .59, .104, .027, ACCENT, True)
+        self.sr_rate = self.label("", .59, .054, .026, DIM, True)
         self.resize()
 
     def panel(self, center, width):
@@ -166,6 +169,9 @@ class Cockpit:
         self.buttons["shift-f"]["text"] = "Fine ON" if v.fine_control else "Fine OFF"
         self.buttons["shift-m"]["text"] = "REL ON" if v.relative_assist else "REL OFF"
         flight = v.flight
+        clock = v.sublight_clock
+        self.sr_clock.setText("" if flight is None else f"SR clock (sublight): {self.duration_label(clock.proper_seconds)}")
+        self.sr_rate.setText("" if flight is None else "FTL segment: no physical clock" if clock.rate is None else f"Clock rate: {clock.rate:.6f} | excluded {self.duration_label(clock.excluded_seconds)}")
         if flight is None:
             self.track = None
             self.target_velocity = None

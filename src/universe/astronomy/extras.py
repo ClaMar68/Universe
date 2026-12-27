@@ -7,6 +7,7 @@ import math
 
 import numpy as np
 
+from universe.astronomy.scientific_entries import SCIENTIFIC_ENTRIES
 from universe.astronomy.stellar_catalog import Star, PARSEC_M, SOLAR_RADIUS_M, sexagesimal
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M as AU, LIGHT_YEAR_M as LY
 
@@ -18,7 +19,8 @@ G = 6.67430e-11
 SUN_MASS = 1.98847e30
 C = 299792458.
 CATEGORIES = ("Exoplanets", "Black holes", "Neutron stars", "Pulsars", "White dwarfs",
-              "Brown dwarfs", "Binary systems", "Star clusters", "Supernova remnants", "Protoplanetary disks")
+              "Brown dwarfs", "Binary systems", "Star clusters", "Supernova remnants", "Protoplanetary disks",
+              "Quasars", "Candidates")
 
 
 def scalar(row, key, *, positive=False):
@@ -149,6 +151,7 @@ class Target:
     mass: float | None = None
     period: float | None = None
     uncertainty_m: float | None = None
+    scientific_index: int | None = None
 
 
 def make_stars(rows, catalog):
@@ -346,6 +349,9 @@ class ExtraCatalog:
             self.targets.append(Target("Luhman 16 A","Brown dwarfs",JUPITER_RADIUS,"brown",
                 orbit=replace(orbit,a_m=orbit.a_m*q/(1+q),peri=orbit.peri+np.pi),aliases=("Luhman 16 AB",),**common))
             break
+        self.targets.extend(Target(entry.name,entry.category,0.,"information",entry.sources[0],
+            entry.description,available=False,aliases=entry.aliases,scientific_index=i)
+            for i,entry in enumerate(SCIENTIFIC_ENTRIES))
         self.available=np.array([t.available for t in self.targets])
         self.host=np.array([t.host for t in self.targets],dtype=int)
         self.radius=np.array([t.radius_m for t in self.targets])
@@ -427,6 +433,8 @@ class ExtraCatalog:
 
     def stop_radius(self,index,position):
         t=self.targets[index]
+        if not t.available:
+            raise ValueError("Information-only entry has no navigation radius")
         roundoff=64*max(abs(np.spacing(float(x))) for x in position)
         if t.mode=="waypoint":
             return max(4.2*self.stars.radii_m[t.host],roundoff)

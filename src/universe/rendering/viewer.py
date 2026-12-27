@@ -19,6 +19,7 @@ from panda3d.core import (
 
 from universe.astronomy.minor_population import MinorPopulation, POPULATIONS
 from universe.astronomy.extras import ExtraCatalog, CATEGORIES
+from universe.astronomy.object_info import object_info
 from universe.astronomy.nebulae import NEBULAE
 from universe.astronomy.galaxy import (
     GalaxyModel, GALACTIC_TARGETS, GALACTIC_EAST, ICRS_TO_GALACTIC, GALAXY_RADIUS_LY,
@@ -38,6 +39,9 @@ from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
 from universe.navigation.speed_scale import MAX_WARP_C, drive_speed
 from universe.rendering.cockpit import Cockpit
+from universe.rendering.object_info_panel import ObjectInfoPanel
+from universe.rendering.object_picking import pick_objects
+from universe.physics.relativity import SublightClock, doppler_ratio
 from universe.rendering.geometry import ring_node, sphere_node
 from universe.rendering.extra_field import ExtraField
 from universe.rendering.minor_field import MinorField, irregular_node
@@ -301,7 +305,7 @@ def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
 
 class SolarSystemViewer(ShowBase):
     def __init__(self) -> None:
-        loadPrcFileData("", "window-title Universe Simulator | Optical v11 - Impulse / Warp\nwin-size 1280 800\nshow-frame-rate-meter false")
+        loadPrcFileData("", "window-title Universe Simulator | Optical v12 - Scientific object information\nwin-size 1280 800\nshow-frame-rate-meter false")
         super().__init__()
         self.disableMouse()
         self.setBackgroundColor(0, 0, 0, 1)
@@ -328,6 +332,7 @@ class SolarSystemViewer(ShowBase):
         self.surface_sources = {}
         self.positions = {}
         self.flight = None
+        self.sublight_clock = SublightClock()
         self.flight_speed_c = 1.0
         self.flight_target = "sun"
         self.cockpit_hidden = False
@@ -397,7 +402,7 @@ class SolarSystemViewer(ShowBase):
             properties = WindowProperties()
             properties.setForeground(True)
             self.win.requestProperties(properties)
-        print(f"Universe Simulator ready | Optical v11 - Impulse / Warp | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
+        print(f"Universe Simulator ready | Optical v12 - Scientific object information | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
         if self.star_catalog.hyg_error:
             print(f"HYG catalogue unavailable: {self.star_catalog.hyg_error}", flush=True)
 
@@ -558,6 +563,7 @@ class SolarSystemViewer(ShowBase):
         )
         self.crosshair.hide()
         self.cockpit = Cockpit(self, distance_label, velocity_label, speed_label, duration_label)
+        self.object_info_panel = ObjectInfoPanel(self)
 
     def _reset_radar(self, clear_trail: bool = False) -> None:
         self.radar_frame = None
@@ -922,6 +928,7 @@ class SolarSystemViewer(ShowBase):
             self.cockpit.root.hide()
             self.details_open=False
             self.details_panel.hide()
+            self.object_info_panel.close()
             self._close_target_menu()
             self._close_contacts()
             self._clear_reference()
@@ -1017,6 +1024,8 @@ class SolarSystemViewer(ShowBase):
     def _choose_target_menu(self,callback,args):
         self._close_target_menu()
         callback(*args)
+        if callback == self.focus_on:
+            self._show_object_info("major",args[0])
 
     def _close_target_menu(self):
         menu=getattr(self,"target_menu",None)
@@ -1086,6 +1095,7 @@ class SolarSystemViewer(ShowBase):
     def _choose_contact(self,index):
         self._close_contacts()
         self._set_minor_contact(index)
+        self._show_object_info("minor-object",index)
 
     def _close_contacts(self):
         menu=getattr(self,"contact_dialog",None)
@@ -1156,6 +1166,8 @@ class SolarSystemViewer(ShowBase):
             ("t", self._toggle_galaxy_model, ()) ,
             ("shift-h", self._toggle_cockpit, ()),
             ("shift-d", self._toggle_details, ()),
+            ("shift-i", self._show_target_info, ()),
+            ("mouse1", self._pick_window_object, ()),
             ("shift-t", self._open_target_menu, ()),
             ("shift-n", self._open_contacts, ()),
             ("shift-f", self._toggle_fine, ()),
@@ -1279,9 +1291,9 @@ class SolarSystemViewer(ShowBase):
         self.object_dialog = panel
         self.object_widgets = [OnscreenText(text="KNOWN OBJECTS", parent=panel,
             pos=(0,.39), scale=.047, fg=(.88,.95,1,1), sort=86)]
-        targets = [(comet.name, self._select_known_comet, (index,))
+        targets = [(comet.name, self._select_and_inform, (self._select_known_comet,(index,),"minor-object",index))
                    for index, comet in self.minor_population.known.items()]
-        targets.extend((nebula.name, self._select_nebula, (key,)) for key, nebula in NEBULAE.items())
+        targets.extend((nebula.name, self._select_and_inform, (self._select_nebula,(key,),"nebula",key)) for key, nebula in NEBULAE.items())
         targets.append(("Close (TAB / Esc)", self._close_object_dialog, ()))
         for row, (label, callback, args) in enumerate(targets):
             self.object_widgets.append(DirectButton(text=label, parent=panel,
@@ -1440,6 +1452,7 @@ class SolarSystemViewer(ShowBase):
     def _select_moon(self, key):
         self._close_moon_dialog()
         self.focus_on(key)
+        self._show_object_info("major",key)
 
     def _open_star_dialog(self) -> None:
         if self.speed_entry is not None:
@@ -1474,7 +1487,7 @@ class SolarSystemViewer(ShowBase):
         for i, star in enumerate(SEED_STARS):
             distance = np.linalg.norm(self.star_positions_m[i])/LIGHT_YEAR_M
             item(f"{star.name}  ({distance:.2f} ly)", -.35 if i%2==0 else .35,
-                 .22-(i//2)*.082, self._select_stellar, ("catalog-star", i))
+                 .22-(i//2)*.082, self._select_and_inform, (self._select_stellar,("catalog-star",i),"catalog-star",i))
         item("K  Nearest catalogue star", -.35, -.15, self._nearest_catalog_star)
         item("I  Nearest model star", .35, -.15, self._nearest_model_star)
         item("Galactic center", -.35, -.25, self._select_galactic_waypoint, ("galactic-center",))
@@ -1489,13 +1502,14 @@ class SolarSystemViewer(ShowBase):
         index = self.star_catalog.find(query)
         if index is None:
             matches=self.extras.matches(query) if query.strip() else []
-            if len(matches)==1 and self.extras.targets[matches[0]].available:
-                self._select_extra(matches[0])
+            if len(matches)==1:
+                self._close_star_dialog()
+                self._select_extra_info(matches[0])
                 return
             self.star_dialog_status.setText("Name / ID not found or ambiguous. Use V for other types.")
             self.star_entry["focus"] = 1
         else:
-            self._select_stellar("catalog-star", index)
+            self._select_and_inform(self._select_stellar,("catalog-star",index),"catalog-star",index)
 
     def _close_star_dialog(self) -> None:
         if getattr(self, "star_dialog", None) is not None:
@@ -1537,7 +1551,7 @@ class SolarSystemViewer(ShowBase):
             self.extra_dialog_widgets.append(b)
             return b
 
-        self.extra_dialog_widgets.append(OnscreenText(text="EXTERNAL OBJECTS  |  NASA ARCHIVE + SELECTED OBSERVED TARGETS",
+        self.extra_dialog_widgets.append(OnscreenText(text="EXTERNAL OBJECTS  |  OBSERVATIONS / SCIENTIFIC CANDIDATES",
             parent=panel,pos=(0,.78),scale=.037,fg=(.88,.95,1,1),sort=101))
         self.extra_entry=DirectEntry(parent=panel,pos=(-.99,0,.68),scale=.038,width=36,
             initialText="",numLines=1,focus=1,suppressKeys=1,command=self._search_extra,sortOrder=102)
@@ -1545,14 +1559,14 @@ class SolarSystemViewer(ShowBase):
         for i,category in enumerate((None,*CATEGORIES)):
             row,col=divmod(i,5)
             label="All objects" if category is None else category
-            button(label,-.84+col*.42,.57-row*.07,.203,self._extra_category,(category,))
+            button(label,-.84+col*.42,.57-row*.065,.203,self._extra_category,(category,))
         self.extra_dialog_status=OnscreenText(text="",parent=panel,pos=(0,.34),
             scale=.031,fg=(.8,.89,1,1),mayChange=True,sort=101)
         self.extra_dialog_widgets.append(self.extra_dialog_status)
         button("Previous",-.73,-.69,.29,self._extra_turn_page,(-1,))
         button("Next",0,-.69,.29,self._extra_turn_page,(1,))
         button("Close (V / Esc)",.73,-.69,.29,self._close_extra_dialog)
-        self.extra_dialog_widgets.append(OnscreenText(text="Select a destination, then set speed and press G. Shift+G: sunlit planet inspection.",
+        self.extra_dialog_widgets.append(OnscreenText(text="Select an entry for information. G flies only to available targets.",
             parent=panel,pos=(0,-.78),scale=.030,fg=(.75,.85,.98,1),sort=101))
         self._refresh_extra_dialog()
 
@@ -1591,13 +1605,13 @@ class SolarSystemViewer(ShowBase):
             t=self.extras.targets[i]
             name=t.name
             d=np.linalg.norm(self.extra_positions_m[i])/LIGHT_YEAR_M
-            suffix=("distance unknown" if not t.available else
+            suffix=("information only" if not t.available else
                     f"{d:,.2f} ly | host waypoint" if t.mode=="waypoint" else f"{d:,.2f} ly")
             label=f"{name[:43]}  |  {t.category}  |  {suffix}"
             b=DirectButton(text=label,parent=self.extra_dialog,pos=(0,0,.273-row*.069),
                 text_scale=.031,text_pos=(0,-.011),frameSize=(-.99,.99,-.030,.030),
                 text_fg=(.88,.94,1,1),frameColor=(.07,.12,.19,1),relief=DGG.FLAT,
-                command=self._select_extra,extraArgs=[i],sortOrder=102)
+                command=self._select_extra_info,extraArgs=[i],sortOrder=102)
             self.extra_result_widgets.append(b)
 
     def _close_extra_dialog(self):
@@ -1635,6 +1649,125 @@ class SolarSystemViewer(ShowBase):
         self._close_extra_dialog()
         self._close_star_dialog()
 
+    def _select_and_inform(self, callback, args, kind, key):
+        callback(*args)
+        self._show_object_info(kind,key)
+
+    def _select_extra_info(self,index):
+        if self.speed_entry is not None:
+            return
+        if self.extras.targets[index].available:
+            self._select_extra(index)
+        else:
+            self._close_extra_dialog()
+        self._show_object_info("external-object",index)
+
+    def _show_object_info(self, kind, key):
+        panel = getattr(self,"object_info_panel",None)
+        if panel is None or key is None:
+            return
+        record = object_info(self,kind,key)
+        if record is not None:
+            panel.show((kind,key),record)
+
+    def _show_target_info(self):
+        panel = getattr(self,"object_info_panel",None)
+        if panel is None:
+            return
+        if panel.key is not None:
+            panel.close()
+            return
+        target = self.view.focus if self.flight is None else self.flight_target
+        if target in PHYSICAL_BODIES:
+            self._show_object_info("major",target)
+        elif target in NEBULAE:
+            self._show_object_info("nebula",target)
+        elif target == "minor-object":
+            self._show_object_info(target,self.minor_target_index)
+        elif target in ("catalog-star","model-star"):
+            self._show_object_info(target,self.stellar_target_index)
+        elif target == "external-object":
+            self._show_object_info(target,self.extra_target_index)
+
+    def _pick_window_object(self):
+        if self.galaxy_overview or self.details_open or self.speed_entry is not None or not self.mouseWatcherNode.hasMouse():
+            return
+        if any(getattr(self,name,None) is not None for name in
+               ("target_menu","contact_dialog","extra_dialog","star_dialog","moon_dialog","object_dialog")):
+            return
+        point = self.mouseWatcherNode.getMouse()
+        aspect = self.getAspectRatio()
+        if self.object_info_panel.contains(point.x*aspect,point.y):
+            return
+        if not self.cockpit_hidden and point.y < -1+.802*min(1.,aspect/1.6):
+            return
+        near, far = Point3(), Point3()
+        if not self.camLens.extrude(point,near,far):
+            return
+        ray = self.cam.getQuat(self.render).xform(far-near)
+        groups = []
+        major = list(self.visible_major)
+        groups.append(("major",major,[self.positions[k] for k in major],
+            [PHYSICAL_BODIES[k].radius_m.value for k in major],False))
+        minor = np.unique(np.concatenate((np.flatnonzero(self.minor_field.visible_points),
+            np.array(list(self.minor_field.detailed_indices),dtype=int))))
+        groups.append(("minor-object",minor,self.minor_positions_m[minor]+np.asarray(self.positions["sun"]),
+            self.minor_population.radius[minor],False))
+        for kind, field, visibility, radii in (
+            ("catalog-star",self.star_positions_m,self.galaxy_field.visible_catalog,self.star_catalog.radii_m),
+            ("model-star",self.galaxy_positions_m,self.galaxy_field.visible_model,self.galaxy_model.radii_m)):
+            ids = np.flatnonzero(visibility)
+            groups.append((kind,ids,field[ids],radii[ids],False))
+        ids = np.unique(np.concatenate((np.flatnonzero(self.extra_field.visible),
+            np.array(list(self.extra_field.resolved),dtype=int))))
+        for extended in (False,True):
+            subset = ids[np.isin(self.extras.mode[ids],("cluster","remnant","disk"))==extended]
+            groups.append(("external-object",subset,self.extra_positions_m[subset],self.extras.radius[subset],extended))
+        keys = [k for k in NEBULAE if not self.nebula_field.nodes[k].isHidden()]
+        groups.append(("nebula",keys,[NEBULAE[k].center_m for k in keys],[NEBULAE[k].radius_m for k in keys],True))
+        tolerance = np.deg2rad(self.camLens.getFov()[1])*7/max(1,self.win.getYSize())
+        result = pick_objects(tuple(ray),self.info_eye_world,groups,tolerance)
+        if result is not None:
+            self._show_object_info(*result)
+
+    def _update_object_info(self):
+        panel = self.object_info_panel
+        if panel.key is None:
+            return
+        panel.resize()
+        kind,key = panel.key
+        position, velocity = None,None
+        if kind == "major":
+            position = self.positions[key]
+            velocity = self.states[key].velocity_m_s
+        elif kind == "minor-object":
+            position = self.minor_positions_m[key]+np.asarray(self.positions["sun"])
+            velocity = self.minor_population.velocity_m_s(key,self.galaxy_epoch)+np.asarray(self.states["sun"].velocity_m_s)
+        elif kind == "catalog-star":
+            position = self.star_positions_m[key]
+            velocity = self.star_catalog.velocity_m_s[key]
+        elif kind == "model-star":
+            position = self.galaxy_positions_m[key]
+            velocity = self.galaxy_model.velocity_m_s(key,self.galaxy_epoch)
+        elif kind == "external-object" and self.extras.targets[key].available:
+            position = self.extra_positions_m[key]
+            velocity = self.extras.velocity_m_s(key,self.galaxy_epoch,self.star_catalog.velocity_m_s)
+        elif kind == "nebula":
+            position = NEBULAE[key].center_m
+        if position is None:
+            panel.live.setText("Information only | no navigation point")
+            return
+        offset = np.asarray(position)-self.info_eye_world
+        distance = float(np.linalg.norm(offset))
+        delay = distance/LIGHT_SPEED_M_S
+        light_time = f"{delay*1000:.3g} ms" if delay < 1. else duration_label(delay)
+        line = f"Model range: {distance_label(distance)} | light travel: {light_time}"
+        if self.flight is not None and not self.galaxy_overview and velocity is not None and self.sublight_clock.rate is not None:
+            ratio = doppler_ratio(self.flight.velocity_m_s,velocity,offset)
+            if ratio is not None:
+                line += f"\nSR Doppler f(obs)/f(emit): {ratio:.6g} (diagnostic)"
+        panel.live.setText(line)
+
     def _enter_flight(self) -> None:
         if self.flight is not None or not self.positions:
             return
@@ -1642,6 +1775,7 @@ class SolarSystemViewer(ShowBase):
         camera_offset = scale(self.view.camera_position, self.view.meters_per_unit)
         self.galaxy_overview = False
         self.flight = FlightState(add(self.positions[self.view.focus], camera_offset))
+        self.sublight_clock = SublightClock()
         self.relative_assist=False
         self.relative_reference=None
         self.flight.orient(scale(camera_offset, -1.0))
@@ -1993,6 +2127,8 @@ class SolarSystemViewer(ShowBase):
             self._close_star_dialog()
         elif self.speed_entry is not None:
             self._close_speed_entry()
+        elif getattr(self,"object_info_panel",None) is not None and self.object_info_panel.key is not None:
+            self.object_info_panel.close()
         elif self.reference_image is not None or self.reference_caption is not None:
             self._clear_reference()
         else:
@@ -2383,7 +2519,14 @@ class SolarSystemViewer(ShowBase):
                 if "s" in self.held:
                     self.zoom(5.5 ** dt)
             before = flight.position_m
+            was_auto = flight.autopilot
+            was_ftl = was_auto and flight.speed.light_speed_multiple >= 1.
             moved_m = self._advance_flight(sample.elapsed_seconds, positions, manual)
+            clock_velocity = flight.velocity_m_s
+            if was_auto and flight.arrived and sample.elapsed_seconds > 0:
+                clock_velocity = scale(subtract(flight.position_m,before),1./sample.elapsed_seconds)
+            self.sublight_clock.advance(sample.elapsed_seconds,clock_velocity,
+                fictional_segment=was_ftl and moved_m>0.)
             origin = flight.position_m
             if moved_m > 0.:
                 height = self.win.getYSize() if self.win is not None else 800
@@ -2422,6 +2565,7 @@ class SolarSystemViewer(ShowBase):
             self.camera.setPos(*camera)
             self.camera.lookAt(Point3(0,0,0), Vec3(*GALACTIC_EAST))
         eye_world = add(origin, scale(camera, meters_per_unit))
+        self.info_eye_world = np.asarray(eye_world)
         sun_distance_m = hypot(*subtract(eye_world, positions["sun"]))
         is_interstellar = sun_distance_m >= 1.6*LIGHT_YEAR_M
         self.title_text.setText("UNIVERSE  /  MILKY WAY" if self.galaxy_overview or is_interstellar
@@ -2630,12 +2774,14 @@ class SolarSystemViewer(ShowBase):
         else:
             self._flight_hud(sample, positions, moved_m)
         self.cockpit.update(sample,positions)
+        self._update_object_info()
         self.details_panel.setScale(min(1.,self.getAspectRatio()/1.42))
         if self.details_open and self.flight is not None:
             xyz=self.flight.position_m
             precision=max(abs(float(np.spacing(value))) for value in xyz)
             self.info.setText(self.info.getText()+f"\nModel ICRS/SSB X/Y/Z [m]: {xyz[0]:.10e} / {xyz[1]:.10e} / {xyz[2]:.10e}"
-                +f"\nCoordinate spacing: {precision:.3g} m (numeric resolution, not astrometric accuracy)")
+                +f"\nCoordinate spacing: {precision:.3g} m (numeric resolution, not astrometric accuracy)"
+                +f"\nSR clock: {self.sublight_clock.proper_seconds:.2f} s sublight only; excluded: {self.sublight_clock.excluded_seconds:.2f} s")
         return task.cont
 
 

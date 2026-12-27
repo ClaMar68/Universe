@@ -81,10 +81,25 @@ def test_natural_window_pixels_inside_nebula_and_near_named_comets():
         viewer._search_extra("Proxima Centauri b")
         assert "1 results" in viewer.extra_dialog_status.getText()
         index=viewer.extras.matches("Proxima Centauri b")[0]
-        viewer._select_extra(index)
+        viewer._select_extra_info(index)
+        assert viewer.object_info_panel.key==("external-object",index)
+        assert "OBSERVED" in viewer.object_info_panel.body.getText()
+        viewer._update_object_info()
+        assert "light travel" in viewer.object_info_panel.live.getText()
+        viewer.object_info_panel.close()
         assert viewer.flight_target=="external-object"
         assert viewer._target_name()=="Proxima Cen b"
         assert viewer.extra_dialog is None
+        old_route=(viewer.flight_target,viewer.extra_target_index,viewer.flight.position_m)
+        viewer._open_extra_dialog()
+        viewer._search_extra("Planet Nine")
+        viewer._select_extra_info(viewer.extras.matches("Planet Nine")[0])
+        viewer._update_object_info()
+        assert "HYPOTHESIS" in viewer.object_info_panel.body.getText()
+        assert "no navigation point" in viewer.object_info_panel.live.getText()
+        assert old_route==(viewer.flight_target,viewer.extra_target_index,viewer.flight.position_m)
+        viewer._escape()
+        assert viewer.object_info_panel.key is None
 
         def place_extra(name,offset_direction=None,factor=None):
             index=viewer.extras.matches(name)[0]

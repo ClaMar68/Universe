@@ -733,3 +733,41 @@ the previous explicit numerical limit of 1e12 c. Speeds above Warp 30 are
 marked **Extended**, not falsely labeled Warp 30; the slider remains
 at its upper endpoint until a normal stage is selected. All six-axis
 manual, drift, relative, cruise and autopilot controls remain unchanged.
+
+## Optical V12: scientific object information and local relativity
+
+Click an optically visible object in the window to inspect it without changing
+the flight destination. A click on a catalogue choice still selects the
+destination where navigation is available and also opens its information card.
+Shift+I (or Object info on the sensor panel) opens/closes information for the
+current destination; Esc or Close dismisses the card. Sensor-only contacts can
+be inspected through Contacts, even when they are invisible in natural light.
+Window only hides the card. Information contains the provenance, physical or
+model parameters and available sources; statistical stars and minor-body samples
+are explicitly distinguished from observed objects.
+
+V lists two observed quasars, 3C 273 and 3C 48, and the Planet Nine hypothesis.
+Their information-only entries never enter the radar, optical geometry or
+autopilot. For quasars, the observed sky coordinates and redshift do not
+establish an exact present-day 3D position in the static local ICRS/SSB model.
+For Planet Nine, the published inferred orbital region is retained without
+inventing an object position. Other theoretical phenomena with no specific
+observationally motivated region are not added as destinations.
+
+- [NASA Hubble 3C 273](https://science.nasa.gov/asset/hubble/quasar-3c-273-2/)
+- [SIMBAD 3C 273](https://simbad.cds.unistra.fr/simbad/sim-id?Ident=3C+273)
+- [SIMBAD 3C 48](https://simbad.cds.unistra.fr/simbad/sim-basic?Ident=3C+48)
+- [Brown & Batygin 2021, The orbit of Planet Nine](https://arxiv.org/abs/2108.09868)
+- [NASA hypothetical Planet X](https://science.nasa.gov/solar-system/planet-x/)
+
+The sensor panel adds a special-relativistic sublight clock. For actual
+frame-average ship speed v less than c it integrates dt sqrt(1-v²/c²);
+fictional FTL motion and intervals classified as FTL are excluded, not assigned
+imaginary proper time. This is a sampled flat-spacetime diagnostic, not an
+onboard clock prediction for a complete FTL journey. The clock does not
+advance in orbit-camera mode and starts a new sample when a new free flight is entered. The information card reports model range and
+Euclidean light travel time, and, for moving bodies with modeled velocities,
+the SR frequency ratio including transverse effects. The ratio is diagnostic
+only: images are not retarded or Doppler-shifted, and gravitational time
+dilation, lensing, cosmological expansion and relativistic flight dynamics are
+not yet simulated. See [Einstein Online: Doppler effect](https://www.einstein-online.info/en/spotlight/doppler/).
