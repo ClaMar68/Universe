@@ -89,9 +89,9 @@ class TextureTests(TestCase):
         self.assertFalse(np.array_equal(first, procedural_surface("saturn", 128, 64)))
 
     def test_observation_types_are_kept_separate(self):
-        for body in ("earth", "moon", "mercury", "mars", "jupiter", "pluto"):
+        for body in ("earth", "moon", "mercury", "mars", "jupiter", "pluto", "saturn"):
             self.assertEqual(asset_source(body).kind, "map")
-        for body in ("venus", "saturn", "uranus", "neptune"):
+        for body in ("venus", "uranus", "neptune"):
             self.assertIsNone(asset_source(body))
             self.assertEqual(asset_source(body, "photo").kind, "photo")
         self.assertEqual(asset_source("venus", "radar").kind, "radar")
@@ -137,7 +137,7 @@ class PandaGeometryTests(TestCase):
         from universe.rendering.geometry import ring_node
 
         ring = ring_node("test", 32)
-        self.assertEqual(ring.getGeom(0).getPrimitive(0).getNumPrimitives(), 32 * 2 * 3)
+        self.assertEqual(ring.getGeom(0).getPrimitive(0).getNumPrimitives(), 32 * 2)
 
     def test_panda_quaternion_and_body_texture(self):
         from panda3d.core import Mat3, Quat, Vec3
@@ -203,3 +203,4 @@ class FlightProjectionTests(TestCase):
         self.assertEqual(levels[1], 0)
         self.assertGreater(levels[2], 0)
         self.assertGreater(levels[3], levels[2])
+

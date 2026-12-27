@@ -42,16 +42,12 @@ def sphere_node(name: str, segments: int = 64, rings: int = 32) -> GeomNode:
     return node
 
 
-def ring_node(name: str, segments: int = 128) -> GeomNode:
+def ring_node(name: str, segments: int = 256) -> GeomNode:
     data = GeomVertexData(name, GeomVertexFormat.getV3c4(), Geom.UHStatic)
     vertices = GeomVertexWriter(data, "vertex")
     colors = GeomVertexWriter(data, "color")
     triangles = GeomTriangles(Geom.UHStatic)
-    bands = (
-        (1.28, 1.51, (0.46, 0.41, 0.32, 0.40)),
-        (1.51, 1.95, (0.79, 0.71, 0.57, 0.78)),
-        (2.03, 2.34, (0.66, 0.60, 0.48, 0.53)),
-    )
+    bands = ((66970/60268, 140230/60268, (1., 1., 1., 1.)),)
     index = 0
     for inner, outer, color in bands:
         for step in range(segments + 1):

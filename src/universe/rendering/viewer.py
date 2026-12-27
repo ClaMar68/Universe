@@ -38,7 +38,8 @@ from universe.rendering.minor_field import MinorField, irregular_node
 from universe.rendering.nebula_field import NebulaField
 from universe.rendering.galaxy_field import GalaxyField, StarPoints, apparent_magnitude, model_absolute_magnitude
 from universe.rendering.optics import (EXPOSURE_MODES, EYE_MAGNITUDE, MAJOR_ALBEDO, EyeAdaptation,
-    display_brightness, reflected_magnitude, solar_irradiance_relative, field_illuminance)
+    display_brightness, reflected_magnitude, solar_irradiance_relative, field_illuminance,
+    resolved_surface_peak, metered_surface_gain)
 from universe.rendering.procedural import procedural_surface
 from universe.rendering.scene_math import ViewState, local_direction, disk_resolvable, pixel_radius_ratio, projected_sphere, relative_units, unit_direction
 from universe.rendering.texture_catalog import (
@@ -127,6 +128,26 @@ void main() {
 }
 """
 
+RING_PROFILE_GLSL = """
+float ring_depth(float r) {
+    if (r >= 66970.0 && r < 74510.0) return 0.035;
+    if (r >= 74510.0 && r < 92000.0) return 0.19;
+    if (r >= 92000.0 && r < 117580.0) return 1.8;
+    if (r >= 117580.0 && r < 122170.0) return 0.035;
+    if (r >= 122170.0 && r < 136780.0) {
+        if (abs(r-133590.0)<162.5 || abs(r-136530.0)<21.0) return 0.0;
+        return 0.68;
+    }
+    if (r >= 140180.0 && r <= 140230.0) return 0.28;
+    return 0.0;
+}
+vec3 display_surface(vec3 radiance, float gain) {
+    vec3 signal = max(radiance*gain, vec3(0.0));
+    return pow(signal/(vec3(1.0)+signal), vec3(1.0/2.2));
+}
+"""
+
+
 FRAGMENT_SHADER = """
 #version 130
 uniform sampler2D p3d_Texture0;
@@ -136,19 +157,36 @@ uniform float emissive;
 uniform float longitude_offset;
 uniform float illumination;
 uniform float exposure_gain;
+uniform vec3 surface_axes;
+uniform float saturn_body;
 in vec3 local_normal;
 in vec3 view_normal;
 in vec3 view_position;
 in vec2 uv;
 out vec4 fragColor;
+""" + RING_PROFILE_GLSL + """
 void main() {
-    float daylight = max(dot(normalize(local_normal), normalize(sunlight)), 0.0);
+    vec3 light = normalize(sunlight);
+    float daylight = max(dot(normalize(local_normal/surface_axes), light), 0.0);
+    if (saturn_body > 0.5 && abs(light.z)>0.00001) {
+        vec3 p = normalize(local_normal)*surface_axes;
+        float t = -p.z/light.z;
+        if (t>0.0) {
+            float r = length((p+t*light).xy)*60268.0;
+            daylight *= exp(-ring_depth(r)/max(abs(light.z), 0.025));
+        }
+    }
     float lighting = daylight * illumination;
     float rim = pow(1.0 - max(dot(normalize(view_normal), normalize(-view_position)), 0.0), 3.0);
-    vec3 texel = texture(p3d_Texture0, uv + vec2(longitude_offset, 0.0)).rgb;
+    vec2 surface_uv = uv;
+    if (saturn_body > 0.5) {
+        vec3 p = normalize(local_normal)*surface_axes;
+        surface_uv.y = atan(p.z, length(p.xy))/3.14159265359 + 0.5;
+    }
+    vec3 texel = texture(p3d_Texture0, surface_uv + vec2(longitude_offset, 0.0)).rgb;
     vec3 linear_surface = pow(texel, vec3(2.2)) * lighting;
     linear_surface += atmosphere * rim * daylight * illumination;
-    vec3 mapped = pow(vec3(1.0) - exp(-linear_surface * exposure_gain), vec3(1.0/2.2));
+    vec3 mapped = display_surface(linear_surface, exposure_gain);
     vec3 star_surface = mix(texel, vec3(1.0), 0.7);
     fragColor = vec4(mix(mapped, star_surface, emissive), 1.0);
 }
@@ -159,13 +197,16 @@ def ring_shader() -> Shader:
     return Shader.make(Shader.SL_GLSL, """
 #version 130
 uniform mat4 p3d_ModelViewProjectionMatrix;
+uniform mat4 p3d_ModelViewMatrix;
+uniform mat3 p3d_NormalMatrix;
 in vec4 p3d_Vertex;
-in vec4 p3d_Color;
 out vec3 local_position;
-out vec4 ring_color;
+out vec3 view_position;
+out vec3 plane_normal;
 void main() {
     local_position = p3d_Vertex.xyz;
-    ring_color = p3d_Color;
+    view_position = (p3d_ModelViewMatrix*p3d_Vertex).xyz;
+    plane_normal = p3d_NormalMatrix*vec3(0.0,0.0,1.0);
     gl_Position = p3d_ModelViewProjectionMatrix*p3d_Vertex;
 }
 """, """
@@ -173,18 +214,33 @@ void main() {
 uniform vec3 sunlight;
 uniform float illumination;
 uniform float exposure_gain;
+uniform vec3 surface_axes;
 in vec3 local_position;
-in vec4 ring_color;
+in vec3 view_position;
+in vec3 plane_normal;
 out vec4 fragColor;
+""" + RING_PROFILE_GLSL + """
 void main() {
+    float r = length(local_position.xy)*60268.0;
+    float depth = ring_depth(r);
+    if (depth<=0.0) discard;
+    float width = max(fwidth(r), 1.0);
+    float wave = 0.17*sin(r*0.003)*exp(-width*0.003)
+               + 0.12*sin(r*0.019+1.4)*exp(-width*0.019)
+               + 0.07*sin(r*0.072)*exp(-width*0.072);
+    depth *= 1.0+wave;
     vec3 light = normalize(sunlight);
-    float t = -dot(local_position, light);
-    vec3 nearest = local_position + max(0.0,t)*light;
+    vec3 sphere_light = normalize(light/surface_axes);
+    float t = -dot(local_position,sphere_light);
+    vec3 nearest = local_position+max(0.0,t)*sphere_light;
     float shadow = (t>0.0 && dot(nearest,nearest)<1.0) ? 0.0 : 1.0;
-    float lighting = abs(light.z) * illumination * shadow;
-    vec3 linear_color = pow(ring_color.rgb,vec3(2.2))*lighting;
-    vec3 mapped = pow(vec3(1.0)-exp(-linear_color*exposure_gain),vec3(1.0/2.2));
-    fragColor = vec4(mapped,ring_color.a);
+    float view_angle = max(abs(dot(normalize(plane_normal),normalize(-view_position))),0.035);
+    float alpha = 1.0-exp(-depth/view_angle);
+    float incidence = abs(light.z);
+    float lighting = incidence*illumination*shadow;
+    vec3 ice = mix(vec3(0.55,0.49,0.41),vec3(0.83,0.79,0.70),clamp(depth,0.0,1.0));
+    ice *= 1.0+wave*0.45;
+    fragColor = vec4(display_surface(pow(ice,vec3(2.2))*lighting,exposure_gain),alpha);
 }
 """)
 
@@ -238,12 +294,14 @@ def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
 
 class SolarSystemViewer(ShowBase):
     def __init__(self) -> None:
-        loadPrcFileData("", "window-title Universe Simulator | Optical v7 - Natural Window\nwin-size 1280 800\nshow-frame-rate-meter false")
+        loadPrcFileData("", "window-title Universe Simulator | Optical v8 - Natural Window\nwin-size 1280 800\nshow-frame-rate-meter false")
         super().__init__()
         self.disableMouse()
         self.setBackgroundColor(0, 0, 0, 1)
         self.render.setShaderInput("illumination", 1.0)
         self.render.setShaderInput("exposure_gain", 1800.0)
+        self.render.setShaderInput("surface_axes", Vec3(1,1,1))
+        self.render.setShaderInput("saturn_body", 0.0)
         self.camLens.setFov(55)
         self.camLens.setNearFar(0.025, 100000)
         self.view = ViewState()
@@ -318,7 +376,7 @@ class SolarSystemViewer(ShowBase):
             properties = WindowProperties()
             properties.setForeground(True)
             self.win.requestProperties(properties)
-        print(f"Universe Simulator ready | Optical v7 - Natural Window | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
+        print(f"Universe Simulator ready | Optical v8 - Natural Window | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
         if self.star_catalog.hyg_error:
             print(f"HYG catalogue unavailable: {self.star_catalog.hyg_error}", flush=True)
 
@@ -337,6 +395,9 @@ class SolarSystemViewer(ShowBase):
             body.setShaderInput("atmosphere", Vec3(*physical.atmosphere_color))
             body.setShaderInput("emissive", float(key == "sun"))
             body.setShaderInput("longitude_offset", offset)
+            if key == "saturn":
+                body.setShaderInput("surface_axes", Vec3(1,1,54364/60268))
+                body.setShaderInput("saturn_body", 1.0)
             self.bodies[key] = body
             self.surface_sources[key] = description
             marker = marker_mesh.copyTo(self.render)
@@ -358,6 +419,7 @@ class SolarSystemViewer(ShowBase):
         self.rings.setTransparency(TransparencyAttrib.MAlpha)
         self.rings.setTextureOff()
         self.rings.setTwoSided(True)
+        self.rings.setDepthWrite(False)
 
         self.minor_field = MinorField(
             self.render, self.minor_population, shader,
@@ -1944,8 +2006,11 @@ class SolarSystemViewer(ShowBase):
         height = self.win.getYSize() if self.win is not None else 800
         min_ratio = pixel_radius_ratio(1.0, self.camLens.getFov()[1], height)
         magnitude_limit = EXPOSURE_MODES[self.exposure_index][1]
+        requested_gain = 1800. if self.exposure_index == 0 else (3000. if self.exposure_index == 1 else 12000.)
+        scene_peak = 0.
         if not self.galaxy_overview:
             forward = tuple(self.camera.getQuat(self.render).getForward())
+            half_fov = max(self.camLens.getFov())/2.
             solar_offset = np.asarray(positions["sun"]) - np.asarray(eye_world)
             solar_mag = apparent_magnitude(4.83, sun_distance_m)
             glare = field_illuminance(np.array([solar_offset]), np.array([solar_mag]),
@@ -1961,7 +2026,11 @@ class SolarSystemViewer(ShowBase):
                 if key == "sun":
                     continue
                 offset = subtract(position, eye_world)
-                mag = reflected_magnitude(PHYSICAL_BODIES[key].radius_m.value,
+                toward_sun = subtract(positions["sun"], position)
+                radius_m = PHYSICAL_BODIES[key].radius_m.value
+                scene_peak = max(scene_peak, resolved_surface_peak(
+                    offset, radius_m, toward_sun, forward, half_fov))
+                mag = reflected_magnitude(radius_m,
                                           MAJOR_ALBEDO.get(key, .12),
                                           subtract(position, positions["sun"]), offset)
                 if mag < -1.:
@@ -1970,15 +2039,21 @@ class SolarSystemViewer(ShowBase):
             eye_limit = self.eye_adaptation.update(glare, sample.elapsed_seconds)
             if self.exposure_index == 0:
                 magnitude_limit = eye_limit
-                self.render.setShaderInput("exposure_gain", self.eye_adaptation.surface_gain)
-            else:
-                self.render.setShaderInput("exposure_gain", 3000. if self.exposure_index == 1 else 12000.)
+                requested_gain = self.eye_adaptation.surface_gain
         self.nebula_field.update(eye_world, camera, meters_per_unit, magnitude_limit, self.galaxy_overview)
         self.minor_field.update(
             self.minor_positions_m, positions["sun"], origin, meters_per_unit, camera,
             orientation_days, self.minor_visible and not is_interstellar and not self.galaxy_overview,
             min_ratio, self.minor_target_index, magnitude_limit,
         )
+        if not self.galaxy_overview and not is_interstellar:
+            for index in self.minor_field.detailed_indices:
+                position = self.minor_positions_m[index]
+                offset = position + np.asarray(positions["sun"]) - np.asarray(eye_world)
+                scene_peak = max(scene_peak, resolved_surface_peak(
+                    offset, float(self.minor_population.radius[index]), -position, forward, half_fov,
+                    reflectance=.25))
+        self.render.setShaderInput("exposure_gain", metered_surface_gain(requested_gain, scene_peak))
         self.galaxy_field.update(self.star_positions_m, self.galaxy_positions_m,
                                  origin, meters_per_unit, camera, self.galaxy_overview,
                                  self.galaxy_visible, self.flight_target, self.stellar_target_index, min_ratio, magnitude_limit)
@@ -2044,7 +2119,7 @@ class SolarSystemViewer(ShowBase):
             marker.hide()
             label.hide()
             projected_center, projected_radius, ratio = projected_sphere(center, camera, radius)
-            extent = radius*2.34 if key == "saturn" else radius
+            extent = radius*(140230/58232) if key == "saturn" else radius
             if not disk_resolvable(extent, camera_distance, min_ratio):
                 body.hide()
                 if key == "sun" and self.galaxy_field.show_unresolved_sun(center, camera,
@@ -2066,7 +2141,11 @@ class SolarSystemViewer(ShowBase):
             if ratio < .035:
                 self._project_label(label, projected_center)
             body.setPos(*projected_center)
-            body.setScale(projected_radius)
+            if key == "saturn":
+                body.setScale(projected_radius*60268/58232, projected_radius*60268/58232,
+                              projected_radius*54364/58232)
+            else:
+                body.setScale(projected_radius)
             basis = physical.rotation.basis(orientation_days)
             rotation = Quat()
             rotation.setFromMatrix(Mat3(*(value for axis in basis for value in axis)))

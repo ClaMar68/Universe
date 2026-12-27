@@ -43,6 +43,30 @@ def solar_irradiance_relative(distance_m):
     return np.minimum(1.e6, (ASTRONOMICAL_UNIT_M / np.maximum(distance_m, 1.))**2)
 
 
+def resolved_surface_peak(offset, radius_m, toward_sun, forward, half_fov_deg, reflectance=1.0):
+    distance = float(np.linalg.norm(offset))
+    if distance <= 0. or radius_m <= 0.:
+        return 0.
+    ratio = min(1., radius_m/distance)
+    if ratio <= .001:
+        return 0.
+    direction = np.asarray(offset)/distance
+    if np.dot(direction, forward) < np.cos(np.deg2rad(half_fov_deg + 5.) + np.arcsin(ratio)):
+        return 0.
+    sun_distance = float(np.linalg.norm(toward_sun))
+    if sun_distance <= 0.:
+        return 0.
+    phase_cosine = float(np.clip(-np.dot(direction, toward_sun)/sun_distance, -1., 1.))
+    incidence = 1. if phase_cosine >= 0. else np.sqrt(max(0., 1.-phase_cosine**2))
+    weight = float(np.clip((ratio-.001)/.004, 0., 1.))
+    weight = weight*weight*(3.-2.*weight)
+    return float(solar_irradiance_relative(sun_distance))*incidence*reflectance*weight
+
+
+def metered_surface_gain(requested_gain, scene_peak):
+    return min(requested_gain, 1.8/max(scene_peak, 1.e-12))
+
+
 def illuminance_lux_from_magnitude(magnitude):
     return 2.54e-6 * 10. ** np.clip(-.4*np.asarray(magnitude), -100., 100.)
 

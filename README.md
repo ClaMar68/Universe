@@ -257,7 +257,7 @@ and ESA/Hubble, run this from the project directory before starting the viewer:
 | Earth | NASA Blue Marble | Global mosaic |
 | Mars | Viking/USGS map | Global mosaic |
 | Jupiter | Hubble OPAL 2015 cloud map | Global mosaic |
-| Saturn | Illustrative clouds/rings | Hubble OPAL 2023 photo |
+| Saturn | Cassini ISS 2011 color map with reconstructed gaps; modeled ring profile | Hubble OPAL 2023 photo |
 | Uranus | Illustrative clouds | Hubble OPAL 2021 photo |
 | Neptune | Illustrative clouds | Hubble OPAL 2021 photo |
 | Earth’s Moon | NASA LRO color map | Global mosaic |
@@ -490,3 +490,43 @@ body. The straight relative segment is a numerical approximation to
 motion over a frame. At high fictional FTL speed encounters can be shorter
 than a frame. They are logged rather than rendered at false sizes or
 artificially held in view.
+
+
+## Optical V8: surface detail and highlight protection
+
+A resolved illuminated body in the viewing direction meters the common
+surface exposure, in all three optical modes. A gradual angular-size
+weight prevents unresolved distant objects from unnecessarily reducing
+the gain. Illumination and phase still depend on the scene geometry and
+inverse-square solar irradiance. A highlight-compressing display curve
+keeps surface detail instead of clipping it to white. Unresolved star
+visibility, nebular rendering, navigation and sensor contact logic remain
+independent. Display exposure is an approximation, not a calibrated
+photometric or human-vision instrument.
+
+The package includes the original 2048 × 1024 NASA LRO CGI Moon Kit
+color map, so the Moon's maria and crater markings do not depend on a
+separate texture download. It is an image map, not a terrain/elevation
+mesh. Source: https://science.nasa.gov/svs/cgi-moon-kit/
+
+Saturn uses a 2011 Cassini ISS RGB global-map browse product from NASA's
+Planetary Data System (Li, West, Jiang, Knowles, 2023,
+https://doi.org/10.17189/rkkb-6y30). The color map was cropped to its
+872 × 437 plot interior (x=206:1078, y=175:612 in the browse PNG).
+Missing black rows (77 of 437) were interpolated from neighboring
+observed rows; at the poles the nearest observed rows were extended.
+The resulting map was resized to 872 × 436. This is a reconstructed
+historical cloud texture, not an observation of Saturn at today's UTC.
+The original browse URL and attribution are in the asset metadata.
+
+Saturn's equatorial and polar radii (60,268 and 54,364 km) match the
+PDS map label; the radius used for navigation remains its mean radius.
+The ring mesh is scaled from physical ring radii, with D, C, B, A and F
+rings, the Cassini Division, Encke and Keeler gaps. The radial brightness
+and optical-depth variation, ring shadows and ring-particle scattering
+are approximate, not a measured high-resolution photometric ring map.
+Source: https://science.nasa.gov/saturn/rings/
+
+The optional EGL pixel regression now checks that close sunlit Moon and
+Saturn disks remain visible, textured and below clipping in every
+exposure mode, in addition to the prior Orion/comet/radar regressions.

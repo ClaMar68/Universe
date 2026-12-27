@@ -19,6 +19,7 @@ class TextureSource:
     credit: str
     kind: str = "map"
     longitude_offset: float = 0.0
+    bundled_only: bool = False
 
 
 TEXTURE_SOURCES = (
@@ -73,6 +74,14 @@ TEXTURE_SOURCES = (
                    "https://science.nasa.gov/image-detail/venus-single/"),
         "NASA/JPL-Caltech",
         kind="photo",
+    ),
+    TextureSource(
+        "saturn", "saturn-cassini-2011.jpg",
+        "https://atmos.nmsu.edu/PDS/data/PDS4/co_iss_global-maps/browse/Browse_Cassini_ISS_RGB_Saturn_global_color_map_original.png",
+        Provenance("Cassini ISS 2011 / reconstructed missing latitude bands", DataQuality.INFERRED,
+                   "https://doi.org/10.17189/rkkb-6y30"),
+        "NASA/JPL/Space Science Institute; Li, West, Jiang, Knowles (2023), Cassini ISS Saturn global maps; cropped browse map, missing rows interpolated",
+        longitude_offset=0.5, bundled_only=True,
     ),
     TextureSource(
         "saturn", "saturn-hubble-photo.jpg",
@@ -252,11 +261,16 @@ def download_textures() -> int:
         target = target_dir / source.filename
         bundled = asset_path(source)
         if bundled != target and recorded_source(source, bundled):
-            print(f"{source.body} ({source.kind}): bundled original ({bundled}) | {source.credit}")
+            print(f"{source.body} ({source.kind}): bundled asset ({bundled}) | {source.credit}")
             continue
         if valid_texture(target, photo=source.kind == "photo"):
             status = "source recorded" if recorded_source(source, target) else "local image; source unverified"
             print(f"{source.body} ({source.kind}): already present ({target}) | {status}")
+            continue
+
+        if source.bundled_only:
+            failed += 1
+            print(f"{source.body}: bundled derived map unavailable; reinstall the package")
             continue
 
         tmp = None

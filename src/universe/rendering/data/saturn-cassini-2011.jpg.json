@@ -1,0 +1,7 @@
+{
+  "url": "https://atmos.nmsu.edu/PDS/data/PDS4/co_iss_global-maps/browse/Browse_Cassini_ISS_RGB_Saturn_global_color_map_original.png",
+  "sha256": "ff7fdb5d644a407b1c40a8ad7a81c549e066e49159500b4e2beb06369b859795",
+  "credit": "NASA/JPL/Space Science Institute; Li, West, Jiang, Knowles (2023), Cassini ISS Saturn global maps; cropped browse map, missing rows interpolated",
+  "kind": "map",
+  "reference": "https://doi.org/10.17189/rkkb-6y30"
+}

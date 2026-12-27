@@ -1,3 +1,4 @@
+import pytest
 import numpy as np
 from universe.astronomy.comet_ephemerides import interpolate_position, load_ephemerides
 from universe.astronomy.known_comets import KNOWN_COMETS, J2000, comet_from_sbdb
@@ -120,3 +121,32 @@ def test_surface_exposure_increases_in_darkness_without_artificial_night_light()
     assert dark >= 1000
     eye.update(100000.,2.)
     assert eye.surface_gain < dark*.02
+
+
+def test_surface_meter_preserves_resolved_bodies_and_distant_dark_scene():
+    from universe.rendering.optics import resolved_surface_peak, metered_surface_gain
+    from universe.navigation.travel import ASTRONOMICAL_UNIT_M
+    radius = 1737400.
+    offset = np.array([4.2*radius,0.,0.])
+    sun = np.array([-ASTRONOMICAL_UNIT_M,0.,0.])
+    forward = (1.,0.,0.)
+    peak = resolved_surface_peak(offset,radius,sun,forward,30.)
+    assert peak == pytest.approx(1.)
+    assert metered_surface_gain(12000.,peak) == pytest.approx(1.8)
+    assert resolved_surface_peak(offset,radius,-sun,forward,30.) == 0.
+    assert resolved_surface_peak(offset,radius,sun,(-1.,0.,0.),30.) == 0.
+    assert resolved_surface_peak(offset*10000,radius,sun,forward,30.) == 0.
+    assert metered_surface_gain(1800.,0.) == 1800.
+    outer_peak = resolved_surface_peak(offset,radius,sun*10,forward,30.)
+    assert metered_surface_gain(1800.,outer_peak) == pytest.approx(180.)
+
+
+def test_bundled_lunar_and_saturn_maps_have_traceable_provenance(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for key in ("moon","saturn"):
+        src = asset_source(key)
+        path = asset_path(src)
+        assert valid_texture(path)
+        assert recorded_source(src,path)
+    assert asset_source("saturn").bundled_only
+    assert asset_source("saturn").provenance.quality.value == "inferred"

@@ -53,6 +53,30 @@ def test_natural_window_pixels_inside_nebula_and_near_named_comets():
             viewer.eye_adaptation = EyeAdaptation()
             assert np.percentile(sample(),75)>10
             assert index in viewer.minor_field.detailed_indices
+        from universe.astronomy.physical import PHYSICAL_BODIES
+        for key in ("moon","saturn"):
+            position = np.asarray(viewer.positions[key])
+            toward_sun = np.asarray(viewer.positions["sun"])-position
+            toward_sun /= np.linalg.norm(toward_sun)
+            radius = PHYSICAL_BODIES[key].radius_m.value
+            offset = toward_sun*4.2*radius
+            viewer.flight = FlightState(tuple(position+offset))
+            viewer.flight.orient(tuple(-offset))
+            viewer.flight.arrived = True
+            viewer.flight.holding_offset = tuple(offset)
+            viewer.flight_target = key
+            viewer.eye_adaptation = EyeAdaptation()
+            for exposure in range(3):
+                viewer.exposure_index = exposure
+                values = sample()
+                assert np.median(values) > 25, (key, exposure, np.median(values))
+                assert np.percentile(values,95) < 245, (key, exposure, np.percentile(values,95))
+                assert np.percentile(values,95)-np.percentile(values,5) > 5, (key, exposure)
+            if os.getenv("UNIVERSE_RENDER_CAPTURE"):
+                shot = PNMImage()
+                assert viewer.win.getScreenshot(shot)
+                shot.write(os.path.join(os.getenv("UNIVERSE_RENDER_CAPTURE"),f"{key}-v8.png"))
+        viewer.exposure_index = 0
         from universe.navigation.travel import LIGHT_YEAR_M
         viewer.flight = FlightState(tuple(ORION.center_m*109.9/1300))
         viewer.flight_target = ORION.key
