@@ -630,3 +630,64 @@ A near-cluster HUD records the modeled membership, light-point count within
 a conservative forward sight cone, and distance to the nearest modeled
 member. No artificial translucent cluster billboard or enlarged stars
 are added.
+
+## Optical V10: flight deck and manual rendezvous
+
+The default cockpit has three restrained instrument groups beneath the
+unobstructed forward view: navigation, flight controls and sensors.
+The previous detailed HUD is available through **Details / keys**
+(Shift+D). It includes UTC, model ICRS/SSB coordinates and floating-point
+coordinate spacing, not a claim of absolute positional accuracy.
+Shift+H hides the entire cockpit, sensor overlays and object labels
+without altering the ship's motion. Z still controls the optical exposure.
+
+| Control | Function |
+| --- | --- |
+| MANUAL / F | Enter free flight (F also switches between orbit view and flight) |
+| Arrows | Yaw and pitch |
+| Insert / Delete | Roll |
+| W/S, A/D, Q/E | Forward/backward, lateral, vertical translation |
+| Shift+F | Fine attitude control (3 degrees/s instead of 75) |
+| Shift+C / DRIFT | Inertial model: releasing thrust leaves the velocity vector unchanged, including while turning |
+| Shift+M / REL | Target-relative assisted translation; match the chosen object's modeled displacement without automatic pointing or approach |
+| C | Previous heading-following cruise mode |
+| B | Set speed in multiples of c, km/s or m/s; includes high-speed presets |
+| PgUp / PgDn / wheel | Speed steps, down to 0.02998 m/s |
+| Space | Immediate simulated stop, including disabling relative assist |
+| G | Existing destination autopilot |
+| Shift+T | Destination chooser (including existing star, moon, object, nebula and region menus) |
+| Shift+N | Closest small-body contacts within the selected radar range, with bearing and elevation |
+| N | Nearest modeled small body in the selected region |
+| Enter | Acquire the small-body contact closest to the sightline within a 4-degree cone and sensor range |
+| R / Shift+R | Radar/map / range selection (now includes 100 km and 1 km) |
+| X / Z / L | Sensor overlay / optical exposure / labels |
+| Shift+G | Existing sunlit inspection autopilot |
+| Shift+H / Shift+D | Hide/show instruments / detailed information |
+
+To manually rendezvous, fly to a belt region, stop, select a contact,
+use AZ/EL to align the nose, and enable REL if desired. Set an appropriate
+relative speed (for example 25 m/s for a close approach) and manually
+translate with the movement keys. Object selection does not automatically
+aim the ship or engage autopilot. The bearing and elevation use the
+ship's rotated coordinate frame and the radial/lateral relative velocities
+are estimated from the modeled object motion. The contact list is a
+snapshot; every selected object's position continues to evolve.
+
+The assisted mode intentionally uses direct commanded translation; REL
+idealizes target velocity matching by applying the modeled reference
+displacement. The optional drift mode keeps a separate velocity vector
+and uses the selected speed to scale thrust (a four-second ramp from rest
+to the selected speed, bounded by the current/selected speed). It is not
+a mass, fuel, gravitational, relativistic, or structural-load model.
+The stop button is an immediate simulator brake, not a claim about a
+physical spacecraft. FTL remains fictional. A 3D radar contact is not
+necessarily visible to the naked eye. No new astronomical objects or
+artificial nearby fly-bys are added by the cockpit.
+
+The functional separation of display groups and independent attitude and
+translation controls is informed by the public
+[NASA Orion crew systems description](https://www.nasa.gov/reference/crew-systems/).
+The visual interface is an original design, not a copy of Orion or a
+fictional franchise cockpit.
+
+[Actual rendered flight-deck preview (Saturn, instrument exposure)](docs/optical-v10-flight-deck.png)

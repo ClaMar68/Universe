@@ -176,6 +176,60 @@ def test_natural_window_pixels_inside_nebula_and_near_named_comets():
             sample()
             assert index in viewer.extra_field.resolved, name
         viewer.exposure_index = 0
+        index = 0
+        center = np.asarray(viewer.positions["sun"]) + viewer.minor_positions_m[index]
+        outward = center/np.linalg.norm(center)
+        radius = float(viewer.minor_population.radius[index])
+        viewer.flight=FlightState(tuple(center-outward*max(30.*radius,10000.)))
+        viewer.flight.orient(tuple(outward))
+        viewer.radar_range_index=5
+        viewer._open_contacts()
+        assert viewer.contact_dialog is not None
+        viewer._choose_contact(index)
+        assert viewer.minor_target_index==index and not viewer.flight.autopilot
+        assert viewer.contact_dialog is None
+        assert np.dot(viewer.flight.direction,outward)>.999
+        viewer._toggle_relative()
+        viewer.flight.set_speed(25./299792458.)
+        viewer._advance_flight(1.,viewer.positions,(0.,0.,0.))
+        previous=viewer.flight.position_m
+        viewer.minor_positions_m[index]+=np.array([100.,200.,300.])
+        viewer._advance_flight(1.,viewer.positions,viewer.flight.manual_direction(1.,0.,0.))
+        np.testing.assert_allclose(np.asarray(viewer.flight.position_m)-previous,np.array([100.,200.,300.])+25.*outward,atol=.01)
+        assert not viewer.flight.autopilot
+        viewer._stop_flight()
+        assert not viewer.relative_assist
+        viewer.sensor_enabled=True
+        viewer.view.labels=True
+        viewer._toggle_cockpit()
+        sample()
+        assert viewer.cockpit.root.isHidden()
+        assert viewer.crosshair.isHidden()
+        assert viewer.sensor_count==0
+        assert all(label.isHidden() for label in viewer.labels.values())
+        if os.getenv("UNIVERSE_RENDER_CAPTURE"):
+            shot=PNMImage()
+            assert viewer.win.getScreenshot(shot)
+            shot.write(os.path.join(os.getenv("UNIVERSE_RENDER_CAPTURE"),"window-only-v10.png"))
+        viewer._toggle_cockpit()
+        sample()
+        assert not viewer.cockpit.root.isHidden()
+        assert not viewer.nav_map.isHidden()
+        viewer._open_target_menu()
+        assert viewer.target_menu is not None
+        viewer._close_target_menu()
+        viewer._toggle_details()
+        sample()
+        assert not viewer.details_panel.isHidden()
+        assert "Model ICRS/SSB" in viewer.info.getText()
+        if os.getenv("UNIVERSE_RENDER_CAPTURE"):
+            shot=PNMImage()
+            assert viewer.win.getScreenshot(shot)
+            shot.write(os.path.join(os.getenv("UNIVERSE_RENDER_CAPTURE"),"details-v10.png"))
+        viewer._toggle_details()
+        viewer.sensor_enabled=False
+        viewer.view.labels=False
+        viewer.radar_range_index=0
         from universe.navigation.travel import LIGHT_YEAR_M
         viewer.flight = FlightState(tuple(ORION.center_m*109.9/1300))
         viewer.flight_target = ORION.key

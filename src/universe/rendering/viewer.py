@@ -30,11 +30,13 @@ from universe.astronomy.pluto import equatorial_to_ecliptic
 from universe.astronomy.solar_system import SolarSystem, solar_id
 from universe.core.universe_clock import UniverseClock
 from universe.navigation.flight import FlightState, add, angles, approach_duration, arrival_radius, scale, subtract
+from universe.navigation.manual import acquire_minor_index, nearby_minor_indices, parse_speed, target_solution
 from universe.navigation.inspection import sunlit_inspection_offsets
 from universe.navigation.radar import RadarFrame, RADAR_RANGES_M, local_radar_range, radar_contacts, radar_contact_indices
 from universe.navigation.encounters import swept_encounters
 from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
+from universe.rendering.cockpit import Cockpit
 from universe.rendering.geometry import ring_node, sphere_node
 from universe.rendering.extra_field import ExtraField
 from universe.rendering.minor_field import MinorField, irregular_node
@@ -298,7 +300,7 @@ def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
 
 class SolarSystemViewer(ShowBase):
     def __init__(self) -> None:
-        loadPrcFileData("", "window-title Universe Simulator | Optical v9.1 - Natural Window\nwin-size 1280 800\nshow-frame-rate-meter false")
+        loadPrcFileData("", "window-title Universe Simulator | Optical v10 - Flight Deck\nwin-size 1280 800\nshow-frame-rate-meter false")
         super().__init__()
         self.disableMouse()
         self.setBackgroundColor(0, 0, 0, 1)
@@ -327,6 +329,14 @@ class SolarSystemViewer(ShowBase):
         self.flight = None
         self.flight_speed_c = 1.0
         self.flight_target = "sun"
+        self.cockpit_hidden = False
+        self.fine_control = False
+        self.relative_assist = False
+        self.relative_reference = None
+        self.contact_notice = ""
+        self.target_menu = None
+        self.contact_dialog = None
+        self.details_open = False
         self.minor_inspection = []
         self.inspection_index = None
         self.waypoint_offset = None
@@ -386,7 +396,7 @@ class SolarSystemViewer(ShowBase):
             properties = WindowProperties()
             properties.setForeground(True)
             self.win.requestProperties(properties)
-        print(f"Universe Simulator ready | Optical v9.1 - Natural Window | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
+        print(f"Universe Simulator ready | Optical v10 - Flight Deck | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
         if self.star_catalog.hyg_error:
             print(f"HYG catalogue unavailable: {self.star_catalog.hyg_error}", flush=True)
 
@@ -497,61 +507,19 @@ class SolarSystemViewer(ShowBase):
         self.waypoint_label.hide()
 
     def _create_hud(self) -> None:
-        self.title_text = OnscreenText(
-            text="UNIVERSE  /  SOLAR SYSTEM", parent=self.a2dTopLeft,
-            pos=(0.055, -0.07), align=TextNode.ALeft, scale=0.055,
-            fg=(0.77, 0.87, 1, 1), mayChange=True,
-        )
-        self.info = OnscreenText(
-            text="", parent=self.a2dTopLeft, pos=(0.055, -0.155),
-            align=TextNode.ALeft, scale=0.038, fg=(0.85, 0.91, 0.98, 1),
-            mayChange=True,
-        )
-        self._create_control_panel()
-        self.galactic_buttons = {}
-        for index, (text, action, callback) in enumerate((
-            ("Y  Milky Way", "y", self._toggle_galaxy_overview),
-            ("J  Stars", "j", self._open_star_dialog),
-            ("O  Moons", "o", self._open_moon_dialog),
-            ("V  Objects", "v", self._open_extra_dialog),
-            ("U  Galaxy center", "u", self._select_galactic_center),
-        )):
-            self.galactic_buttons[action] = DirectButton(
-                text=text, parent=self.a2dTopCenter, pos=(-.68+index*.34, 0, -.06),
-                text_scale=.032, text_pos=(0, -.01),
-                text_fg=(.87,.94,1,1), frameSize=(-.163,.163,-.027,.027),
-                frameColor=((.055,.10,.17,1),(.12,.24,.35,1),(.09,.16,.23,1),(.03,.04,.06,1)),
-                relief=DGG.FLAT, suppressKeys=0,
-                command=self._invoke_control, extraArgs=[action,callback,()],
-            )
-        for index, multiple in enumerate((1e8, 1e10, 1e12)):
-            action = f"speed-{multiple:g}"
-            self.galactic_buttons[action] = DirectButton(
-                text=f"{multiple:.0e} c", parent=self.a2dTopCenter,
-                pos=(-.36+index*.36,0,-.12), text_scale=.030, text_pos=(0,-.01),
-                text_fg=(.87,.94,1,1), frameSize=(-.173,.173,-.026,.026),
-                frameColor=((.055,.10,.17,1),(.12,.24,.35,1),(.09,.16,.23,1),(.03,.04,.06,1)),
-                relief=DGG.FLAT, suppressKeys=0, command=self._invoke_control,
-                extraArgs=[action,self._set_preset_speed,(multiple,)],
-            )
-        for index, (text, action, callback) in enumerate((
-            ("X  Sensor overlay: OFF", "x", self._toggle_sensor),
-            ("Z  Window / naked eye", "z", self._toggle_exposure),
-        )):
-            self.galactic_buttons[action] = DirectButton(
-                text=text, parent=self.a2dTopCenter, pos=(-.25+index*.5,0,-.18),
-                text_scale=.027, text_pos=(0,-.01), text_fg=(.87,.94,1,1),
-                frameSize=(-.24,.24,-.026,.026),
-                frameColor=((.055,.10,.17,1),(.12,.24,.35,1),(.09,.16,.23,1),(.03,.04,.06,1)),
-                relief=DGG.FLAT, suppressKeys=0, command=self._invoke_control,
-                extraArgs=[action,callback,()],
-            )
-        self.help_text = OnscreenText(
-            text="",
-            parent=self.a2dBottomLeft, pos=(0.055, 0.18), scale=0.032, mayChange=True,
-            align=TextNode.ALeft, fg=(0.72, 0.83, 0.97, 1),
-        )
-
+        self.details_panel = DirectFrame(parent=self.aspect2d, frameSize=(-1.38,1.38,-.93,.93),
+            frameColor=(.027,.04,.05,1), sortOrder=72)
+        self.title_text = OnscreenText(text="UNIVERSE / SOLAR SYSTEM", parent=self.details_panel,
+            pos=(-1.31,.85), align=TextNode.ALeft, scale=.045, fg=(.79,.88,.92,1), mayChange=True, sort=73)
+        self.info = OnscreenText(text="", parent=self.details_panel, pos=(-1.31,.765),
+            align=TextNode.ALeft, scale=.038, fg=(.85,.91,.94,1), mayChange=True, sort=73)
+        self.help_text = OnscreenText(text="", parent=self.details_panel, pos=(-1.31,-.70),
+            scale=.030, mayChange=True, align=TextNode.ALeft, fg=(.72,.83,.88,1), sort=73)
+        DirectButton(text="Close / Shift+D", parent=self.details_panel, pos=(1.11,0,.853),
+            text_scale=.026, text_pos=(0,-.008), frameSize=(-.21,.21,-.032,.032),
+            text_fg=(.87,.93,.95,1), frameColor=(.10,.17,.21,1), relief=DGG.FLAT,
+            command=self._toggle_details, sortOrder=74)
+        self.details_panel.hide()
         self.nav_map = self.a2dBottomRight.attachNewNode("navigation-map")
         self.nav_map.setPos(-0.43, 0, 0.43)
         background = CardMaker("navigation-background")
@@ -588,6 +556,7 @@ class SolarSystemViewer(ShowBase):
             fg=(0.75, 0.86, 0.96, 0.8), shadow=(0, 0, 0, 1), sort=3,
         )
         self.crosshair.hide()
+        self.cockpit = Cockpit(self, distance_label, velocity_label, speed_label, duration_label)
 
     def _reset_radar(self, clear_trail: bool = False) -> None:
         self.radar_frame = None
@@ -607,7 +576,7 @@ class SolarSystemViewer(ShowBase):
 
     def _radar_radius(self):
         selected = RADAR_RANGES_M[getattr(self,"radar_range_index",0)]
-        return local_radar_range(self.flight.speed.meters_per_second) if selected is None else selected
+        return local_radar_range(max(self.flight.speed.meters_per_second,hypot(*self.flight.velocity_m_s))) if selected is None else selected
 
     def _cycle_radar_range(self):
         if self.flight is None:
@@ -662,7 +631,7 @@ class SolarSystemViewer(ShowBase):
         return "\n".join(lines)+("\n" if lines else "")
 
     def _update_nav_map(self, sample, positions, moved_m: float) -> None:
-        if self.flight is None:
+        if self.flight is None or self.cockpit_hidden:
             self.nav_map.hide()
             self.crosshair.hide()
             self.nav_map_last = -100.0
@@ -674,7 +643,7 @@ class SolarSystemViewer(ShowBase):
             self.crosshair.hide()
         real_speed = moved_m / sample.elapsed_seconds if sample.elapsed_seconds else 0.0
         self.nav_map_status.setText(
-            f"MOVING  |  {velocity_label(real_speed)}" if real_speed > 0 else
+            "MOVING" if real_speed > 0 else
             ("TARGET HOLD" if self.flight.arrived else "STOPPED")
         )
         if sample.session_elapsed_seconds - self.nav_map_last < 0.08:
@@ -767,11 +736,11 @@ class SolarSystemViewer(ShowBase):
 
         if self.radar_local:
             radius_m = self._radar_radius()
-            frame = RadarFrame.at(ship_m, self.flight.direction, radius_m)
+            frame = RadarFrame.at(ship_m, self.flight.direction, radius_m, self.flight.manual_direction(0,0,1))
             self.radar_frame = frame
 
             project = frame.coordinates
-            self.nav_map_title.setText("LOCAL NAV RADAR (R)")
+            self.nav_map_title.setText("LOCAL RADAR")
             circle(1.0, (0.27, 0.37, 0.46, 1))
             circle(0.5, (0.16, 0.28, 0.36, 1))
             mark(0, 0, (0.30, 0.39, 0.46, 1), 0.022)
@@ -808,11 +777,11 @@ class SolarSystemViewer(ShowBase):
             route(0, 0, tx, ty)
             heading_mark(0, 0, 0, 1)
             mode = "AUTO speed" if self.radar_range_index == 0 else "FIXED"
-            self.nav_map_scale.setText(f"Radius: {distance_label(frame.radius_m)} | {mode}")
+            self.nav_map_scale.setText(f"{distance_label(frame.radius_m)} | {mode}")
             self.nav_map_details.setText(
                 f"Minor {counts['minor']:,} | Obs. {counts['catalog']:,} | Model {counts['model']:,} | Ext. {external_count:,}"
             )
-            self.nav_map_legend.setText("Amber: minor | Blue: star | Gray: model | Violet: external")
+            self.nav_map_legend.setText("Amber minor | Blue star | Gray model | Violet ext.")
         else:
             sun = positions["sun"]
             observer = equatorial_to_ecliptic(subtract(ship_m, sun))
@@ -880,7 +849,7 @@ class SolarSystemViewer(ShowBase):
             self.sensor_geometry.removeNode()
             self.sensor_geometry = None
         self.sensor_count = 0
-        if not self.sensor_enabled or self.flight is None or self.galaxy_overview:
+        if self.cockpit_hidden or not self.sensor_enabled or self.flight is None or self.galaxy_overview:
             return
         origin = np.asarray(self.flight.position_m)
         radius = self._radar_radius()
@@ -890,7 +859,7 @@ class SolarSystemViewer(ShowBase):
         projected = Point2()
         forward = np.asarray(self.flight.direction)
 
-        def draw(offset, color):
+        def draw(offset, color, size=.009):
             distance = np.linalg.norm(offset)
             if distance <= 1. or np.dot(offset, forward) <= 0.:
                 return
@@ -899,7 +868,6 @@ class SolarSystemViewer(ShowBase):
             if not self.camLens.project(point, projected):
                 return
             x, y = projected.x*aspect, projected.y
-            size = .009
             lines.setColor(*color)
             lines.moveTo(x-size, 0, y)
             lines.drawTo(x, 0, y+size)
@@ -933,6 +901,11 @@ class SolarSystemViewer(ShowBase):
             offset = np.asarray(world)-origin
             if key not in self.visible_major and np.linalg.norm(offset) <= .97*radius:
                 draw(offset, (.88,.74,.45,.90))
+        if self.flight_target=="minor-object":
+            selected=np.asarray(self._target_position(positions))-origin
+            selected_distance=np.linalg.norm(selected)
+            if selected_distance<=.97*radius:
+                draw(selected,(.98,.75,.30,.95),.024)
         if self.sensor_count:
             self.sensor_geometry = self.aspect2d.attachNewNode(lines.create())
             self.sensor_geometry.setDepthTest(False)
@@ -940,79 +913,207 @@ class SolarSystemViewer(ShowBase):
             self.sensor_geometry.setTransparency(TransparencyAttrib.MAlpha)
             self.sensor_geometry.setBin("fixed", 0)
 
-    def _create_control_panel(self) -> None:
-        self.control_panel = self.a2dTopRight.attachNewNode("flight-controls")
-        self.control_panel.setPos(-0.43, 0, 0)
-        self.control_buttons = {}
+    def _toggle_cockpit(self):
+        if self.speed_entry is not None:
+            return
+        self.cockpit_hidden = not self.cockpit_hidden
+        if self.cockpit_hidden:
+            self.cockpit.root.hide()
+            self.details_open=False
+            self.details_panel.hide()
+            self._close_target_menu()
+            self._close_contacts()
+            self._clear_reference()
+        else:
+            self.cockpit.root.show()
+            self.nav_map_last=-100.
 
-        def heading(text, y):
-            return OnscreenText(
-                text=text, parent=self.control_panel, pos=(0, y), scale=0.034,
-                fg=(0.80, 0.90, 1, 1),
-            )
+    def _toggle_details(self):
+        if self.cockpit_hidden:
+            self._toggle_cockpit()
+        self.details_open=not self.details_open
+        if self.details_open:
+            self.details_panel.show()
+        else:
+            self.details_panel.hide()
 
-        def button(label, y, col, action, callback, *args):
-            widget = DirectButton(
-                text=label, parent=self.control_panel,
-                pos=(-0.192 if col == 0 else 0.192, 0, y),
-                text_scale=0.028, text_pos=(0, -0.009),
-                text_fg=(0.86, 0.93, 1, 1),
-                frameSize=(-0.184, 0.184, -0.025, 0.025),
-                frameColor=((0.045, 0.075, 0.12, 0.96), (0.12, 0.24, 0.35, 1),
-                            (0.09, 0.16, 0.23, 1), (0.03, 0.04, 0.06, 1)),
-                relief=DGG.FLAT, suppressKeys=0,
-                command=self._invoke_control, extraArgs=[action, callback, args],
-            )
-            self.control_buttons[action] = widget
+    def _manual_flight(self):
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is None:
+            return
+        self.galaxy_overview=False
+        self.minor_inspection=[]
+        self.flight.disengage()
+        if not self.flight.inertial:
+            self.flight.stop()
+        self.held.clear()
 
-        self.target_heading = heading("SELECT TARGET", -0.055)
-        targets = (
-            *((f"{key.upper()}  {body.title()}", key, self.focus_on, body)
-              for key, body in KEY_TARGETS.items()),
-            *((label, key, self.select_region, KEY_REGIONS[key]) for label, key in (
-                ("F2  Asteroid belt", "f2"), ("F3  Kuiper belt", "f3"),
-                ("F4  Scattered disk", "f4"), ("F5  Inner Oort", "f5"),
-                ("F6  Outer Oort", "f6"),
-            )),
-        )
-        for index, (label, key, callback, arg) in enumerate(targets):
-            button(label, -0.105 - (index // 2) * 0.056, index % 2, key, callback, arg)
+    def _toggle_inertial(self):
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is not None:
+            self.flight.set_inertial(not self.flight.inertial)
+            self.relative_assist=False
+            self.relative_reference=None
+            self.galaxy_overview=False
+            self.minor_inspection=[]
+            self.held.clear()
 
-        self.navigation_heading = heading("NAVIGATION", -0.565)
-        commands = (
-            ("F  Free / Orbit", "f", self._toggle_flight, ()),
-            ("C  Cruise", "c", self._toggle_cruise, ()),
-            ("G  Autopilot", "g", self._start_autopilot, ()),
-            ("SPACE  Stop", "space", self._stop_flight, ()),
-            ("Turn left", "turn left", self._turn_step, (-12, 0)),
-            ("Turn right", "turn right", self._turn_step, (12, 0)),
-            ("Pitch up", "pitch up", self._turn_step, (0, 12)),
-            ("Pitch down", "pitch down", self._turn_step, (0, -12)),
-            ("HOME  Overview", "home", self._overview, ()),
-            ("R  Radar / Map", "r", self._toggle_radar, ()),
-        )
-        for index, (label, action, callback, args) in enumerate(commands):
-            button(label, -0.615 - (index // 2) * 0.056, index % 2, action, callback, *args)
+    def _toggle_relative(self):
+        if self.speed_entry is not None:
+            return
+        self._enter_flight()
+        if self.flight is None:
+            return
+        self.relative_assist=not getattr(self,"relative_assist",False)
+        self.relative_reference=None
+        self.flight.set_inertial(False)
+        self.galaxy_overview=False
+        self.minor_inspection=[]
+        self.held.clear()
 
-        self.speed_heading = heading("FLIGHT SPEED", -0.9)
-        for index, (key, multiple) in enumerate(KEY_SPEEDS.items()):
-            button(f"{key.upper()}  {multiple:g}c", -0.95 - (index // 2) * 0.056,
-                   index % 2, key, self._set_preset_speed, multiple)
-        button("Speed -", -1.118, 0, "page_down", self._change_speed, False)
-        button("Speed +", -1.118, 1, "page_up", self._change_speed, True)
-        button("B  Custom speed", -1.174, 0, "b", self._open_speed_entry)
-        button("N  Nearest small body", -1.174, 1, "n", self._select_nearest_minor)
-        button("TAB  Comets / Nebula", -1.230, 0, "tab", self._open_object_dialog)
-        button("Shift+G  Sunlit view", -1.230, 1, "shift-g", self._start_minor_inspection)
+    def _toggle_fine(self):
+        if self.speed_entry is None:
+            self.fine_control=not getattr(self,"fine_control",False)
+
+    def _menu_button(self, parent, text, x, y, width, callback, args=()):
+        return DirectButton(text=text, parent=parent, pos=(x,0,y),
+            text_scale=.035, text_pos=(0,-.011), text_fg=(.86,.92,.95,1),
+            frameSize=(-width/2,width/2,-.038,.038), frameColor=(.085,.14,.18,1),
+            relief=DGG.FLAT, command=callback, extraArgs=list(args), sortOrder=93)
+
+    def _open_target_menu(self):
+        if self.speed_entry is not None:
+            return
+        if self.target_menu is not None:
+            self._close_target_menu()
+            return
+        self.held.clear()
+        if self.cockpit_hidden:
+            self._toggle_cockpit()
+        self.target_menu=DirectFrame(parent=self.aspect2d, frameSize=(-.92,.92,-.72,.72),
+            frameColor=(.032,.052,.065,.99), sortOrder=91)
+        panel=self.target_menu
+        OnscreenText(text="DESTINATION / CATALOGUES", parent=panel, pos=(0,.635),
+            scale=.046, fg=(.84,.93,.96,1), sort=92)
+        entries=[(body.title(),self.focus_on,(body,)) for body in KEY_TARGETS.values()]
+        entries.extend((REGION_WAYPOINTS[key].name,self.select_region,(key,)) for key in KEY_REGIONS.values())
+        for i,(name,callback,args) in enumerate(entries):
+            self._menu_button(panel,name,-.60+(i%3)*.60,.53-(i//3)*.093,.568,
+                self._choose_target_menu,(callback,args))
+        items=(("Stars / J",self._open_star_dialog),("Moons / O",self._open_moon_dialog),
+            ("Objects / V",self._open_extra_dialog),("Comets / TAB",self._open_object_dialog),
+            ("Milky Way / Y",self._toggle_galaxy_overview),("Galaxy center / U",self._select_galactic_center),
+            ("Home / Overview",self._overview),("Free / Orbit (F)",self._toggle_flight))
+        for i,(name,callback) in enumerate(items):
+            self._menu_button(panel,name,-.60+(i%3)*.60,-.04-(i//3)*.108,.568,
+                self._choose_target_menu,(callback,()))
+        self._menu_button(panel,"Close / Esc",0,-.60,.75,self._close_target_menu)
+
+    def _choose_target_menu(self,callback,args):
+        self._close_target_menu()
+        callback(*args)
+
+    def _close_target_menu(self):
+        menu=getattr(self,"target_menu",None)
+        if menu is not None:
+            menu.destroy()
+            self.target_menu=None
+
+    def _set_minor_contact(self,index):
+        if not 0<=index<len(self.minor_positions_m) or self.flight is None:
+            return
+        self.flight.disengage()
+        if not self.flight.inertial:
+            self.flight.stop()
+        self.relative_assist=False
+        self.relative_reference=None
+        self.contact_notice=""
+        self.flight_target="minor-object"
+        self.minor_target_index=int(index)
+        self.stellar_target_index=None
+        self.extra_target_index=None
+        self.minor_inspection=[]
+        self.galaxy_overview=False
+        self.waypoint_offset=None
+        self.minor_visible=True
+        self.contact_notice="Contact selected - manual flight"
+        self._clear_reference()
+        self._reset_radar()
+
+    def _open_contacts(self):
+        if self.speed_entry is not None:
+            return
+        if getattr(self,"contact_dialog",None) is not None:
+            self._close_contacts()
+            return
+        self._enter_flight()
+        if self.flight is None or self.minor_positions_m is None:
+            return
+        self.held.clear()
+        if self.cockpit_hidden:
+            self._toggle_cockpit()
+        self.contact_dialog=DirectFrame(parent=self.aspect2d, frameSize=(-.88,.88,-.75,.75),
+            frameColor=(.032,.052,.065,.99), sortOrder=91)
+        panel=self.contact_dialog
+        OnscreenText(text="SMALL-BODY CONTACTS",parent=panel,pos=(0,.66),scale=.046,
+            fg=(.84,.93,.96,1),sort=92)
+        radius=self._radar_radius()
+        indices=nearby_minor_indices(self.minor_positions_m,subtract(self.flight.position_m,self.positions["sun"]),radius,12)
+        OnscreenText(text=f"Sensor range: {distance_label(radius)} | nearest contacts (snapshot)",parent=panel,
+            pos=(0,.59),scale=.030,fg=(.64,.77,.82,1),sort=92)
+        for row,index in enumerate(indices):
+            target=add(self.positions["sun"],tuple(self.minor_positions_m[index]))
+            solution=target_solution(self.flight,target)
+            name=self.minor_population.name(int(index))
+            text=f"{name}   |   {distance_label(solution.distance_m)}   |   AZ {solution.bearing_deg:+.1f}° / EL {solution.elevation_deg:+.1f}°"
+            self._menu_button(panel,text,0,.49-row*.083,1.65,self._choose_contact,(int(index),))
+        if not len(indices):
+            OnscreenText(text="No modeled small bodies in this range. Increase radar range.",parent=panel,
+                pos=(0,.31),scale=.033,fg=(.87,.76,.55,1),sort=92)
+        self._menu_button(panel,"Range + / refresh",-.43,-.62,.76,self._refresh_contacts)
+        self._menu_button(panel,"Close / Esc",.43,-.62,.76,self._close_contacts)
+
+    def _refresh_contacts(self):
+        self._close_contacts()
+        self._cycle_radar_range()
+        self._open_contacts()
+
+    def _choose_contact(self,index):
+        self._close_contacts()
+        self._set_minor_contact(index)
+
+    def _close_contacts(self):
+        menu=getattr(self,"contact_dialog",None)
+        if menu is not None:
+            menu.destroy()
+            self.contact_dialog=None
+
+    def _acquire_minor(self):
+        if self.flight is None or self.minor_positions_m is None or self.speed_entry is not None:
+            return
+        index=acquire_minor_index(self.minor_positions_m,subtract(self.flight.position_m,self.positions["sun"]),
+            self.flight.direction,self._radar_radius())
+        if index is None:
+            self.contact_notice="No small body within aim cone"
+        else:
+            self._set_minor_contact(index)
 
     def _invoke_control(self, action, callback, args=()) -> None:
-        if getattr(self,"extra_dialog",None) is not None and action not in ("v","escape"):
+        if getattr(self,"target_menu",None) is not None and action not in ("shift-t","escape","space"):
             return
-        if getattr(self, "star_dialog", None) is not None and action not in ("j", "escape"):
+        if getattr(self,"contact_dialog",None) is not None and action not in ("shift-n","escape","space"):
             return
-        if getattr(self, "moon_dialog", None) is not None and action not in ("o", "escape"):
+        if getattr(self,"extra_dialog",None) is not None and action not in ("v","escape","space"):
             return
-        if getattr(self, "object_dialog", None) is not None and action not in ("tab", "escape"):
+        if getattr(self, "star_dialog", None) is not None and action not in ("j", "escape","space"):
+            return
+        if getattr(self, "moon_dialog", None) is not None and action not in ("o", "escape","space"):
+            return
+        if getattr(self, "object_dialog", None) is not None and action not in ("tab", "escape","space"):
             return
         self.last_control = action.upper()
         callback(*args)
@@ -1032,7 +1133,7 @@ class SolarSystemViewer(ShowBase):
             ("z", self._toggle_exposure, ()),
             ("l", self._toggle_labels, ()),
             ("p", self._toggle_reference, ()),
-            ("v", self._toggle_venus_radar, ()),
+            ("shift-v", self._toggle_venus_radar, ()),
             ("f", self._toggle_flight, ()),
             ("g", self._start_autopilot, ()),
             ("shift-g", self._start_minor_inspection, ()),
@@ -1052,11 +1153,19 @@ class SolarSystemViewer(ShowBase):
             ("i", self._nearest_model_star, ()),
             ("u", self._select_galactic_center, ()),
             ("t", self._toggle_galaxy_model, ()) ,
+            ("shift-h", self._toggle_cockpit, ()),
+            ("shift-d", self._toggle_details, ()),
+            ("shift-t", self._open_target_menu, ()),
+            ("shift-n", self._open_contacts, ()),
+            ("shift-f", self._toggle_fine, ()),
+            ("shift-m", self._toggle_relative, ()),
+            ("shift-c", self._toggle_inertial, ()),
+            ("enter", self._acquire_minor, ()),
             ("escape", self._escape, ()),
         )
         for key, callback, args in commands:
             self.accept(key, self._invoke_control, [key, callback, args])
-        for key in ("arrow_left", "arrow_right", "arrow_up", "arrow_down", "w", "s", "a", "d", "q", "e"):
+        for key in ("arrow_left", "arrow_right", "arrow_up", "arrow_down", "w", "s", "a", "d", "q", "e", "insert", "delete"):
             self.accept(key, self._invoke_control, [key, self._press, (key,)])
             self.accept(f"{key}-up", self._release, [key])
 
@@ -1075,7 +1184,8 @@ class SolarSystemViewer(ShowBase):
     def _turn_step(self, yaw: float, pitch: float) -> None:
         if self.speed_entry is not None:
             return
-        self._steer(yaw, pitch)
+        factor=.05 if getattr(self,"fine_control",False) else 1.
+        self._steer(yaw*factor, pitch*factor)
 
     def _steer(self, yaw: float, pitch: float) -> None:
         if getattr(self, "galaxy_overview", False):
@@ -1086,7 +1196,7 @@ class SolarSystemViewer(ShowBase):
             self.view.orbit(yaw, pitch)
         elif yaw or pitch:
             if self.flight.autopilot:
-                self.flight.stop()
+                self.flight.disengage() if self.flight.inertial else self.flight.stop()
             self.flight.steer(-yaw, pitch)
 
     def _press(self, key: str) -> None:
@@ -1099,12 +1209,10 @@ class SolarSystemViewer(ShowBase):
     def _toggle_sensor(self) -> None:
         if self.speed_entry is None:
             self.sensor_enabled = not self.sensor_enabled
-            self.galactic_buttons["x"]["text"] = f"X  Sensor overlay: {'ON' if self.sensor_enabled else 'OFF'}"
 
     def _toggle_exposure(self) -> None:
         if self.speed_entry is None:
             self.exposure_index = (self.exposure_index+1) % len(EXPOSURE_MODES)
-            self.galactic_buttons["z"]["text"] = f"Z  {EXPOSURE_MODES[self.exposure_index][0]}"
 
     def _toggle_markers(self) -> None:
         if self.speed_entry is not None:
@@ -1152,17 +1260,10 @@ class SolarSystemViewer(ShowBase):
         region = self.flight_target if self.flight_target in REGION_WAYPOINTS else None
         if self.flight_target == "minor-object":
             region = self.minor_population.spec(self.minor_target_index).key
-        self.minor_target_index = self.minor_population.nearest(
+        index = self.minor_population.nearest(
             subtract(self.flight.position_m, self.positions["sun"]), self.minor_positions_m, region,
         )
-        self.flight.stop()
-        self.flight_target = "minor-object"
-        self.stellar_target_index = None
-        self.galaxy_overview = False
-        self.waypoint_offset = None
-        self.minor_visible = True
-        self._clear_reference()
-        self._reset_radar()
+        self._set_minor_contact(index)
 
 
     def _open_object_dialog(self):
@@ -1201,6 +1302,9 @@ class SolarSystemViewer(ShowBase):
         if self.flight is None or index not in self.minor_population.known:
             return
         self.flight.stop()
+        self.relative_assist=False
+        self.relative_reference=None
+        self.contact_notice=""
         self.flight_target = "minor-object"
         self.minor_target_index = index
         self.stellar_target_index = None
@@ -1235,6 +1339,9 @@ class SolarSystemViewer(ShowBase):
             return
         self.galaxy_overview = False
         self.flight.stop()
+        self.relative_assist=False
+        self.relative_reference=None
+        self.contact_notice=""
         self.flight_target = kind
         self.stellar_target_index = index
         self.minor_target_index = None
@@ -1271,6 +1378,9 @@ class SolarSystemViewer(ShowBase):
             return
         self.galaxy_overview = False
         self.flight.stop()
+        self.relative_assist=False
+        self.relative_reference=None
+        self.contact_notice=""
         self.flight_target = key
         self.stellar_target_index = None
         self.minor_target_index = None
@@ -1510,6 +1620,9 @@ class SolarSystemViewer(ShowBase):
         if self.flight is None:
             return
         self.flight.stop()
+        self.relative_assist=False
+        self.relative_reference=None
+        self.contact_notice=""
         self.flight_target="external-object"
         self.extra_target_index=index
         self.stellar_target_index=None
@@ -1528,6 +1641,8 @@ class SolarSystemViewer(ShowBase):
         camera_offset = scale(self.view.camera_position, self.view.meters_per_unit)
         self.galaxy_overview = False
         self.flight = FlightState(add(self.positions[self.view.focus], camera_offset))
+        self.relative_assist=False
+        self.relative_reference=None
         self.flight.orient(scale(camera_offset, -1.0))
         self.flight.set_speed(self.flight_speed_c)
         self.flight_target = self.view.focus
@@ -1567,6 +1682,9 @@ class SolarSystemViewer(ShowBase):
             return
         self._clear_reference()
         self.flight.stop()
+        self.relative_assist=False
+        self.relative_reference=None
+        self.contact_notice=""
         self.flight_target = key
         self.stellar_target_index = None
         self.minor_target_index = None
@@ -1669,6 +1787,8 @@ class SolarSystemViewer(ShowBase):
             self.inspection_index=i
             self.inspection_kind="external-object"
             self._reset_encounters()
+            self.relative_assist=False
+            self.relative_reference=None
             self.flight.start_autopilot()
             self.flight.orient(subtract(self._navigation_target(self.positions),self.flight.position_m))
             self.held.clear()
@@ -1688,6 +1808,8 @@ class SolarSystemViewer(ShowBase):
         self.inspection_index = index
         self.inspection_kind = "minor-object"
         self._reset_encounters()
+        self.relative_assist=False
+        self.relative_reference=None
         self.flight.start_autopilot()
         self.flight.orient(subtract(self._navigation_target(self.positions),self.flight.position_m))
         self.held.clear()
@@ -1700,8 +1822,22 @@ class SolarSystemViewer(ShowBase):
             self.minor_inspection = []
         was_autopilot = flight.autopilot
         inspection = self._inspection_active()
+        reference_displacement=None
+        if getattr(self,"relative_assist",False) and not (flight.autopilot or flight.cruise or flight.inertial):
+            key=(self.flight_target,getattr(self,"minor_target_index",None),getattr(self,"stellar_target_index",None),
+                 getattr(self,"extra_target_index",None))
+            current=np.asarray(self._target_position(positions))
+            previous=self.relative_reference
+            if previous is not None and previous[0]==key and elapsed>0.:
+                reference_displacement=tuple(current-previous[1])
+            else:
+                reference_displacement=(0.,0.,0.)
+            self.relative_reference=(key,current)
+        else:
+            self.relative_reference=None
         moved = flight.advance(elapsed, self._navigation_target(positions),
-                               self._navigation_stop_radius(), manual, smooth_approach=self._smooth_approach())
+                               self._navigation_stop_radius(), manual, smooth_approach=self._smooth_approach(),
+                               reference_displacement=reference_displacement)
         if inspection and was_autopilot and flight.arrived:
             if len(self.minor_inspection) > 1:
                 self.minor_inspection.pop(0)
@@ -1719,6 +1855,8 @@ class SolarSystemViewer(ShowBase):
             self.galaxy_overview = False
             self.held.clear()
             self._reset_encounters()
+            self.relative_assist=False
+            self.relative_reference=None
             self.flight.start_autopilot()
             self.flight.orient(subtract(self._target_position(self.positions), self.flight.position_m))
             self._reset_radar()
@@ -1731,12 +1869,17 @@ class SolarSystemViewer(ShowBase):
             return
         cruising = not self.flight.cruise
         self.flight.stop()
+        self.flight.inertial = False
+        self.relative_assist=False
+        self.relative_reference=None
         self.flight.cruise = cruising
 
     def _stop_flight(self) -> None:
         if self.speed_entry is None and self.flight is not None:
             self.minor_inspection = []
             self.flight.stop()
+            self.relative_assist=False
+            self.relative_reference=None
             self.held.clear()
 
     def _set_preset_speed(self, multiple: float) -> None:
@@ -1763,7 +1906,7 @@ class SolarSystemViewer(ShowBase):
             return
         self.held.clear()
         self.speed_prompt = OnscreenText(
-            text=f"Set speed in multiples of c (0 to 1e12)\nCurrent: {speed_label(self.flight.speed.light_speed_multiple)} = {velocity_label(self.flight.speed.meters_per_second)}",
+            text=f"Set speed: c, km/s or m/s (e.g. 25 m/s)\nCurrent: {speed_label(self.flight.speed.light_speed_multiple)} = {velocity_label(self.flight.speed.meters_per_second)}",
             parent=self.aspect2d, pos=(0, 0.28), scale=0.05, fg=(1, 1, 1, 1),
             bg=(0.025, 0.035, 0.055, 1), mayChange=True, sort=60,
         )
@@ -1772,6 +1915,12 @@ class SolarSystemViewer(ShowBase):
             width=12, numLines=1, initialText="",
             focus=1, command=self._apply_speed, suppressKeys=1, sortOrder=61,
         )
+        self.speed_shortcuts=[]
+        for x, multiple in ((-.45,1e8),(0.,1e10),(.45,1e12)):
+            self.speed_shortcuts.append(DirectButton(text=f"{multiple:.0e} c", parent=self.aspect2d,
+                pos=(x,0,-.10), text_scale=.039, text_pos=(0,-.012), frameSize=(-.20,.20,-.041,.041),
+                text_fg=(.86,.94,.96,1), frameColor=(.08,.14,.18,1), relief=DGG.FLAT,
+                command=self._apply_speed, extraArgs=[str(multiple)], sortOrder=62))
         self.speed_cancel = DirectButton(
             text="Cancel", parent=self.aspect2d, pos=(0.44, 0, 0.06),
             scale=0.052, command=self._close_speed_entry, sortOrder=62,
@@ -1779,15 +1928,18 @@ class SolarSystemViewer(ShowBase):
 
     def _apply_speed(self, text: str) -> None:
         try:
-            self.flight.set_speed(float(text.strip().replace(",", ".")))
+            self.flight.set_speed(parse_speed(text))
         except ValueError:
-            self.speed_prompt.setText("Invalid speed. Use a number from 0 to 1e12 c.\nEnter: apply")
+            self.speed_prompt.setText("Invalid speed. Use c, km/s or m/s (0 to 1e12 c).\nEnter: apply")
             self.speed_entry["focus"] = 1
             return
         self._close_speed_entry()
         self.nav_map_last = -100.0
 
     def _close_speed_entry(self) -> None:
+        for shortcut in getattr(self,"speed_shortcuts",[]):
+            shortcut.destroy()
+        self.speed_shortcuts=[]
         if self.speed_entry is not None:
             self.speed_entry.destroy()
             self.speed_entry = None
@@ -1799,7 +1951,13 @@ class SolarSystemViewer(ShowBase):
             self.speed_cancel = None
 
     def _escape(self) -> None:
-        if getattr(self,"extra_dialog",None) is not None:
+        if getattr(self,"contact_dialog",None) is not None:
+            self._close_contacts()
+        elif getattr(self,"target_menu",None) is not None:
+            self._close_target_menu()
+        elif getattr(self,"details_open",False):
+            self._toggle_details()
+        elif getattr(self,"extra_dialog",None) is not None:
             self._close_extra_dialog()
         elif getattr(self, "object_dialog", None) is not None:
             self._close_object_dialog()
@@ -1888,6 +2046,9 @@ class SolarSystemViewer(ShowBase):
         self._clear_reference()
         if self.flight is not None:
             self.flight.stop()
+            self.relative_assist=False
+            self.relative_reference=None
+            self.contact_notice=""
             self.flight_target = key
             self.stellar_target_index = None
             self.minor_target_index = None
@@ -1924,7 +2085,7 @@ class SolarSystemViewer(ShowBase):
         body = self._reference_body()
         if asset_source(body, "photo") is not None:
             return "P: historical spacecraft / telescope photograph" + (
-                "  |  V: radar" if body == "venus" else ""
+                "  |  Shift+V: radar" if body == "venus" else ""
             )
         if asset_source(body) is not None:
             return "P: original image mosaic"
@@ -1933,7 +2094,7 @@ class SolarSystemViewer(ShowBase):
     def _project_label(self, label, center: tuple[float, float, float]) -> None:
         projected = Point2()
         point = self.cam.getRelativePoint(self.render, Point3(*center))
-        if self.view.labels and self.camLens.project(point, projected):
+        if not getattr(self,"cockpit_hidden",False) and self.view.labels and self.camLens.project(point, projected):
             x = projected.x * self.getAspectRatio() + 0.025
             y = projected.y + 0.018
             box = (x, x + max(0.06, len(label.getText()) * 0.019), y - 0.027, y + 0.027)
@@ -1984,7 +2145,7 @@ class SolarSystemViewer(ShowBase):
 
         )
         self.help_text.setText(
-            "Click a target on the right or use the keyboard. F: free flight | C: cruise\n"
+            "Targets: Shift+T | F: free flight / orbit | C: cruise | Manual drift: Shift+C\n"
             "Arrows: orbit | Wheel / W,S: zoom | Home: overview\n"
             "M: radar markers  |  L: visible-body labels  |  H: small bodies  |  O: moons  |  P: original image\n"
             "0-9 / F1: direct inspection  |  F2-F6: select region  |  TAB: comets / nebula  |  Esc: exit"
@@ -2012,6 +2173,8 @@ class SolarSystemViewer(ShowBase):
         actual = actual_m_s / LIGHT_SPEED_M_S
         if remaining == 0 or flight.arrived:
             eta = "arrived"
+        elif not flight.autopilot:
+            eta = "manual / not estimated"
         elif selected_speed == 0:
             eta = "stationary"
         else:
@@ -2028,6 +2191,10 @@ class SolarSystemViewer(ShowBase):
                       sample.elapsed_seconds > 0 and actual < selected_speed*.995 else "AUTOPILOT")
         elif flight.cruise:
             status = "CRUISE"
+        elif flight.inertial:
+            status = "MANUAL / INERTIAL DRIFT"
+        elif self.relative_assist:
+            status = "MANUAL / TARGET RELATIVE"
         elif actual > 0:
             status = "MANUAL FLIGHT"
         else:
@@ -2111,10 +2278,10 @@ class SolarSystemViewer(ShowBase):
             f"{str(self.sensor_count) + ' contacts' if self.sensor_enabled else 'OFF'} (X)"
         )
         self.help_text.setText(
-            "Arrows: steer  |  W/S: forward/back  |  A/D: lateral  |  Q/E: down/up  |  C: cruise\n"
-            "B: custom speed  |  PgUp/PgDn or wheel: speed  |  G: autopilot  |  Space: stop  |  R: radar/map | Shift+R: range\n"
+            "Arrows: yaw/pitch | Ins/Del: roll | W/S/A/D/Q/E: translate | Shift+C: drift | Shift+M: relative\n"
+            "B: speed (c, km/s, m/s) | G: autopilot | Space: stop | R: radar | Shift+R: range\n"
             "F7: 0.1c   F8: 0.3c   F9: 1c   F10: 3c   F11: 1,000c   F12: 100,000c\n"
-            "Y: Milky Way | J: stars | V: objects | O: moons | TAB: comets / nebula | N: minor body | Shift+G: sunlit view | L: labels | X: sensors | Z: optics"
+            "Shift+T: targets | Shift+N: contacts | N: nearest | Enter: acquire | Shift+F: fine | Shift+H: window"
         )
 
     def _minor_status(self) -> str:
@@ -2156,10 +2323,17 @@ class SolarSystemViewer(ShowBase):
         self.galaxy_positions_m = self.galaxy_model.positions_m(orientation_days)
         self.extra_positions_m = self.extras.positions_m(orientation_days,self.star_positions_m)
         dt = min(sample.elapsed_seconds, 0.1)
-        yaw = 75 * dt * (("arrow_right" in self.held) - ("arrow_left" in self.held))
-        pitch = 75 * dt * (("arrow_up" in self.held) - ("arrow_down" in self.held))
+        turn_rate = 3. if self.fine_control else 75.
+        yaw = turn_rate * dt * (("arrow_right" in self.held) - ("arrow_left" in self.held))
+        pitch = turn_rate * dt * (("arrow_up" in self.held) - ("arrow_down" in self.held))
         moved_m = 0.0
         self._steer(yaw, pitch)
+        if self.flight is not None and not self.galaxy_overview:
+            roll=turn_rate*dt*(("insert" in self.held)-("delete" in self.held))
+            if roll:
+                if self.flight.autopilot:
+                    self.flight.disengage() if self.flight.inertial else self.flight.stop()
+                self.flight.roll(roll)
         if self.flight is None:
             if "w" in self.held:
                 self.zoom(0.18 ** dt)
@@ -2429,6 +2603,13 @@ class SolarSystemViewer(ShowBase):
             self._orbit_hud(sample)
         else:
             self._flight_hud(sample, positions, moved_m)
+        self.cockpit.update(sample,positions)
+        self.details_panel.setScale(min(1.,self.getAspectRatio()/1.42))
+        if self.details_open and self.flight is not None:
+            xyz=self.flight.position_m
+            precision=max(abs(float(np.spacing(value))) for value in xyz)
+            self.info.setText(self.info.getText()+f"\nModel ICRS/SSB X/Y/Z [m]: {xyz[0]:.10e} / {xyz[1]:.10e} / {xyz[2]:.10e}"
+                +f"\nCoordinate spacing: {precision:.3g} m (numeric resolution, not astrometric accuracy)")
         return task.cont
 
 

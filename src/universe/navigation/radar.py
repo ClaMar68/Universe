@@ -9,7 +9,7 @@ from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_YEAR_M
 
 RADAR_TRAVEL_SECONDS = 25.0
 RADAR_RANGES_M = (None, 100*LIGHT_YEAR_M, LIGHT_YEAR_M, ASTRONOMICAL_UNIT_M,
-                  1.e9, 1.e7)
+                  1.e9, 1.e7, 1.e5, 1.e3)
 
 
 def dot(a: Vector3, b: Vector3) -> float:
@@ -39,13 +39,14 @@ class RadarFrame:
     radius_m: float
 
     @classmethod
-    def at(cls, anchor_m: Vector3, direction: Vector3, radius_m: float) -> "RadarFrame":
+    def at(cls, anchor_m: Vector3, direction: Vector3, radius_m: float, up: Vector3 | None = None) -> "RadarFrame":
         if not isfinite(radius_m) or radius_m <= 0:
             raise ValueError("Radar radius must be positive and finite")
         forward = normalized(direction)
         if hypot(*forward) == 0:
             forward = (1.0, 0.0, 0.0)
-        up = (0.0, 0.0, 1.0) if abs(forward[2]) < 0.98 else (0.0, 1.0, 0.0)
+        if up is None or hypot(*cross(forward, up)) < 1.e-10:
+            up = (0.0, 0.0, 1.0) if abs(forward[2]) < 0.98 else (0.0, 1.0, 0.0)
         right = normalized(cross(forward, up))
         normal = normalized(cross(right, forward))
         return cls(anchor_m, right, forward, normal, radius_m)
