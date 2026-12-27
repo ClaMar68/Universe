@@ -18,7 +18,8 @@ def format_report(model: UniverseModel) -> str:
 
     lines = [
         f"UTC: {sun.epoch_utc.isoformat(timespec='milliseconds')}",
-        f"Ephemeris: {sun.provenance.source}; Pluto: approximate JPL fit",
+        f"Ephemeris: {sun.provenance.source}",
+        f"Pluto: {model.get_object(solar_id('pluto')).state.provenance.source}",
         "Frame: ICRS; positions and velocities relative to the Sun",
         "",
         f"{'Body':<23}{'X [AU]':>14}{'Y [AU]':>14}{'Z [AU]':>14}"
@@ -56,8 +57,26 @@ def main(args: list[str] | None = None) -> None:
     mode.add_argument("--download-textures", action="store_true", help="Download observational planetary maps and reference photos")
     mode.add_argument("--download-stars", action="store_true", help="Download a Gaia DR3 star catalogue sample")
     mode.add_argument("--download-comets", action="store_true", help="Refresh named comet orbits from JPL SBDB")
+    mode.add_argument("--download-international", action="store_true", help="Download and validate international observational archives")
+    mode.add_argument("--compare-ephemerides", action="store_true", help="Compare verified JPL, Russian and French solar system ephemerides")
     options = parser.parse_args([] if args is None else args)
 
+    if options.download_international:
+        from universe.astronomy.international import download_international, report_catalogue_matches
+        from universe.astronomy.international_ephemeris import compare_ephemerides
+
+        failed = download_international()
+        report_catalogue_matches()
+        comparison = compare_ephemerides()
+        if failed or comparison:
+            raise SystemExit(1)
+        return
+    if options.compare_ephemerides:
+        from universe.astronomy.international_ephemeris import compare_ephemerides
+
+        if compare_ephemerides():
+            raise SystemExit(1)
+        return
     if options.download_comets:
         from universe.astronomy.known_comets import download_comets
 

@@ -121,9 +121,60 @@ class AstropyEphemeris:
         return {key: result[key] for key in bodies}
 
 
+class KernelEphemeris:
+    def __init__(self, path):
+        self.path = path
+        self.fallback = AstropyEphemeris()
+        self.warned = False
+
+    def states_at(self, epoch_utc, bodies):
+        from .international_ephemeris import BARYCENTRIC_MODELS, BODIES, epoch_seconds, kernel_states
+        from .international import ARCHIVES
+
+        if epoch_utc.utcoffset() is None:
+            raise ValueError("An aware UTC epoch is required")
+        epoch_utc = epoch_utc.astimezone(timezone.utc)
+        try:
+            required = tuple(dict.fromkeys((*bodies, *(SATELLITES[k].parent for k in bodies if k in SATELLITES))))
+            raw = kernel_states(self.path, epoch_utc, {k:BODIES[k] for k in required if k in BODIES})
+        except Exception as error:
+            if not self.warned:
+                print(f"DE440s unavailable at requested epoch; using approximate fallback: {error}", flush=True)
+                self.warned = True
+            return self.fallback.states_at(epoch_utc,bodies)
+        result = {}
+        for key, state in raw.items():
+            description = "JPL DE440s / SPICE (geometric SSB state)"
+            if key in BARYCENTRIC_MODELS:
+                description = "JPL DE440s / SPICE (system barycenter; body center approximate)"
+            result[key] = StateVector(
+                position_m=tuple(state[:3]), velocity_m_s=tuple(state[3:]),
+                frame=SOLAR_SYSTEM_FRAME, epoch_utc=epoch_utc,
+                provenance=Provenance(description, DataQuality.INFERRED, ARCHIVES[0].source),
+            )
+        days = epoch_seconds(epoch_utc)/86400.
+        for key in bodies:
+            if key in SATELLITES:
+                sat = SATELLITES[key]
+                parent = result[sat.parent]
+                position, velocity = sat.state_m(days)
+                result[key] = StateVector(
+                    position_m=tuple(a+b for a,b in zip(parent.position_m,position,strict=True)),
+                    velocity_m_s=tuple(a+b for a,b in zip(parent.velocity_m_s,velocity,strict=True)),
+                    frame=SOLAR_SYSTEM_FRAME, epoch_utc=epoch_utc, provenance=SATELLITE_ORBITS,
+                )
+        return {key:result[key] for key in bodies}
+
+
+def default_ephemeris():
+    from .international import ARCHIVES, DIRECTORY, verified
+    path = DIRECTORY / ARCHIVES[0].filename
+    return KernelEphemeris(path) if verified(path,ARCHIVES[0].url) else AstropyEphemeris()
+
+
 class SolarSystem:
     def __init__(self, provider: StateProvider | None = None) -> None:
-        self._provider = provider if provider is not None else AstropyEphemeris()
+        self._provider = provider if provider is not None else default_ephemeris()
 
     def snapshot(self, epoch_utc: datetime) -> UniverseModel:
         if epoch_utc.utcoffset() is None:

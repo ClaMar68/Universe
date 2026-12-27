@@ -6,7 +6,7 @@ from universe.astronomy.extras import scalar
 from universe.astronomy.physical import PHYSICAL_BODIES
 from universe.astronomy.satellites import SATELLITES
 from universe.astronomy.nebulae import NEBULAE
-from universe.astronomy.scientific_entries import SCIENTIFIC_ENTRIES
+from universe.astronomy.international import compare_planet, EU_REFERENCE, MARS_REFERENCE
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M as AU, LIGHT_YEAR_M as LY
 
 
@@ -48,8 +48,28 @@ def object_info(view, kind, key):
             sat = SATELLITES[key]
             facts.extend((f"Parent: {sat.parent.title()}", f"Mean orbital period: {sat.period_days:.5g} d"))
             sources.append("https://ssd.jpl.nasa.gov/sats/elem/sep.html")
+        state = getattr(view,"states",{}).get(key)
+        if state is not None:
+            facts.append("Position: "+state.provenance.source)
+            sources.append(state.provenance.reference)
+        comparison = getattr(view,"international_comparison",None)
+        if comparison:
+            rows = [r for r in comparison.get("comparisons",[]) if r.get("body")==key]
+            if rows:
+                spread = max(r["sun_relative_difference_m"] for r in rows)/1000.
+                facts.append(f"Heliocentric model spread {spread:,.4g} km ({comparison['utc'][:16]}Z; not error bound)")
+                sources.extend(comparison.get("sources",{}).values())
+        surface = getattr(view,"surface_sources",{}).get(key)
+        if surface:
+            facts.append("Surface: "+surface)
+            if "Tianwen-1" in surface:
+                sources.append(MARS_REFERENCE)
+        if key == "moon":
+            facts.append("Chandrayaan-1 (ISRO/NASA): surface mineral hydration detected spectroscopically; not visible color.")
+            sources.append("https://science.nasa.gov/mission/chandrayaan-1/")
+            sources.append("https://www.isro.gov.in/CHANDRAAYAN.html")
         description = MAJOR_DESCRIPTIONS.get(key, f"Natural satellite of {SATELLITES[key].parent.title()}." if key in SATELLITES else "Solar System body.")
-        return ObjectInfo(key.title(),category,"OBSERVED | MODEL EPHEMERIS",description,tuple(facts),tuple(s for s in sources if s))
+        return ObjectInfo(key.title(),category,"OBSERVED | MODEL EPHEMERIS",description,tuple(facts),tuple(dict.fromkeys(s for s in sources if s)))
     if kind == "minor-object":
         pop = view.minor_population
         comet = pop.known.get(key)
@@ -78,9 +98,10 @@ def object_info(view, kind, key):
     if kind == "external-object":
         t = view.extras.targets[key]
         if t.scientific_index is not None:
-            item = SCIENTIFIC_ENTRIES[t.scientific_index]
+            item = view.extras.scientific_entries[t.scientific_index]
             return ObjectInfo(item.name,item.category,item.status,item.description,item.facts,item.sources)
         facts = []
+        sources = [t.source]
         if t.mode == "waypoint":
             facts.append("Host waypoint only; planet orbit not known.")
         if not t.available:
@@ -102,7 +123,14 @@ def object_info(view, kind, key):
             mass = scalar(row,"pl_bmasse",positive=True)
             if mass is not None:
                 facts.append(f"Catalogue mass estimate: {mass:.4g} Earth masses")
-        return ObjectInfo(t.name,t.category,"OBSERVED | MODEL APPROXIMATION",t.detail,tuple(facts),(t.source,))
+            match = compare_planet(row,view.extras.eu_catalog)
+            if match:
+                sources.append(EU_REFERENCE)
+                facts.append("Exoplanet.eu: unique name match; NASA values retained.")
+                for field in match["comparisons"]:
+                    facts.append(f"{field['field']} NASA / EU: {field['nasa']:.6g} / {field['eu']:.6g} {field['unit']}")
+                facts.append("Catalogue differences are not independent error bars.")
+        return ObjectInfo(t.name,t.category,"OBSERVED | MODEL APPROXIMATION",t.detail,tuple(facts),tuple(sources))
     if kind == "nebula":
         n = NEBULAE[key]
         return ObjectInfo(n.name,"Emission nebula","OBSERVED | MODEL VOLUME",

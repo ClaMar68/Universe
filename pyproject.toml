@@ -17,7 +17,10 @@ dependencies = [
     "pyarrow",
     "rebound",
     "panda3d",
-    "pybind11"
+    "pybind11",
+    "spiceypy",
+    "astropy-healpix",
+    "pillow"
 ]
 
 [project.optional-dependencies]

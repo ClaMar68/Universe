@@ -771,3 +771,40 @@ the SR frequency ratio including transverse effects. The ratio is diagnostic
 only: images are not retarded or Doppler-shifted, and gravitational time
 dilation, lensing, cosmological expansion and relativistic flight dynamics are
 not yet simulated. See [Einstein Online: Doppler effect](https://www.einstein-online.info/en/spotlight/doppler/).
+
+## Optical V13: international scientific archives
+
+International sources complement the existing NASA, ESA and Gaia catalogues.
+The app works offline without downloading any additional data. To install
+the optional original archives (about 244 MB download), from the project root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e .
+.\.venv\Scripts\python.exe -m universe --download-international
+.\.venv\Scripts\python.exe -m universe --compare-ephemerides
+```
+
+The downloader checks file format/content, source URLs and SHA-256 and
+records the retrieval in local `data/international`. The app uses verified
+JPL DE440s solar-system states if present, with the original approximate
+ephemeris as fallback. Russian EPM2021 and French INPOP21a independently
+run as calculations, not independently established measurements: their
+pairwise spreads are reported at the specified UTC epoch in common
+geometric SSB and heliocentric frames. The report is saved in
+`data/international/ephemeris_comparison.json`. These spreads are not
+navigation uncertainty bounds; many planet positions are system barycenters.
+
+The Chinese LAMOST data adds 256 bundled (1,024 after download) observed
+quasar information entries, with recorded sky coordinates and redshift;
+no invented galactic-scale navigation markers. Use V > Quasars, Candidates,
+or Other observations. Japanese Hayabusa2's original Ryugu shape is analyzed
+for object information; it is not yet a flyable rendered asteroid. India’s
+Chandrayaan research is referenced in the Moon information card. The
+downloaded Chinese Tianwen-1 historical Mars mosaic replaces the Viking
+texture only when its receipt and texture are valid. French Exoplanet.eu
+matches are displayed in existing planet information cards and saved to
+`data/international/exoplanet_comparison.json`; existing NASA data remains
+the basis of orbital calculations. No duplicate planet targets are added.
+
+See [international archive sources and limitations](docs/international_sources.md)
+for integration status, references, credits and example measured differences.

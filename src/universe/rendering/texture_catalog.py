@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from hashlib import sha256
+from functools import lru_cache
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -201,7 +202,28 @@ TEXTURE_SOURCES = (
 )
 
 
+from universe.astronomy.international import MARS_URL, MARS_REFERENCE, MARS_CREDIT
+
+TIANWEN_MARS = TextureSource(
+    "mars", "mars-tianwen1.jpg", MARS_URL,
+    Provenance("Tianwen-1 MoRIC (historical map, reprojected HiPS)", DataQuality.INFERRED, MARS_REFERENCE),
+    MARS_CREDIT,
+)
+
+
+@lru_cache(maxsize=8)
+def _valid_tianwen(path, image_stamp, metadata_stamp):
+    return valid_texture(path) and recorded_source(TIANWEN_MARS, path)
+
+
 def asset_source(body: str, kind: str = "map") -> TextureSource | None:
+    if body == "mars" and kind == "map":
+        path = texture_directory() / TIANWEN_MARS.filename
+        try:
+            if _valid_tianwen(path, path.stat().st_mtime_ns, path.with_suffix(path.suffix+".json").stat().st_mtime_ns):
+                return TIANWEN_MARS
+        except OSError:
+            pass
     return next((source for source in TEXTURE_SOURCES if source.body == body and source.kind == kind), None)
 
 

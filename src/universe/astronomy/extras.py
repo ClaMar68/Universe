@@ -7,7 +7,7 @@ import math
 
 import numpy as np
 
-from universe.astronomy.scientific_entries import SCIENTIFIC_ENTRIES
+from universe.astronomy.international import combined_scientific_entries, load_eu_catalog
 from universe.astronomy.stellar_catalog import Star, PARSEC_M, SOLAR_RADIUS_M, sexagesimal
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M as AU, LIGHT_YEAR_M as LY
 
@@ -20,7 +20,7 @@ SUN_MASS = 1.98847e30
 C = 299792458.
 CATEGORIES = ("Exoplanets", "Black holes", "Neutron stars", "Pulsars", "White dwarfs",
               "Brown dwarfs", "Binary systems", "Star clusters", "Supernova remnants", "Protoplanetary disks",
-              "Quasars", "Candidates")
+              "Quasars", "Candidates", "Other observations")
 
 
 def scalar(row, key, *, positive=False):
@@ -328,6 +328,8 @@ class ExtraCatalog:
     def __init__(self,stars,path=ARCHIVE_PATH):
         self.stars=stars
         self.rows=load_archive(path)
+        self.eu_catalog=load_eu_catalog()
+        self.scientific_entries=combined_scientific_entries()
         before=len(stars)
         self.hosts=make_stars(self.rows,stars)
         self.added_host_count=len(stars)-before
@@ -351,7 +353,7 @@ class ExtraCatalog:
             break
         self.targets.extend(Target(entry.name,entry.category,0.,"information",entry.sources[0],
             entry.description,available=False,aliases=entry.aliases,scientific_index=i)
-            for i,entry in enumerate(SCIENTIFIC_ENTRIES))
+            for i,entry in enumerate(self.scientific_entries))
         self.available=np.array([t.available for t in self.targets])
         self.host=np.array([t.host for t in self.targets],dtype=int)
         self.radius=np.array([t.radius_m for t in self.targets])

@@ -6,6 +6,7 @@ from unittest import TestCase, skipUnless
 from universe.__main__ import format_report
 from universe.astronomy.solar_system import (
     BODY_DEFINITIONS,
+    AstropyEphemeris,
     SOLAR_SYSTEM_FRAME,
     SolarSystem,
     solar_id,
@@ -96,7 +97,7 @@ class AstropyIntegrationTests(TestCase):
         self.assertTrue(28_000 < hypot(*relative_velocity) < 32_000)
 
     def test_pluto_approximate_position_and_provenance(self):
-        snapshot = SolarSystem().snapshot(EPOCH)
+        snapshot = SolarSystem(AstropyEphemeris()).snapshot(EPOCH)
         sun = snapshot.get_object(solar_id("sun")).state
         pluto = snapshot.get_object(solar_id("pluto"))
         self.assertEqual(pluto.kind, ObjectKind.DWARF_PLANET)

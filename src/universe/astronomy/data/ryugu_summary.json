@@ -1,0 +1,13 @@
+{
+  "vertices": 25350,
+  "triangular_faces": 49152,
+  "extent_km": [
+    1.0185700058937073,
+    1.0192000269889832,
+    0.9642599821090698
+  ],
+  "max_radius_km": 0.5255264078073197,
+  "sha256": "012421d8fc981cede420b71ca34805cf71e6abfef26cdb750534600cc3adbd16",
+  "reference": "https://doi.org/10.1126/science.aav8032",
+  "url": "https://data.darts.isas.jaxa.jp/pub/hayabusa2/paper/Watanabe_2019/SHAPE_SFM_49k_v20180804.obj"
+}
