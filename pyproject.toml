@@ -20,7 +20,9 @@ dependencies = [
     "pybind11",
     "spiceypy",
     "astropy-healpix",
-    "pillow"
+    "pillow",
+    "truststore>=0.10.0",
+    "certifi"
 ]
 
 [project.optional-dependencies]

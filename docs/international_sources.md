@@ -93,3 +93,20 @@ Its observations and source are attached to the existing 3C 48 information
 card rather than making a second object. Sample counts refer to
 observations before this cross-catalogue merge. A universal cross-match
 against all astronomical catalogues has not been performed.
+
+
+## Windows HTTPS certificate verification (V13.1)
+
+The international downloader uses a scoped Truststore TLS context with the
+native system trust store (Windows CryptoAPI on Windows) and certifi's
+public CA bundle, as used by modern pip. Certificate and hostname
+verification are mandatory, TLS below 1.2 is refused, and HTTPS redirects
+cannot downgrade to HTTP. No global SSL configuration or Windows certificate
+stores are modified. A verification failure stops only the affected archive.
+Run the same download command again after upgrading dependencies; checksum-
+verified local archives are reused. If verification still fails, inspect the
+system clock, network certificate-chain access and the archive's HTTPS
+configuration; never switch off certificate validation.
+
+Sources: [Truststore](https://truststore.readthedocs.io/en/stable/) and
+[pip HTTPS certificate verification](https://pip.pypa.io/en/stable/topics/https-certificates/).

@@ -3,11 +3,14 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, HTTPSHandler, HTTPRedirectHandler, build_opener
 import csv
 import json
 import math
 import shutil
+import ssl
 import tarfile
 
 import numpy as np
@@ -136,6 +139,42 @@ def validate_archive(path, archive):
             image.verify()
 
 
+class HTTPSOnlyRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlsplit(newurl).scheme.lower() != "https":
+            raise HTTPError(req.full_url,code,"Non-HTTPS archive redirect refused",headers,fp)
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+
+def archive_https_context():
+    import certifi
+    import truststore
+
+    context=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.verify_mode=ssl.CERT_REQUIRED
+    context.check_hostname=True
+    context.minimum_version=ssl.TLSVersion.TLSv1_2
+    context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
+def open_archive(request, timeout=90):
+    if urlsplit(request.full_url).scheme.lower() != "https":
+        raise ValueError("Non-HTTPS archive URL refused")
+    opener=build_opener(HTTPSHandler(context=archive_https_context()),HTTPSOnlyRedirectHandler())
+    try:
+        return opener.open(request,timeout=timeout)
+    except URLError as error:
+        if isinstance(error.reason,ssl.SSLCertVerificationError):
+            raise OSError(
+                f"TLS certificate verification failed: {error.reason}. "
+                "System trust store and public CA bundle were used; "
+                "check system time, certificate-chain access or the archive provider. "
+                "No insecure retry was attempted."
+            ) from error
+        raise
+
+
 def fetch_archive(archive, directory=DIRECTORY):
     directory=Path(directory)
     directory.mkdir(parents=True,exist_ok=True)
@@ -146,7 +185,7 @@ def fetch_archive(archive, directory=DIRECTORY):
     temp=None
     try:
         req=Request(archive.url,headers={"User-Agent":"Universe scientific simulator / v13"})
-        with urlopen(req,timeout=90) as response, NamedTemporaryFile(dir=directory,delete=False) as out:
+        with open_archive(req,timeout=90) as response, NamedTemporaryFile(dir=directory,delete=False) as out:
             temp=Path(out.name)
             size=0
             while chunk:=response.read(1024*1024):

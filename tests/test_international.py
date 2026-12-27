@@ -115,3 +115,52 @@ def test_real_local_mars_texture_when_downloaded():
     source=asset_source("mars")
     assert source==TIANWEN_MARS
     assert valid_texture(asset_path(source))
+
+
+def test_archive_tls_context_requires_valid_certificate_and_hostname():
+    import ssl
+
+    context=i.archive_https_context()
+    assert context.verify_mode==ssl.CERT_REQUIRED
+    assert context.check_hostname
+    assert context.minimum_version>=ssl.TLSVersion.TLSv1_2
+
+
+def test_archive_refuses_unencrypted_url_and_redirect():
+    from urllib.error import HTTPError
+    from urllib.request import Request
+
+    with pytest.raises(ValueError,match="Non-HTTPS"):
+        i.open_archive(Request("http://example.invalid/archive.csv"))
+    handler=i.HTTPSOnlyRedirectHandler()
+    source=Request("https://example.invalid/archive.csv")
+    with pytest.raises(HTTPError,match="Non-HTTPS"):
+        handler.redirect_request(source,None,302,"Found",{},"http://example.invalid/archive.csv")
+    redirected=handler.redirect_request(source,None,302,"Found",{},"https://archive.example.invalid/archive.csv")
+    assert redirected.full_url=="https://archive.example.invalid/archive.csv"
+
+
+def test_archive_reuses_verified_local_download_without_network(tmp_path,monkeypatch):
+    archive=i.ARCHIVES[0]
+    target=tmp_path/archive.filename
+    target.write_bytes(b"already verified fixture")
+    i.record(target,archive)
+    def unexpected_network(*args,**kwargs):
+        pytest.fail("A verified cached archive must not trigger a network request")
+    monkeypatch.setattr(i,"open_archive",unexpected_network)
+    assert i.fetch_archive(archive,tmp_path)==target
+
+
+def test_archive_certificate_errors_have_no_insecure_retry(monkeypatch):
+    import ssl
+    from urllib.error import URLError
+    from urllib.request import Request
+    calls=[]
+    class FailingOpener:
+        def open(self,request,timeout):
+            calls.append(request.full_url)
+            raise URLError(ssl.SSLCertVerificationError("untrusted certificate"))
+    monkeypatch.setattr(i,"build_opener",lambda *args: FailingOpener())
+    with pytest.raises(OSError,match="No insecure retry"):
+        i.open_archive(Request("https://example.invalid/archive.csv"))
+    assert len(calls)==1
