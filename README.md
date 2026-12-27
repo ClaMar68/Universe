@@ -290,13 +290,14 @@ Alpha Centauri A, Barnard's Star, Wolf 359, Sirius, Epsilon Eridani,
 Altair and Vega. Their direction, parallax, proper motions and radial
 velocity define position and linear relative velocity in ICRS. The
 stellar photospheres, colors, radii and temperature of seed objects are
-illustrative estimates, not resolved photographs. Binary component
-orbits and exoplanet systems are not yet modeled.
+illustrative estimates, not resolved photographs. Optical V9 adds selected modeled binary relative orbits and the confirmed
+NASA exoplanet catalogue (see External objects below).
 
 | Control | Action |
 | --- | --- |
 | Y | Toggle 3D Milky Way overview, without relocating the ship |
 | J | Open stellar catalogue selection by name or Gaia source ID |
+| V | External objects: category filter, search and select real catalogue targets |
 | K | Select nearest real catalogue star |
 | I | Select nearest simulated galactic sample star |
 | U | Select approximate galactic center waypoint |
@@ -530,3 +531,80 @@ Source: https://science.nasa.gov/saturn/rings/
 The optional EGL pixel regression now checks that close sunlit Moon and
 Saturn disks remain visible, textured and below clipping in every
 exposure mode, in addition to the prior Orion/comet/radar regressions.
+
+## Optical V9: external objects and exoplanet systems
+
+Press **V** (or the Objects button) to open the external-object browser.
+Select a category, optionally enter a name and Search, then select a target.
+The result list is paginated and, without a search string, sorted by distance
+from the Sun. After selection set speed and press **G**. For a modeled
+exoplanet, Shift+G approaches its illuminated side. Labels (L), radar and
+the optional X sensor overlay remain visually separate from the window.
+Violet radar diamonds are additional catalogue/model targets.
+
+The bundled NASA Exoplanet Archive PSCompPars snapshot of 2026-12-27 contains
+6,488 published archive entries. The simulator preserves incomplete entries:
+6,461 have a usable host distance after the supplemental Luhman 16
+astrometry, 6,443 exoplanets have enough parameters to model an orbit,
+one additional catalogue entry is the Luhman 16 B brown dwarf, 17 are
+host-only navigation waypoints and 27 lack usable distance data. The
+archive includes some objects near or within the brown-dwarf mass range;
+the catalogue's inclusion is not a claim that every entry is a planet by
+all definitions. Archive host stars absent from the existing catalogue
+are included; identifier or close direction-and-distance matches reuse
+existing stars. Their astrometry may have an uncertain reference epoch and
+missing motion components. New star and exoplanet positions are
+not precise interstellar rendezvous ephemerides.
+
+Orbital motion is evaluated in real time with an analytic Kepler model:
+period, semimajor axis, eccentricity, inclination, argument of periapsis
+and available transit/periapsis epoch are taken from the archive;
+semimajor axis or period may be derived from the other and stellar mass.
+Unknown orbital angles and phases use reproducible assumptions. The
+longitude of ascending node is modeled, and transit epoch conversion is
+approximate. Composite parameters can come from different publications.
+Missing radii are estimated or assumed; no planet's surface is claimed
+to have been photographed. Optical angular size uses catalogue or model
+radius, reflected sunlight uses host-star luminosity and approximate
+color/phase. No fake planets are placed along the flight path.
+
+Selected other targets (16 additional distinct entries, besides the
+Luhman 16 B archive entry):
+
+| Type | Examples |
+| --- | --- |
+| Black holes | Sagittarius A*, Cygnus X-1 |
+| Neutron stars | RX J1856.5-3754, plus the pulsars below |
+| Pulsars | Crab and Vela |
+| White dwarfs | Sirius B, Van Maanen 2 |
+| Brown dwarfs | WISE 0855-0714, Luhman 16 A and B |
+| Binary systems | Alpha Centauri AB, Sirius AB, Luhman 16 AB |
+| Star clusters | Pleiades (M45), Hercules Cluster (M13) |
+| Supernova remnants | Crab Nebula (M1), Cassiopeia A |
+| Protoplanetary disks | HL Tauri, PDS 70 |
+
+These are selected, documented examples, not exhaustive class catalogues.
+Black holes use an approximate non-spinning Schwarzschild photon-capture
+shadow radius, not a solid surface or a GR ray-traced/lensed sky. The
+Cygnus X-1 waypoint has system-level astrometry. No EHT false-color
+radio photograph or fictitious glowing accretion disk is injected into
+the optical window. Compact stars use approximate photospheres and
+pulsars list their approximate rotation period rather than drawing radio
+beams as visible laser rays. Cold brown dwarfs may be virtually invisible
+in the normal window. Binary relative orbits are modeled and are not
+precise barycentric ephemerides; Luhman 16 uses observed barycentric
+astrometry and a split relative orbit.
+
+Clusters use a limited deterministic sample of additional illustrative
+stars around an observed center; they are not full measured memberships.
+Supernova remnants use a filamentary shell integrated along the line of
+sight, with approximate visible-light brightness, not a false-color
+infrared image. This is a fixed illustrative shell at the measured
+extent, not a time-resolved hydrodynamic solution. The protoplanetary
+disks use documented extent and orientation and an illustrative
+radial optical-depth profile. No actual 3D images of them exist.
+At very large distances navigation enforces a conservative numeric
+standoff based on floating-point resolution. Distances and phases
+are subject to astrometric uncertainty, and FTL remains fictional.
+
+Sources, query and data checksum: [External catalogue provenance](src/universe/astronomy/data/EXTERNAL_SOURCES.md).

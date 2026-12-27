@@ -44,13 +44,15 @@ def procedural_surface(body: str, width: int = 512, height: int = 256) -> np.nda
         image = np.where((noise > 0.09)[..., None], ground, water)
         ice = np.abs(z) > 0.94 + 0.10 * noise
         image[ice] = (0.85, 0.90, 0.92)
-    elif body in ("jupiter", "saturn", "uranus", "neptune", "venus"):
+    elif body in ("jupiter", "saturn", "uranus", "neptune", "venus", "exoplanet-gas", "exoplanet-ice"):
         palette = {
             "jupiter": ((0.84, 0.71, 0.55), (0.53, 0.34, 0.22), 18),
             "saturn": ((0.83, 0.72, 0.49), (0.66, 0.53, 0.34), 25),
             "uranus": ((0.53, 0.77, 0.77), (0.40, 0.64, 0.67), 13),
             "neptune": ((0.29, 0.47, 0.76), (0.19, 0.33, 0.62), 15),
             "venus": ((0.84, 0.71, 0.45), (0.69, 0.58, 0.38), 9),
+            "exoplanet-gas": ((.57,.51,.43),(.38,.34,.30),19),
+            "exoplanet-ice": ((.48,.57,.60),(.32,.43,.48),12),
         }
         bright, dark, bands = palette[body]
         stripe = 0.5 + 0.5 * np.sin(lat * bands + noise * 2.8)
@@ -60,6 +62,7 @@ def procedural_surface(body: str, width: int = 512, height: int = 256) -> np.nda
     else:
         base = {
             "moon": (0.52, 0.51, 0.49),
+            "exoplanet-rock": (.40,.38,.35),
             "io": (.78,.65,.25), "europa": (.80,.76,.62),
             "ganymede": (.52,.46,.39), "callisto": (.35,.31,.28),
             "titan": (.72,.51,.24), "enceladus": (.84,.87,.89),

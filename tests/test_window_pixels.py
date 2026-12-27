@@ -77,6 +77,80 @@ def test_natural_window_pixels_inside_nebula_and_near_named_comets():
                 assert viewer.win.getScreenshot(shot)
                 shot.write(os.path.join(os.getenv("UNIVERSE_RENDER_CAPTURE"),f"{key}-v8.png"))
         viewer.exposure_index = 0
+        viewer._open_extra_dialog()
+        viewer._search_extra("Proxima Centauri b")
+        assert "1 results" in viewer.extra_dialog_status.getText()
+        index=viewer.extras.matches("Proxima Centauri b")[0]
+        viewer._select_extra(index)
+        assert viewer.flight_target=="external-object"
+        assert viewer._target_name()=="Proxima Cen b"
+        assert viewer.extra_dialog is None
+
+        def place_extra(name,offset_direction=None,factor=None):
+            index=viewer.extras.matches(name)[0]
+            target=viewer.extras.targets[index]
+            center=viewer.extra_positions_m[index]
+            if target.mode=="planet":
+                direction=viewer.star_positions_m[target.host]-center
+            elif offset_direction is not None:
+                direction=np.asarray(offset_direction,float)
+            else:
+                direction=-center
+            direction=direction/np.linalg.norm(direction)
+            stop=viewer.extras.stop_radius(index,center) if factor is None else target.radius_m*factor
+            offset=direction*stop
+            viewer.flight=FlightState(tuple(center+offset))
+            viewer.flight.orient(tuple(-offset))
+            viewer.flight.arrived=True
+            viewer.flight.holding_offset=tuple(offset)
+            viewer.minor_inspection=[]
+            viewer.flight_target="external-object"
+            viewer.extra_target_index=index
+            viewer.eye_adaptation=EyeAdaptation()
+            return index
+
+        index=place_extra("Proxima Centauri b")
+        for exposure in range(3):
+            viewer.exposure_index=exposure
+            values=sample()
+            assert index in viewer.extra_field.resolved
+            assert np.percentile(values,75)>15, (exposure,np.percentile(values,75))
+            assert np.percentile(values,95)<245
+        viewer.exposure_index=0
+        viewer._start_minor_inspection()
+        assert viewer._inspection_active()
+        viewer.flight.stop()
+        viewer.minor_inspection=[]
+        index=place_extra("Sagittarius A*")
+        values=sample()
+        assert index in viewer.extra_field.resolved
+        assert np.median(values)<12
+        viewer.radar_range_index=2
+        viewer.sensor_enabled=True
+        sample()
+        assert viewer.sensor_count>0
+        viewer.sensor_enabled=False
+        viewer.radar_range_index=0
+        index=place_extra("Crab Nebula")
+        viewer.exposure_index=2
+        values=sample()
+        assert not viewer.extra_field.volumes[index].isHidden()
+        assert np.percentile(values,90)>2
+        index=place_extra("Hercules Cluster")
+        sample()
+        assert not viewer.extra_field.cluster_points[index].node.isHidden()
+        index=viewer.extras.matches("HL Tauri disk")[0]
+        normal=viewer.extra_field.disks[index].getQuat().getUp()
+        place_extra("HL Tauri disk",tuple(normal))
+        values=sample()
+        assert not viewer.extra_field.disks[index].isHidden()
+        assert np.percentile(values,75)>3
+        for name in ("Sirius B","RX J1856.5-3754","Crab Pulsar","Vela Pulsar",
+                     "WISE 0855-0714","Alpha Centauri B","Luhman 16 A","Luhman 16 b"):
+            index=place_extra(name)
+            sample()
+            assert index in viewer.extra_field.resolved, name
+        viewer.exposure_index = 0
         from universe.navigation.travel import LIGHT_YEAR_M
         viewer.flight = FlightState(tuple(ORION.center_m*109.9/1300))
         viewer.flight_target = ORION.key
