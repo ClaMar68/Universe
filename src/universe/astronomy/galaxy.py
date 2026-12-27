@@ -91,6 +91,19 @@ class GalaxyModel:
         rotated = np.stack((x*c-y*s, x*s+y*c, z), axis=1)
         return (rotated-self.sun_galactic_m(days_j2000)) @ ICRS_TO_GALACTIC
 
+    def velocity_m_s(self, index, days_j2000):
+        sun = self.sun_galactic_m(days_j2000)
+        sun_omega = -GALACTIC_SPEED_M_S/(SUN_RADIUS_LY*LIGHT_YEAR_M)
+        sun_velocity = sun_omega*np.array((-sun[1], sun[0], 0.))
+        if index is None:
+            return -sun_velocity @ ICRS_TO_GALACTIC
+        angle = self.omega[index]*days_j2000*86400
+        c, s = np.cos(angle), np.sin(angle)
+        x, y, _ = self.xyz_m[index]
+        rotated = np.array((x*c-y*s, x*s+y*c, 0.))
+        velocity = self.omega[index]*np.array((-rotated[1], rotated[0], 0.))
+        return (velocity-sun_velocity) @ ICRS_TO_GALACTIC
+
     def waypoint_m(self, key, days_j2000):
         v = np.array((40000.*LIGHT_YEAR_M if key == "far-side-disk" else 0., 0., 0.))
         return tuple((v-self.sun_galactic_m(days_j2000)) @ ICRS_TO_GALACTIC)

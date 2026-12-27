@@ -3,12 +3,12 @@ from math import asin, atan2, cos, degrees, exp, hypot, isfinite, log, radians, 
 
 from universe.core.celestial_object import Vector3
 from universe.navigation.travel import NavigationSpeed
+from universe.navigation.speed_scale import MAX_WARP
 
 MAX_SPEED_C = 1e12
 SPEED_STEPS = (
     0.0, 1e-10, 1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 0.001, 0.003, 0.01, 0.03,
-    0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0, 300.0, 1000.0,
-    10000.0, 100000.0, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, MAX_SPEED_C,
+    0.1, 0.3, *(float(warp ** 3) for warp in range(1, MAX_WARP + 1)),
 )
 
 

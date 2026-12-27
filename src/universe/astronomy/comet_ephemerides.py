@@ -88,6 +88,18 @@ def interpolate_position(table, time):
             + (-2*t3+3*t2)*end[1:4] + (t3-t2)*seconds*end[4:7])
 
 
+def interpolate_velocity(table, time):
+    if not table[0,0] <= time <= table[-1,0]:
+        return None
+    i = min(len(table)-2, max(0, int(np.searchsorted(table[:,0], time, side="right")-1)))
+    start, end = table[i], table[i+1]
+    duration = end[0]-start[0]
+    f = (time-start[0])/duration
+    seconds = duration*86400.
+    return ((6*f*f-6*f)*(start[1:4]-end[1:4])/seconds
+            + (3*f*f-4*f+1)*start[4:7] + (3*f*f-2*f)*end[4:7])
+
+
 def download_ephemerides(comets, path=CACHE, start=None, stop=None):
     today = date.today()
     start = start or (today-timedelta(days=365)).isoformat()

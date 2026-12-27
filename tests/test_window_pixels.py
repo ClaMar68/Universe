@@ -215,6 +215,25 @@ def test_natural_window_pixels_inside_nebula_and_near_named_comets():
         sample()
         assert not viewer.cockpit.root.isHidden()
         assert not viewer.nav_map.isHidden()
+        viewer._set_preset_speed(1000.)
+        sample()
+        assert viewer.cockpit.warp_slider.getValue() == 10.
+        assert "Warp 10" in viewer.cockpit.command.getText()
+        assert viewer.cockpit.speed.getText() == "Ship  Impulse 0 km/s"
+        assert viewer.cockpit.motion.relative_m_s == pytest.approx(viewer.cockpit.motion.target_m_s)
+        viewer.cockpit.warp_slider.setValue(30.)
+        viewer.cockpit._warp_changed()
+        assert viewer.flight.speed.light_speed_multiple == 27000.
+        sample()
+        assert "Warp 30" in viewer.cockpit.command.getText()
+        viewer.flight.set_speed(1e12)
+        sample()
+        assert "Extended" in viewer.cockpit.command.getText()
+        assert viewer.flight.speed.light_speed_multiple == 1e12
+        viewer.cockpit.warp_slider.setValue(5.2)
+        viewer.cockpit._warp_changed()
+        assert viewer.flight.speed.light_speed_multiple == 125.
+        assert viewer.cockpit.warp_slider.getValue() == 5.
         viewer._open_target_menu()
         assert viewer.target_menu is not None
         viewer._close_target_menu()

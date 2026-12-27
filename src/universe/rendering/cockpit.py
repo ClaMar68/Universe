@@ -4,13 +4,14 @@ import numpy as np
 from direct.gui import DirectGuiGlobals as DGG
 from direct.gui.DirectButton import DirectButton
 from direct.gui.DirectFrame import DirectFrame
+from direct.gui.DirectSlider import DirectSlider
 from direct.gui.OnscreenText import OnscreenText
-from panda3d.core import TextNode
+from panda3d.core import LineSegs, TextNode
 
-from universe.navigation.manual import target_solution
+from universe.navigation.manual import motion_speeds, target_solution
 from universe.navigation.flight import approach_duration
 from universe.navigation.travel import LIGHT_SPEED_M_S
-from universe.rendering.optics import EXPOSURE_MODES
+from universe.navigation.speed_scale import MAX_WARP, drive_speed, physical_speed, slider_multiple, warp_slider_step
 
 PANEL = (.035, .047, .057, 1)
 BORDER = (.115, .145, .16, 1)
@@ -37,24 +38,47 @@ class Cockpit:
         self.track = None
         self.target_velocity = None
         self.solution = None
+        self.motion = None
+        self.slider_step = 1
         self.panel(-1.06, 1.025)
         self.panel(0., 1.025)
         self.panel(1.06, 1.025)
-        self.label("NAVIGATION", -1.53, .589, .033, DIM)
-        self.label("FLIGHT CONTROL", -.47, .589, .033, DIM)
-        self.label("SENSORS", .59, .589, .033, DIM)
-        self.label("UTC", -.47, .536, .024, DIM)
-        self.clock = self.label("", -.33, .536, .026, TEXT, True)
-        self.mode = self.label("", -.47, .476, .049, ACCENT, True)
-        self.target = self.label("", -1.53, .526, .047, TEXT, True)
-        self.nav_range = self.label("", -1.53, .457, .041, TEXT, True)
-        self.nav_angles = self.label("", -1.53, .392, .031, ACCENT, True)
-        self.nav_relative = self.label("", -1.53, .342, .031, TEXT, True)
-        self.nav_clearance = self.label("", -1.53, .290, .029, DIM, True)
-        self.nav_notice = self.label("", -1.53, .242, .028, AMBER, True)
-        self.speed = self.label("", -.47, .412, .040, TEXT, True)
-        self.command = self.label("", -.47, .361, .031, DIM, True)
-        self.state = self.label("", -.47, .313, .029, ACCENT, True)
+        self.label("NAVIGATION", -1.53, .759, .033, DIM)
+        self.label("FLIGHT CONTROL", -.47, .759, .033, DIM)
+        self.label("SENSORS", .59, .759, .033, DIM)
+        self.label("UTC", -.47, .712, .024, DIM)
+        self.clock = self.label("", -.33, .712, .026, TEXT, True)
+        self.mode = self.label("", -.47, .657, .043, ACCENT, True)
+        self.target = self.label("", -1.53, .696, .047, TEXT, True)
+        self.nav_range = self.label("", -1.53, .627, .041, TEXT, True)
+        self.nav_angles = self.label("", -1.53, .562, .031, ACCENT, True)
+        self.nav_relative = self.label("", -1.53, .512, .031, TEXT, True)
+        self.nav_clearance = self.label("", -1.53, .460, .029, DIM, True)
+        self.nav_notice = self.label("", -1.53, .412, .028, AMBER, True)
+        self.label("MODEL FRAME: ICRS / SSB", -1.53, .352, .028, DIM)
+        self.state = self.label("", -1.53, .300, .028, ACCENT, True)
+        self.speed = self.label("", -.47, .597, .032, TEXT, True)
+        self.object_speed = self.label("", -.47, .549, .032, TEXT, True)
+        self.relative_speed = self.label("", -.47, .501, .032, TEXT, True)
+        self.command = self.label("", -.47, .449, .032, ACCENT, True)
+        self.warp_slider = DirectSlider(parent=self.root, pos=(0., 0, .373),
+            range=(0, MAX_WARP), value=1, scrollSize=1, pageSize=1,
+            frameSize=(-.455, .455, -.026, .026),
+            frameColor=(.095, .15, .17, 1), frameVisibleScale=(1,.4),
+            thumb_frameSize=(-.013,.013,-.024,.024), thumb_frameColor=ACCENT,
+            relief=DGG.FLAT, suppressKeys=0, sortOrder=5, command=self._warp_changed)
+        marks = LineSegs("warp-ticks")
+        marks.setColor(*DIM)
+        for step in range(MAX_WARP + 1):
+            x = -.442 + .884 * step / MAX_WARP
+            length = .015 if step in (0, 1, 5, 10, 15, 20, 25, 30) else .009
+            marks.moveTo(x, 0, .346)
+            marks.drawTo(x, 0, .346 - length)
+        self.root.attachNewNode(marks.create()).setBin("fixed", 3)
+        for step, title in ((0,"IMP"),(5,"5"),(10,"10"),(15,"15"),(20,"20"),(25,"25"),(30,"30")):
+            x = -.442 + .884 * step / MAX_WARP
+            OnscreenText(text=title, parent=self.root, pos=(x, .303), scale=.026,
+                fg=DIM, align=TextNode.ACenter, sort=3)
         self.button("Targets", -1.30, .179, .46, "shift-t", viewer._open_target_menu)
         self.button("Contacts", -.82, .179, .46, "shift-n", viewer._open_contacts)
         self.button("N  Nearest", -1.30, .107, .46, "n", viewer._select_nearest_minor)
@@ -71,26 +95,27 @@ class Cockpit:
         self.button("B  Set speed", 0., .107, .303, "b", viewer._open_speed_entry)
         self.button("Speed +", .323, .107, .303, "page_up", viewer._change_speed, (True,))
         self.button("C  Cruise", -.323, .039, .303, "c", viewer._toggle_cruise)
-        for x, multiple in ((0., 1e10), (.323, 1e12)):
-            self.button(f"{multiple:.0e} c", x, .039, .303, f"speed-{multiple:g}", viewer._set_preset_speed, (multiple,))
+        for x, multiple in ((0., .1), (.323, .3)):
+            self.button(f"Impulse {multiple*100:g}%", x, .039, .303,
+                        f"speed-{multiple:g}", viewer._set_preset_speed, (multiple,))
         viewer.nav_map.reparentTo(self.root)
-        viewer.nav_map.setPos(.898, 0, .312)
+        viewer.nav_map.setPos(.898, 0, .482)
         viewer.nav_map.setScale(.89)
-        self.button("R  Map", 1.406, .519, .322, "r", viewer._toggle_radar)
-        self.button("Range", 1.406, .446, .322, "shift-r", viewer._cycle_radar_range)
-        self.button("X  Sensor OFF", 1.406, .373, .322, "x", viewer._toggle_sensor)
-        self.button("Z  Window", 1.406, .300, .322, "z", viewer._toggle_exposure)
-        self.button("L  Labels", 1.406, .227, .322, "l", viewer._toggle_labels)
-        self.button("Sunlit view", 1.406, .154, .322, "shift-g", viewer._start_minor_inspection)
-        self.optics = self.label("", 1.245, .083, .026, DIM, True)
+        self.button("R  Map", 1.406, .689, .322, "r", viewer._toggle_radar)
+        self.button("Range", 1.406, .616, .322, "shift-r", viewer._cycle_radar_range)
+        self.button("X  Sensor OFF", 1.406, .543, .322, "x", viewer._toggle_sensor)
+        self.button("Z  Window", 1.406, .470, .322, "z", viewer._toggle_exposure)
+        self.button("L  Labels", 1.406, .397, .322, "l", viewer._toggle_labels)
+        self.button("Sunlit view", 1.406, .324, .322, "shift-g", viewer._start_minor_inspection)
+        self.optics = self.label("", 1.245, .253, .026, DIM, True)
         self.resize()
 
     def panel(self, center, width):
         frame = DirectFrame(parent=self.root, pos=(center, 0, 0),
-                            frameSize=(-width/2, width/2, .002, .632),
+                            frameSize=(-width/2, width/2, .002, .802),
                             frameColor=BORDER, relief=DGG.FLAT)
         frame.setBin("fixed",-2)
-        interior=DirectFrame(parent=frame, frameSize=(-width/2+.006, width/2-.006, .008, .626),
+        interior=DirectFrame(parent=frame, frameSize=(-width/2+.006, width/2-.006, .008, .796),
                     frameColor=PANEL, relief=DGG.FLAT)
         interior.setBin("fixed",-1)
 
@@ -108,6 +133,21 @@ class Cockpit:
             command=self.viewer._invoke_control, extraArgs=[action, callback, args])
         self.buttons[action] = widget
         return widget
+
+    def _warp_changed(self):
+        step = max(0, min(MAX_WARP, int(self.warp_slider.getValue() + .5)))
+        if step != self.slider_step:
+            self.slider_step = step
+            self.viewer._invoke_control("warp-slider", self.viewer._set_preset_speed,
+                                        (slider_multiple(step),))
+        if self.warp_slider.getValue() != step:
+            self.warp_slider.setValue(step)
+
+    def sync_warp_slider(self, multiple):
+        step = warp_slider_step(multiple)
+        self.slider_step = step
+        if self.warp_slider.getValue() != step:
+            self.warp_slider.setValue(step)
 
     def resize(self):
         aspect = self.viewer.getAspectRatio()
@@ -130,6 +170,8 @@ class Cockpit:
             self.track = None
             self.target_velocity = None
             self.solution = None
+            self.motion = None
+            self.sync_warp_slider(v.flight_speed_c)
             self.mode.setText("ORBIT VIEW")
             self.target.setText(shorten(v.view.focus.title(), 30))
             self.nav_range.setText("Range  " + self.distance_label(v.view.distance_m))
@@ -137,8 +179,10 @@ class Cockpit:
             self.nav_relative.setText("")
             self.nav_clearance.setText("Select MANUAL to enter free flight")
             self.nav_notice.setText("")
-            self.speed.setText("No flight command")
-            self.command.setText("Arrows: orbit  |  wheel: zoom")
+            self.speed.setText("Ship  --")
+            self.object_speed.setText("Target  --")
+            self.relative_speed.setText("Relative  --")
+            self.command.setText("Set  " + drive_speed(v.flight_speed_c))
             self.state.setText("Camera view, not ship movement")
             self.buttons["shift-c"]["text"] = "DRIFT"
             return
@@ -151,7 +195,11 @@ class Cockpit:
             delta = (sample.unix_ns - self.track[1]) / 1e9
             self.target_velocity = (np.asarray(target)-self.track[2])/delta
             self.track = (key, sample.unix_ns, np.asarray(target))
+        known_velocity = v._target_velocity()
+        if known_velocity is not None:
+            self.target_velocity = known_velocity
         self.solution = target_solution(flight, target, self.target_velocity)
+        self.motion = motion_speeds(flight.velocity_m_s, self.target_velocity)
         solution = self.solution
         if v.galaxy_overview:
             mode = "GALAXY MAP"
@@ -194,9 +242,16 @@ class Cockpit:
             self.nav_notice.setText("Lateral relative  "+self.velocity_label(solution.transverse_m_s))
         else:
             self.nav_notice.setText(shorten(v.contact_notice, 40))
-        speed = hypot(*flight.velocity_m_s)
-        self.speed.setText("Velocity  " + (f"{speed/LIGHT_SPEED_M_S:.3g} c" if speed>=LIGHT_SPEED_M_S else self.velocity_label(speed)))
-        self.command.setText(("Relative set  " if v.relative_assist else "Set  ") + self.speed_label(flight.speed.light_speed_multiple))
-        self.state.setText("FTL model" if speed > LIGHT_SPEED_M_S or flight.speed.light_speed_multiple > 1.
-                           else f"Roll {flight.roll_deg:.1f}° | Ins/Del  |  W/S A/D Q/E")
+        speed = self.motion.ship_m_s
+        self.speed.setText("Ship  " + drive_speed(speed / LIGHT_SPEED_M_S))
+        self.object_speed.setText("Target  " + ("Acquiring" if self.motion.target_m_s is None
+                                  else physical_speed(self.motion.target_m_s)))
+        self.relative_speed.setText("Relative  " + ("Acquiring" if self.motion.relative_m_s is None
+                                    else physical_speed(self.motion.relative_m_s)))
+        self.command.setText(("Rel set  " if v.relative_assist else "Set  ") +
+                             drive_speed(flight.speed.light_speed_multiple))
+        self.sync_warp_slider(flight.speed.light_speed_multiple)
+        self.state.setText(f"Roll {flight.roll_deg:.1f}°  |  FTL model" if
+                           speed >= LIGHT_SPEED_M_S or flight.speed.light_speed_multiple >= 1.
+                           else f"Roll {flight.roll_deg:.1f}°  |  Ins/Del | W/S A/D Q/E")
         self.buttons["shift-c"]["text"] = "DRIFT ON" if flight.inertial else "DRIFT OFF"

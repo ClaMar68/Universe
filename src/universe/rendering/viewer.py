@@ -36,6 +36,7 @@ from universe.navigation.radar import RadarFrame, RADAR_RANGES_M, local_radar_ra
 from universe.navigation.encounters import swept_encounters
 from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
+from universe.navigation.speed_scale import MAX_WARP_C, drive_speed
 from universe.rendering.cockpit import Cockpit
 from universe.rendering.geometry import ring_node, sphere_node
 from universe.rendering.extra_field import ExtraField
@@ -69,9 +70,9 @@ KEY_SPEEDS = {
     "f7": 0.1,
     "f8": 0.3,
     "f9": 1.0,
-    "f10": 3.0,
+    "f10": 8.0,
     "f11": 1000.0,
-    "f12": 100000.0,
+    "f12": MAX_WARP_C,
 }
 
 
@@ -300,7 +301,7 @@ def surface_texture(body: str, kind: str = "map") -> tuple[Texture, str, float]:
 
 class SolarSystemViewer(ShowBase):
     def __init__(self) -> None:
-        loadPrcFileData("", "window-title Universe Simulator | Optical v10 - Flight Deck\nwin-size 1280 800\nshow-frame-rate-meter false")
+        loadPrcFileData("", "window-title Universe Simulator | Optical v11 - Impulse / Warp\nwin-size 1280 800\nshow-frame-rate-meter false")
         super().__init__()
         self.disableMouse()
         self.setBackgroundColor(0, 0, 0, 1)
@@ -396,7 +397,7 @@ class SolarSystemViewer(ShowBase):
             properties = WindowProperties()
             properties.setForeground(True)
             self.win.requestProperties(properties)
-        print(f"Universe Simulator ready | Optical v10 - Flight Deck | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
+        print(f"Universe Simulator ready | Optical v11 - Impulse / Warp | {len(PHYSICAL_BODIES)} physical bodies | {len(SATELLITES)+1} moons | ship-centered radar. HYG: {self.star_catalog.hyg_count:,} | Gaia: {self.star_catalog.gaia_count:,}", flush=True)
         if self.star_catalog.hyg_error:
             print(f"HYG catalogue unavailable: {self.star_catalog.hyg_error}", flush=True)
 
@@ -1709,6 +1710,31 @@ class SolarSystemViewer(ShowBase):
             return self.galaxy_model.waypoint_m(self.flight_target, self.galaxy_epoch)
         return add(positions["sun"], self.waypoint_offset)
 
+    def _target_velocity(self):
+        target = self.flight_target
+        if target in PHYSICAL_BODIES:
+            state = self.states.get(target)
+            return state.velocity_m_s if state is not None else None
+        if target in REGION_WAYPOINTS or target == "minor-object":
+            sun = self.states.get("sun")
+            if sun is None:
+                return None
+            if target == "minor-object":
+                return np.asarray(sun.velocity_m_s) + self.minor_population.velocity_m_s(
+                    self.minor_target_index, self.galaxy_epoch)
+            return sun.velocity_m_s
+        if target == "catalog-star":
+            return self.star_catalog.velocity_m_s[self.stellar_target_index]
+        if target == "model-star" or target in GALACTIC_TARGETS:
+            index = self.stellar_target_index if target == "model-star" else None
+            return self.galaxy_model.velocity_m_s(index, self.galaxy_epoch)
+        if target == "external-object":
+            return self.extras.velocity_m_s(self.extra_target_index, self.galaxy_epoch,
+                                            self.star_catalog.velocity_m_s)
+        if target in NEBULAE:
+            return (0., 0., 0.)
+        return None
+
     def _stop_radius(self) -> float:
         if self.flight_target=="external-object":
             return self.extras.stop_radius(self.extra_target_index,self.extra_positions_m[self.extra_target_index])
@@ -1906,7 +1932,7 @@ class SolarSystemViewer(ShowBase):
             return
         self.held.clear()
         self.speed_prompt = OnscreenText(
-            text=f"Set speed: c, km/s or m/s (e.g. 25 m/s)\nCurrent: {speed_label(self.flight.speed.light_speed_multiple)} = {velocity_label(self.flight.speed.meters_per_second)}",
+            text=f"Set speed: Warp 1-30, Impulse % c, c, km/s or m/s\nCurrent: {drive_speed(self.flight.speed.light_speed_multiple)}",
             parent=self.aspect2d, pos=(0, 0.28), scale=0.05, fg=(1, 1, 1, 1),
             bg=(0.025, 0.035, 0.055, 1), mayChange=True, sort=60,
         )
@@ -1917,7 +1943,7 @@ class SolarSystemViewer(ShowBase):
         )
         self.speed_shortcuts=[]
         for x, multiple in ((-.45,1e8),(0.,1e10),(.45,1e12)):
-            self.speed_shortcuts.append(DirectButton(text=f"{multiple:.0e} c", parent=self.aspect2d,
+            self.speed_shortcuts.append(DirectButton(text=f"Ext {multiple:.0e} c", parent=self.aspect2d,
                 pos=(x,0,-.10), text_scale=.039, text_pos=(0,-.012), frameSize=(-.20,.20,-.041,.041),
                 text_fg=(.86,.94,.96,1), frameColor=(.08,.14,.18,1), relief=DGG.FLAT,
                 command=self._apply_speed, extraArgs=[str(multiple)], sortOrder=62))
@@ -1930,7 +1956,7 @@ class SolarSystemViewer(ShowBase):
         try:
             self.flight.set_speed(parse_speed(text))
         except ValueError:
-            self.speed_prompt.setText("Invalid speed. Use c, km/s or m/s (0 to 1e12 c).\nEnter: apply")
+            self.speed_prompt.setText("Invalid: Warp 1-30, Impulse 0-<100% c, or 0-1e12 c.\nEnter: apply")
             self.speed_entry["focus"] = 1
             return
         self._close_speed_entry()
@@ -2259,8 +2285,8 @@ class SolarSystemViewer(ShowBase):
             f"FLIGHT  |  {status}\n"
             f"Last input: {self.last_control}\n"
             f"Destination: {self._target_name()}\n"
-            f"Selected: {speed_label(selected_speed)} = {velocity_label(flight.speed.meters_per_second)}\n"
-            f"Moving: {speed_label(actual)} = {velocity_label(actual_m_s)}\n"
+            f"Selected: {drive_speed(selected_speed)}\n"
+            f"Moving (model): {drive_speed(hypot(*flight.velocity_m_s)/LIGHT_SPEED_M_S)}\n"
             f"Distance flown: {flight.travelled_m/1000:,.1f} km\n"
             f"Target distance: {distance_label(distance)}\n"
             f"{altitude_detail}"
@@ -2279,8 +2305,8 @@ class SolarSystemViewer(ShowBase):
         )
         self.help_text.setText(
             "Arrows: yaw/pitch | Ins/Del: roll | W/S/A/D/Q/E: translate | Shift+C: drift | Shift+M: relative\n"
-            "B: speed (c, km/s, m/s) | G: autopilot | Space: stop | R: radar | Shift+R: range\n"
-            "F7: 0.1c   F8: 0.3c   F9: 1c   F10: 3c   F11: 1,000c   F12: 100,000c\n"
+            "B: Warp / Impulse / c / km/s / m/s | G: autopilot | Space: stop | R: radar | Shift+R: range\n"
+            "F7: Impulse 10%   F8: Impulse 30%   F9: Warp 1   F10: Warp 2   F11: Warp 10   F12: Warp 30\n"
             "Shift+T: targets | Shift+N: contacts | N: nearest | Enter: acquire | Shift+F: fine | Shift+H: window"
         )
 

@@ -79,10 +79,10 @@ class FlightTests(TestCase):
     def test_speed_presets_and_arbitrary_values(self):
         flight = FlightState((0, 0, 0))
         flight.change_speed(True)
-        self.assertEqual(flight.speed.light_speed_multiple, 3)
+        self.assertEqual(flight.speed.light_speed_multiple, 8)
         flight.set_speed(123.456)
         flight.change_speed(True)
-        self.assertEqual(flight.speed.light_speed_multiple, 300)
+        self.assertEqual(flight.speed.light_speed_multiple, 125)
         flight.set_speed(100000)
         self.assertEqual(flight.speed.light_speed_multiple, 100000)
         for invalid in (-1, float("nan"), 1e15):

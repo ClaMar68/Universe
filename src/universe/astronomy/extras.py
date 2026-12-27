@@ -392,6 +392,22 @@ class ExtraCatalog:
         positions[self.orbit_indices]+=offsets
         return positions
 
+    def velocity_m_s(self, index, days, stellar_velocities):
+        host = self.host[index]
+        velocity = (stellar_velocities[host] if host >= 0 else self.velocities[index]).copy()
+        i = int(np.searchsorted(self.orbit_indices, index))
+        if i >= len(self.orbit_indices) or self.orbit_indices[i] != index:
+            return velocity
+        e = self.e[i]
+        m = np.remainder(self.mean[i]+(days-self.epoch[i])*2*np.pi/self.p[i], 2*np.pi)
+        E = m if e < .8 else np.pi
+        for _ in range(12):
+            E -= (E-e*np.sin(E)-m)/(1-e*np.cos(E))
+        rate = 2*np.pi/(self.p[i]*86400.*(1-e*np.cos(E)))
+        velocity += self.a[i]*rate*(-np.sin(E)*self.u[i] +
+            np.sqrt(1-e*e)*np.cos(E)*self.v[i])
+        return velocity
+
     def matches(self,query="",category=None):
         def normalize(s):
             return " ".join(s.casefold().replace("-"," ").split())

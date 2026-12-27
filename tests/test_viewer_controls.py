@@ -113,7 +113,7 @@ class ViewerControlsTests(TestCase):
         self.assertLess(self.viewer.view.distance_m, initial)
         self.assertGreater(self.viewer.view.distance_m, PHYSICAL_BODIES["earth"].radius_m.value)
         self.messenger.send("page_up")
-        self.assertEqual(self.viewer.flight.speed.light_speed_multiple, 3.0)
+        self.assertEqual(self.viewer.flight.speed.light_speed_multiple, 8.0)
 
     def test_select_simulated_body_in_selected_region_and_arrive(self):
         from universe.astronomy.minor_population import MinorPopulation

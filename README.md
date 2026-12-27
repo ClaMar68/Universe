@@ -110,12 +110,12 @@ continues at UTC in real time regardless of speed.
 | C | Toggle cruise in the current direction |
 | B | Set arbitrary numerical speed in multiples of c (0–1e12) |
 | Page Up / Page Down, mouse wheel | Change speed in flight / wheel zoom in orbit |
-| F7 | 0.1 c (29,979 km/s) |
-| F8 | 0.3 c (89,938 km/s) |
-| F9 | 1 c (299,792 km/s) |
-| F10 | 3 c |
-| F11 | 1,000 c |
-| F12 | 100,000 c |
+| F7 | Impulse 10% c (29,979 km/s) |
+| F8 | Impulse 30% c (89,938 km/s) |
+| F9 | Warp 1 (1 c) |
+| F10 | Warp 2 (8 c) |
+| F11 | Warp 10 (1,000 c) |
+| F12 | Warp 30 (27,000 c) |
 | R | Toggle local flight radar / whole-system map |
 | Shift+R | Cycle radar radius: auto by speed, 100 ly, 1 ly, 1 AU, 1 million km, 10,000 km |
 | G | Autopilot to selected destination |
@@ -305,7 +305,7 @@ NASA exoplanet catalogue (see External objects below).
 | G | Fly to selected stellar/galactic target |
 | R | Toggle local radar or broad map (galactic plane at interstellar distances) |
 | B | Set custom speed, up to 1e12 c |
-| Galactic speed buttons | Select 1e8, 1e10 or 1e12 c |
+| Extended speed buttons in B dialog | Select 1e8, 1e10 or 1e12 c |
 
 The galactic overview uses arrow keys to rotate and the wheel or W/S to
 zoom; cruise/autopilot continues independently of that view. Select a
@@ -691,3 +691,45 @@ The visual interface is an original design, not a copy of Orion or a
 fictional franchise cockpit.
 
 [Actual rendered flight-deck preview (Saturn, instrument exposure)](docs/optical-v10-flight-deck.png)
+
+
+## Optical V11: relative velocities and Impulse / Warp
+
+The instruments now distinguish the ship velocity magnitude, the selected
+target velocity magnitude, and the magnitude of the vector difference
+between them, all in the simulator's ICRS/SSB model frame. Opening/Closing
+and lateral relative velocity remain separate directional measurements.
+Target velocities are derived from the same model: barycentric planetary
+states, modeled Kepler orbits, interpolated Horizons state vectors for
+known comets, catalogue stellar motion, and the galactic rotational model.
+Fixed model waypoints in nebulae have zero modeled velocity. Neither these
+values nor the simulated frame provide an absolute universal rest frame.
+Unknown radial motions, approximate orbits and model precision still limit
+accuracy. The actual ship velocity and the selected command are independent.
+
+The normal Warp slider has discrete steps 1–30 and an Impulse position.
+The original-series/Kirk convention is extended to Warp 30 using
+**v/c = W³** ([technical scale reference, Hubert Zitt, p. 6](https://www.startrekvorlesung.de/presse/extras/STV-Extras07_USA05_Formelsammlung.pdf#page=6)).
+This is a fictional travel scale, not a physical theory of FTL.
+Impulse expresses a percentage of c below Warp 1; it is not a claim about
+a canonical full-impulse speed. The Impulse slider position selects 10% c,
+and the two Impulse buttons select 10% or 30% c. Lower speeds are available
+with B, Page Down or the mouse wheel. Spin the wheel or use Page Up/Down
+to step through the same integer Warp levels (and fine sublight steps).
+Selecting a speed does not by itself start a stopped ship.
+
+| Warp | Speed |
+| --- | --- |
+| 1 | 1 c |
+| 2 | 8 c |
+| 5 | 125 c |
+| 10 | 1,000 c |
+| 20 | 8,000 c |
+| 30 | 27,000 c |
+
+B accepts e.g. `Warp 12`, `Warp 2.5`, `Impulse 10%`, `25 m/s`,
+`5 km/s` or `1e10 c`. For intergalactic research trips, B still supports
+the previous explicit numerical limit of 1e12 c. Speeds above Warp 30 are
+marked **Extended**, not falsely labeled Warp 30; the slider remains
+at its upper endpoint until a normal stage is selected. All six-axis
+manual, drift, relative, cruise and autopilot controls remain unchanged.

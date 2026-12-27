@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from universe.astronomy.comet_ephemerides import interpolate_position, load_ephemerides
+from universe.astronomy.comet_ephemerides import interpolate_position, interpolate_velocity, load_ephemerides
 from universe.astronomy.known_comets import J2000, load_known_comets
 from universe.astronomy.pluto import ecliptic_to_equatorial
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M
@@ -125,6 +125,23 @@ class MinorPopulation:
                 if exact is not None:
                     positions[index] = exact
         return positions
+
+    def velocity_m_s(self, index, tdb_days):
+        comet = self.known.get(index)
+        if comet is not None:
+            table = self.ephemerides.get(comet.key)
+            if table is not None:
+                exact = interpolate_velocity(table, tdb_days)
+                if exact is not None:
+                    return exact
+        e = self.e[index]
+        mean = (self.phase[index] + self.motion[index] * tdb_days + np.pi) % (2*np.pi) - np.pi
+        E = mean + e*np.sin(mean) if e < .8 else (np.pi if mean >= 0 else -np.pi)
+        for _ in range(15):
+            E -= (E - e*np.sin(E) - mean) / (1 - e*np.cos(E))
+        rate = self.motion[index] / (86400. * (1 - e*np.cos(E)))
+        return self.a[index] * ASTRONOMICAL_UNIT_M * rate * (
+            -np.sin(E)*self.axis_p[index] + self.sqrt_one_minus_e2[index]*np.cos(E)*self.axis_q[index])
 
     def orbit_detail(self, index, tdb_days):
         comet = self.known[index]
