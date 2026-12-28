@@ -129,7 +129,7 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(bot.session.stats["planned_decisions"], 0)
 
     def test_live_conservation_and_evaluation_frozen(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(shelter_food=False)
         for _ in range(1250):
             if not pair.tick():
                 break
@@ -145,7 +145,7 @@ class PlanningTests(unittest.TestCase):
         self.assertIsNot(bots[0].skill_relief, bots[1].skill_relief)
         snapshots = [b.snapshot() for b in bots]
         self.assertTrue(all(s["schema"] == "genesis-feature-q-v8-planning" for s in snapshots))
-        evaluate_pair(bots, episodes=1)
+        evaluate_pair(bots, episodes=1, shelter_food=False)
         self.assertEqual([b.snapshot() for b in bots], snapshots)
 
 

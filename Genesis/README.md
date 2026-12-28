@@ -127,7 +127,7 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
-## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 8
+## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 8.1
 
 Aus dem Verzeichnis `Genesis`:
 
@@ -137,6 +137,23 @@ Aus dem Verzeichnis `Genesis`:
 ```
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 18 × 18 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt oder aufgefüllt. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
+
+### Kontrollversuch: Nahrung im Schutzraum (V8.1)
+
+Eine der sechs bisherigen losen pflanzlichen Futterstellen mit vier Portionen wird nach der unveränderten Weltgenerierung in die hintere Zelle des Schutzraums gegenüber der Tür verlegt. Fünf dieser Stellen bleiben außerhalb. Die insgesamt 50 Nahrungsportionen, die zentrale Wasserstelle, Tier- und Menschenpositionen, Körper- und Lernregeln sowie Zufallszahlengeneratoren bleiben gleich. Die Nahrung ist nur nach den bestehenden Sicht- und Bewegungsregeln zugänglich, wird nicht aufgefüllt und löst keine besondere Belohnung oder Fluchtentscheidung aus.
+
+Der Beobachter zeigt den Restbestand im Schutzraum an. Das Protokoll erfasst je Person Verzehr, Eintritte und Aufenthaltsdauer vor und nach vollständigem Verbrauch sowie Aufenthalte und erneute Eintritte nach Verbrauch mit dem lebenden Löwen in höchstens drei Rasterzellen Entfernung. Diese Zähler sind keine Eingaben der Lernmodelle. Rückkehr nach Verbrauch kann auf einen anderen Nutzen des Raums hindeuten, beweist aber keine Schutzabsicht. Der ursprüngliche V8-Versuch ist weiterhin intern mit `BenchmarkPair(shelter_food=False)` verfügbar.
+
+Vier identische Vergleichs-Seeds (maximal 4.000 Schritte):
+
+| Seed | Schritte V8 | Schritte V8.1 | Nahrung übrig V8.1 | Schutzraumportionen gegessen | Eintritte nach Verbrauch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10000 | 2066 | 1416 | 33 | 0 | – |
+| 10001 | 1978 | 1813 | 34 | 0 | – |
+| 10002 | 1752 | 2115 | 16 | 0 | – |
+| 10003 | 1797 | 1836 | 17 | 4 | 0 |
+
+Nur im letzten Lauf betreten beide den Raum (Adam dreimal, Eva fünfmal). Adam verzehrt drei Portionen, Eva eine. Danach betritt keiner den Raum erneut. Alle acht Personen sterben in den vier V8.1-Läufen. Damit liegt bisher kein Nachweis einer erlernten Schutzstrategie vor; der Versuch verändert bewusst nicht die Lernlogik, um das Verhalten nicht vorzugeben.
 
 ### Entscheiden, Ziele ableiten und Wege planen (V8)
 

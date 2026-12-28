@@ -328,7 +328,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v8 | Adam and Eva | learned goal planning\n"
+        loadPrcFileData("", "window-title Genesis v8.1 | Adam and Eva | shelter food trial\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -350,10 +350,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V8 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V8.1 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V8", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V8.1", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -414,7 +414,8 @@ class LifeViewer(ShowBase):
         sealed = sum(obj.portions for obj in env.objects.values() if obj.sealed)
         high = sum(obj.portions for obj in env.objects.values() if obj.parent is not None)
         self.status.setText(status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
-                            f" | food {env.food_remaining()}/{env.initial_food} | sealed {sealed} | attached {high}")
+                            f" | food {env.food_remaining()}/{env.initial_food} | sealed {sealed} | attached {high}"
+                            f" | shelter {env.shelter_food_remaining}/{env.shelter_food_initial}")
         self.animal_text.setText("\n".join(
             f"{animal.species.capitalize()} | {animal.behavior.replace('_', ' ')} | "
             f"health {animal.health:.0%} | hunger {animal.hunger:.0%} | thirst {animal.thirst:.0%}"
@@ -596,6 +597,7 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         env = viewer.pair.env
         observation = {
             "schema": "genesis-live-observation-v8",
+            "scenario": "v8.1-shelter-food",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

@@ -11,6 +11,7 @@ from .experiment import ExperimentHabitat, ExperimentLearner, G
 from .fauna import FaunaHabitat, FaunaLearner
 from .discovery import DiscoveryHabitat, DiscoveryLearner
 from .planning import PlanningHabitat, PlanningLearner, Session
+from .shelter_trial import ShelterFoodHabitat
 
 DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 12
@@ -56,12 +57,12 @@ def mib(value):
     return "n/a" if value is None else f"{value/1048576:.2f} MiB"
 
 
-def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G):
+def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True):
     health, ticks, reward, completed = ([0., 0.], [0, 0], [0., 0.], [0, 0])
     counts = [Counter(), Counter()]
     resources = [Counter(), Counter()]
     experiment_counts = [Counter(), Counter()]
-    habitat_type = (PlanningHabitat if isinstance(bots[0], PlanningLearner) else
+    habitat_type = ((ShelterFoodHabitat if shelter_food else PlanningHabitat) if isinstance(bots[0], PlanningLearner) else
                     DiscoveryHabitat if isinstance(bots[0], DiscoveryLearner) else
                     FaunaHabitat if isinstance(bots[0], FaunaLearner) else
                     ExperimentHabitat if isinstance(bots[0], ExperimentLearner) else SharedHabitat)
@@ -166,10 +167,10 @@ class BenchmarkSubject:
 
 
 class BenchmarkPair:
-    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=8):
+    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=8, shelter_food=True):
         learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner, 8: PlanningLearner}[version]
                         if experimental else Learner)
-        habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat, 8: PlanningHabitat}[version]
+        habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat, 8: ShelterFoodHabitat if shelter_food else PlanningHabitat}[version]
                         if experimental else SharedHabitat)
         traits = drives if drives is not None else (None, None)
         self.subjects = [BenchmarkSubject("Adam", 1729, learner_type, traits[0]),
@@ -231,7 +232,8 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     stats = []
-    evaluation = evaluate_pair([subject.bot for subject in pair.subjects], gravity=getattr(pair.env, "gravity", G))
+    evaluation = evaluate_pair([subject.bot for subject in pair.subjects], gravity=getattr(pair.env, "gravity", G),
+                               shelter_food=isinstance(pair.env, ShelterFoodHabitat))
     for i, subject in enumerate(pair.subjects):
         bot = subject.bot
         file = output/(bot.name.lower()+"-model.json")
@@ -243,6 +245,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         stats.append(item)
     report = {
         "schema": "genesis-life-benchmark-v8-planning",
+        "scenario": "v8.1-shelter-food" if isinstance(pair.env, ShelterFoodHabitat) else "original",
         "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
         "simulated_metabolic_minutes": pair.ticks*METABOLIC_MINUTES_PER_TICK,
         "environment": "single continuous shared habitat; no resets or replenishment",
@@ -271,7 +274,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         "bots": stats,
     }
     (output/"report.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
-    print(f"\nGenesis | Adam & Eva | independent feature Q-learning v8")
+    print(f"\nGenesis | Adam & Eva | independent feature Q-learning | {report['scenario']}")
     print(f"Training: {report['actual_total_decisions']:,} decisions / {pair.ticks:,} shared ticks in {elapsed:.3f} s | "
           f"CPU {cpu:.3f} s | {report['training_cpu_percent_one_core']:.1f}% of one core")
     print(f"Rate: {report['training_decisions_per_second']:,.0f} decisions/s")
@@ -290,6 +293,10 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
           f"mutual sight: {contacts['mutual_visible_ticks']} ticks | "
           f"mutual bond: {contacts['bond_agreements']} | "
           f"mutual offspring intention: {contacts['offspring_agreements']}")
+    if "shelter_food_trial" in contacts:
+        trial = contacts["shelter_food_trial"]
+        print(f"Shelter food: {trial['remaining_portions']}/{trial['initial_portions']} remaining | "
+              f"depleted at tick {trial['depleted_at_tick']}")
     for animal in contacts.get("animals", []):
         print(f"{animal['species']}: health {animal['health']:.0%} | hunger {animal['hunger']:.0%} | "
               f"thirst {animal['thirst']:.0%} | {animal['behavior']} | {animal['counters']}")
