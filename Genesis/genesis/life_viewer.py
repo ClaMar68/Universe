@@ -405,7 +405,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v9 | Adam and Eva | energy and sleep\n"
+        loadPrcFileData("", "window-title Genesis v10 | Adam and Eva | learned fear\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -428,10 +428,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V9 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V10 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V9", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V10", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -522,6 +522,7 @@ class LifeViewer(ShowBase):
                     return "-"
                 return KINDS[obj.kind]+(" / open" if obj.fractured else " / high" if obj.height > 1.5 and obj.holder is None else "")
             effects = env.experiments[i]
+            fear = env.fear_stats(i)
             plan = b.session
             goal = plan.goal
             goal_text = (f"{goal.cue} {goal.cell} | {'probe' if goal.action < 0 else env.action_names[goal.action]} | "
@@ -530,7 +531,9 @@ class LifeViewer(ShowBase):
                          f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | energy {e.energy:.0%}\n"
                          f"{'DEAD' if not e.alive else 'ASLEEP' if e.sleeping else 'TIRED' if e.energy <= TIRED_ENERGY else 'AWAKE'}"
                          f" | {e.resting_on or 'active'} | sleep {env.rest_counters[i]['sleep_ticks']*METABOLIC_MINUTES_PER_TICK} min\n"
-                         f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%}\n"
+                         f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%} | fear {fear['level']:.0%}\n"
+                         f"Threat: {fear['threat_species'] or '-'} ({fear['source']}) | " 
+                         f"learned {', '.join(fear['learned_associations']) or 'none'} | flight decisions {plan.stats['flight_decisions']}\n"
                          f"Intimacy {e.intimacy_need:.0%} | offspring {e.offspring_need:.0%} | attachment {e.attachment_need:.0%}\n"
                          f"Sight: {sight} | hearing: {hearing}\n"
                          f"Food: {cue_text(e.resource_cues[0])} | water: {cue_text(e.resource_cues[1])}\n"
@@ -676,8 +679,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v9",
-            "scenario": "v9-energy-sleep",
+            "schema": "genesis-live-observation-v10",
+            "scenario": "v10-learned-fear",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

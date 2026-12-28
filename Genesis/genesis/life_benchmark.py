@@ -13,6 +13,7 @@ from .discovery import DiscoveryHabitat, DiscoveryLearner
 from .planning import PlanningHabitat, PlanningLearner, Session
 from .shelter_trial import ShelterFoodHabitat
 from .rest_trial import RestHabitat
+from .fear_trial import FearHabitat, FearLearner
 
 DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 12
@@ -58,12 +59,14 @@ def mib(value):
     return "n/a" if value is None else f"{value/1048576:.2f} MiB"
 
 
-def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True, rest_trial=True):
+def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True, rest_trial=True, fear_trial=True):
     health, ticks, reward, completed = ([0., 0.], [0, 0], [0., 0.], [0, 0])
     counts = [Counter(), Counter()]
     resources = [Counter(), Counter()]
     experiment_counts = [Counter(), Counter()]
     planning_habitat = (RestHabitat if rest_trial else ShelterFoodHabitat) if shelter_food else PlanningHabitat
+    if shelter_food and rest_trial and fear_trial and isinstance(bots[0], FearLearner):
+        planning_habitat = FearHabitat
     habitat_type = (planning_habitat if isinstance(bots[0], PlanningLearner) else
                     DiscoveryHabitat if isinstance(bots[0], DiscoveryLearner) else
                     FaunaHabitat if isinstance(bots[0], FaunaLearner) else
@@ -117,6 +120,10 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
                 experiment_counts[i].update(env.experiments[i])
             if isinstance(env, RestHabitat):
                 experiment_counts[i].update(env.rest_counters[i])
+            if isinstance(env, FearHabitat):
+                experiment_counts[i].update(env.fear_memory[i].counters)
+                for key in ("flight_decisions", "avoidance_decisions", "fear_scan_decisions"):
+                    experiment_counts[i][key] += sessions[i].stats[key]
     return [{
         "episodes": episodes,
         "trial_steps": TRIAL_STEPS,
@@ -132,7 +139,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
 
 
 def untrained_reference(gravity=G):
-    return evaluate_pair([PlanningLearner("reference Adam", 123), PlanningLearner("reference Eva", 124)], gravity=gravity)
+    return evaluate_pair([FearLearner("reference Adam", 123), FearLearner("reference Eva", 124)], gravity=gravity)
 
 
 class BenchmarkSubject:
@@ -171,6 +178,8 @@ class BenchmarkSubject:
         if isinstance(pair.env, RestHabitat):
             result["body"].update(energy=body.energy, sleeping=body.sleeping, tired=pair.env.rest_stats(index)["tired"], resting_on=body.resting_on)
             result["rest"] = pair.env.rest_stats(index)
+        if isinstance(pair.env, FearHabitat):
+            result["fear"] = pair.env.fear_stats(index)
         if isinstance(pair.env, ExperimentHabitat):
             result["experiment"] = pair.env.experiment_stats(index)
             result["learned_action_effects"] = len(self.bot.experiences)
@@ -184,11 +193,13 @@ class BenchmarkSubject:
 
 
 class BenchmarkPair:
-    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=9, shelter_food=True):
-        learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner, 8: PlanningLearner, 9: PlanningLearner}[version]
+    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=10, shelter_food=True):
+        learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner, 8: PlanningLearner, 9: PlanningLearner,
+                         10: FearLearner if shelter_food else PlanningLearner}[version]
                         if experimental else Learner)
         habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat, 8: ShelterFoodHabitat if shelter_food else PlanningHabitat,
-                         9: RestHabitat if shelter_food else PlanningHabitat}[version]
+                         9: RestHabitat if shelter_food else PlanningHabitat,
+                         10: FearHabitat if shelter_food else PlanningHabitat}[version]
                         if experimental else SharedHabitat)
         traits = drives if drives is not None else (None, None)
         self.subjects = [BenchmarkSubject("Adam", 1729, learner_type, traits[0]),
@@ -265,7 +276,8 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
     stats = []
     evaluation = evaluate_pair([subject.bot for subject in pair.subjects], gravity=getattr(pair.env, "gravity", G),
                                shelter_food=isinstance(pair.env, ShelterFoodHabitat),
-                               rest_trial=isinstance(pair.env, RestHabitat))
+                               rest_trial=isinstance(pair.env, RestHabitat),
+                               fear_trial=isinstance(pair.env, FearHabitat))
     for i, subject in enumerate(pair.subjects):
         bot = subject.bot
         file = output/(bot.name.lower()+"-model.json")
@@ -276,8 +288,10 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v9-rest" if isinstance(pair.env, RestHabitat) else "genesis-life-benchmark-v8-planning",
-        "scenario": "v9-energy-sleep" if isinstance(pair.env, RestHabitat) else
+        "schema": "genesis-life-benchmark-v10-fear" if isinstance(pair.env, FearHabitat) else
+                  "genesis-life-benchmark-v9-rest" if isinstance(pair.env, RestHabitat) else "genesis-life-benchmark-v8-planning",
+        "scenario": "v10-learned-fear" if isinstance(pair.env, FearHabitat) else
+                    "v9-energy-sleep" if isinstance(pair.env, RestHabitat) else
                     "v8.1-shelter-food" if isinstance(pair.env, ShelterFoodHabitat) else "original",
         "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
         "simulated_metabolic_minutes": pair.ticks*METABOLIC_MINUTES_PER_TICK,
@@ -333,6 +347,9 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
     if "rest_trial" in contacts:
         for name, info in zip(("Adam", "Eva"), contacts["rest_trial"]["individuals"]):
             print(f"{name} energy {info['energy']:.0%} | rest: {info['counters']}")
+    if "fear_trial" in contacts:
+        for name, info in zip(("Adam", "Eva"), contacts["fear_trial"]["individuals"]):
+            print(f"{name} fear {info['level']:.0%} | learned threats {info['learned_associations']} | {info['counters']}")
     for animal in contacts.get("animals", []):
         print(f"{animal['species']}: health {animal['health']:.0%} | hunger {animal['hunger']:.0%} | "
               f"thirst {animal['thirst']:.0%} | {animal['behavior']} | {animal['counters']}")

@@ -114,7 +114,7 @@ class RestTrialTests(unittest.TestCase):
         self.assertIsNone(env.required_action(0))
 
     def test_forced_world_ticks_are_not_learned_as_decisions(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=9)
         self.assertIsInstance(pair.env, RestHabitat)
         env = pair.env
         env.cat.health = env.lion.health = 0.
@@ -145,7 +145,7 @@ class RestTrialTests(unittest.TestCase):
         self.assertTrue(env.known[0][env.bed.id])
 
     def test_frozen_evaluation_accounts_for_sleep(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=9)
         bots = [s.bot for s in pair.subjects]
         initial = [b.snapshot() for b in bots]
         evaluation = evaluate_pair(bots, episodes=1)

@@ -127,7 +127,7 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
-## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 9
+## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 10
 
 Aus dem Verzeichnis `Genesis`:
 
@@ -137,6 +137,25 @@ Aus dem Verzeichnis `Genesis`:
 ```
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 18 × 18 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt oder aufgefüllt. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
+
+### Angeborene Angstreaktion und erlernte Auslöser (V10)
+
+Angst ist keine zusätzliche frei gewählte Persönlichkeitseigenschaft und keine angeborene Kenntnis des Löwen. Die allgemeine Reaktion ist angeboren; welche wahrgenommene Tierart sie auslöst, entsteht aus individueller Erfahrung. Vor der ersten eigenen oder tatsächlich beobachteten schädigenden Begegnung gibt es keine entsprechende Angstassoziation. Ein eigener Löwenangriff setzt die Assoziation für die Tierart auf 100 %, ein sichtbarer Angriff auf einen anderen Menschen oder die Katze zunächst auf 65 %. Wiederholte beobachtete Angriffe verstärken die Assoziation bis 90 %. Die Erinnerung bleibt während der Lebenszeit erhalten; die beiden Individuen teilen ihre Erinnerungen nicht automatisch.
+
+- Aktuelle Angst steigt bei erneuter Sicht, Kontakt oder einem bereits im Modell vorhandenen nahen Jagd-/Angriffsgeräusch des erkannten Tieres. Die Stärke hängt von der Entfernung ab. Sicht liefert nur bei tatsächlichem Sichtkontakt eine Position, Geräusche nur eine grobe Richtung und Distanzklasse. Ohne Wahrnehmung wird die letzte wahrgenommene Position höchstens fünf Schritte lang erinnert; Angst baut sich um 12 Prozentpunkte pro Schritt ab. Die Gefahrenassoziation selbst wird dadurch nicht gelöscht.
+- Ab 25 % Angst vermeidet der Entscheidungsmechanismus, soweit möglich, einen gewöhnlichen Bewegungsschritt auf die wahrgenommene/erinnerte Gefahr zu. Bei hoher Angst (50 % beim Standard-Überlebensantrieb; modelliert als 56 % minus 12 Prozentpunkte mal Überlebensantrieb) erhalten lokale Schritte mit größtmöglicher Distanz zur wahrgenommenen oder zuletzt erinnerten Position Vorrang. Wände, die gesperrten lokalen Kanten und zeitweilige Hindernisse aus eigener Erfahrung werden beachtet. Ist keine nicht-annähernde Bewegung möglich, wird die Umgebung durch Drehen abgesucht. Keine Karte unsichtbarer Gefahren, keine Koordinaten eines sicheren Zielortes, kein vorgegebener Weg in den Schutzraum. Bewegungsgeschwindigkeit, Körperraten, Tierverhalten, Schutzraum und Nahrung bleiben wie in V9. Die Angst kann falsche Erinnerungen und ungünstige Ausweichrichtungen erzeugen; ausgeprägte Angst kann sogar notwendige Versorgung verdrängen. Schlaf aus Erschöpfung bleibt eine körperliche Grenze. Freiwillige und reflexartige Bewegungsschritte werden mit ihren tatsächlich erlebten Folgen gelernt; deren angeborene Priorisierung wird nicht als erlernt ausgegeben.
+- Die Anzeige zeigt Angstzustand, die gelernte gefährliche Tierart, den Wahrnehmungsursprung und Fluchtentscheidungen an. Das Protokoll speichert getrennt Assoziationen, direkte und beobachtete Erfahrungen, Flucht-, Ausweich- und Suchentscheidungen, tatsächlich ausgeführte Schritte mit Distanzgewinn relativ zur bekannten Gefahrenposition sowie gescheiterte Bewegungen. Die Assoziationen befinden sich wie das räumliche Gedächtnis im jeweiligen lebenden Individuum des Versuchs. Neue Kontrollversuche beginnen ohne diese Erfahrungen; der trainierte Q-Lernstand bleibt bei der eingefrorenen Evaluation unverändert. Die Prozentwerte und Zeitspannen sind Modellparameter, keine validierte menschliche Angstphysiologie.
+
+Vier Headless-Vergleichsläufe mit denselben Seeds (höchstens 6.000 Schritte):
+
+| Seed | Schritte bis beide starben V9 | Schritte V10 | Angriffe V9 | Angriffe V10 | V10 Fluchtentscheidungen Adam / Eva | V10 Schutzraumeintritte Adam / Eva |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10000 | 2050 | 2894 | 10 | 8 | 92 / 91 | 1 / 8 |
+| 10001 | 2187 | 2854 | 10 | 10 | 82 / 98 | 1 / 8 |
+| 10002 | 2541 | 2459 | 11 | 6 | 50 / 107 | 3 / 3 |
+| 10003 | 1556 | 2469 | 10 | 9 | 149 / 120 | 4 / 2 |
+
+Alle acht Personen erlangen eine gelernte Löwenassoziation nach eigenen Angriffen; bei Eva in Seed 10001 kommt eine beobachtete Erfahrung hinzu. Insgesamt sinkt die Zahl der Angriffe von 41 auf 33, drei der vier Läufe dauern länger. Alle acht Personen sterben weiterhin; bei fünf ist der unmittelbar tödliche Vorgang ein Löwenangriff, bei den anderen treten neben früheren Verletzungen erhebliche Mangelbelastungen auf. Im Standardlauf besucht Eva den Schutzraum achtmal, wird dreimal angegriffen und stirbt nicht unmittelbar durch einen weiteren Angriff; der Durstschaden ist erheblich. Die Ergebnisse sind modellabhängig, nicht repräsentativ und kein Beweis, dass sie die Schutzfunktion des Raums bewusst erkannt haben. V9 bleibt intern über `BenchmarkPair(version=9)` verfügbar.
 
 ### Energie, Müdigkeit, Schlaf und Einrichtung (V9)
 
