@@ -12,11 +12,24 @@ def main():
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--world", action="store_true", help="Generate the continent and open the local observer map")
     mode.add_argument("--view", action="store_true", help="Open the saved continent in the native 3D observer")
+    mode.add_argument("--life-test", action="store_true", help="Benchmark two independent learning agents in 3D (--no-open for headless)")
     parser.add_argument("--world-config", default=str(Path(__file__).resolve().parents[1]/"config"/"continent.json"))
     parser.add_argument("--output", default=str(Path(__file__).resolve().parents[1]/"output"))
     parser.add_argument("--no-open", action="store_true")
     args = parser.parse_args()
     try:
+        if args.life_test:
+            from .life_benchmark import memory_bytes, run_benchmark
+            if args.no_open:
+                run_benchmark(args.output)
+            else:
+                before = memory_bytes()
+                try:
+                    from .life_viewer import run_graphical_benchmark
+                except ImportError as error:
+                    parser.error(f"3D benchmark requires Panda3D: {error}")
+                run_graphical_benchmark(args.output, before)
+            return
         if args.view:
             try:
                 from .viewer import ContinentViewer

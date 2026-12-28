@@ -126,3 +126,26 @@ Das bestehende Kontinentraster besitzt 6,25 km Abstand; die feinste 3D-Gitterebe
 Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mit `GENESIS_RENDER_TESTS=1` (EGL/Panda3D). Überprüft geometrische Maßstabstreue, Reproduzierbarkeit, Kachelgrenzen, die Ansichten und den unveränderten Weltzustand.
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
+
+## Adam und Eva – erster KI- und 3D-Leistungstest
+
+Aus dem Verzeichnis `Genesis`:
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --life-test --no-open
+..\.venv\Scripts\python.exe -m genesis --life-test
+```
+
+Der erste Lauf misst ausschließlich KI und Testumwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei einfachen menschlichen Figuren in getrennten, gleich großen 3D-Testfeldern. Beide Läufe beginnen mit leeren, **voneinander unabhängigen Q-Tabellen, Besuchszählern und Zufallszahlengeneratoren**. Die beiden Testpersonen besitzen gleich starke, mittlere Grundtriebe und erhalten denselben Satz reproduzierbarer Testumwelten. Sie interagieren oder kommunizieren in diesem Benchmark nicht. Es werden je 50.000 Lernentscheidungen ausgeführt. Die Testfelder sind künstliche Laborumwelten und kein Teil des Kontinents. Die 3D-Ansicht gruppiert jeweils bis zu 25 Entscheidungen pro Bot und aktualisiert die Darstellung danach. Nach dem Abschluss bleibt der Viewer offen; mit Leertaste lässt sich die langsame Live-Beobachtung starten/pausieren, ihre Ergebnisse gehören nicht zum abgeschlossenen Benchmark. Esc beendet den Viewer.
+
+Die Software implementiert tabellarisches Q-Learning mit zufälliger Exploration und aktualisiert die Aktionswerte anhand der beobachteten Folgen. Eingaben: diskretisierte interne Zustände (Hunger, Durst, Erschöpfung), lokale Ressourcen und benachbarte sensorische Hinweise. Aktionen: vier Bewegungsrichtungen, Essen, Trinken und Ruhen. Die Werte der Aktionen sind nicht vortrainiert; die Wahrnehmungs- und Aktionskanäle, Lernrate, Bewertungsfunktion und vereinfachte Körperdynamik sind jedoch durch uns definiert. Die Bewertung basiert auf Veränderung des körperlichen Zustands plus kleinem abnehmenden Neugierbonus für wenig erprobte Zustands-Aktions-Paare. Die Neugier ist damit eine einfache intrinsische Lernmotivation, kein menschliches Denken. Die drei Fortpflanzungs-/Bindungsparameter sind im Modell gespeichert, mangels Partnerinteraktion in diesem Test aber noch wirkungslos.
+
+Die künstliche Testumwelt endet bei Tod oder nach 360 Schritten; für ein gleich großes Rechenbudget wird der Körper dann neu initialisiert, während das Lernmodell erhalten bleibt. Das sind wiederholte Laborversuche, keine Wiedergeburt innerhalb der späteren Genesis-Bevölkerung. Die Körperwerte und Schritte stellen keine kalibrierte menschliche Physiologie oder biologische Zeit dar. Nach dem Training wird jeder Bot in 30 zuvor nicht verwendeten, identischen Testumwelten ohne Lernupdates mit einer untrainierten Zufallsreferenz verglichen. Modell und Testdaten werden nicht als Beleg für Bewusstsein oder allgemeine Intelligenz interpretiert.
+
+Messgrößen: Prozess-CPU-Zeit, reale Laufzeit, Entscheidungen pro Sekunde, CPU-Zeit im Hauptthread während der einzelnen Bot-/Umweltschritte, Prozess-RAM (Windows Working Set bzw. Linux RSS), Prozess-RAM-Spitzenwert, Anzahl gelernter Zustände und Zustands-Aktions-Paare, Größe der gespeicherten Modelle. Der 3D-Test erfasst zusätzlich Bildrate, Frame-Zeiten (einschließlich 95. Perzentil), Fensterauflösung und Grafiktreiberbezeichnung. Die Bildrate ist die gemessene Rate der Render-Schleife; sie ist keine direkte Messung der GPU-Auslastung oder des VRAM. Die Grafikinitialisierung wird beim RAM-Anfangswert berücksichtigt, liegt aber außerhalb der zeitlich gemessenen Trainingsphase. Es wird kein künstliches FPS-Limit angefordert; Treiber oder Fensterverwaltung können trotzdem begrenzen. Prozesse sind bei beiden Läufen getrennt. Unter Windows können GPU-Auslastung und dedizierter/gemeinsamer GPU-Speicher zusätzlich im Task-Manager verfolgt werden.
+
+Die jeweils letzten vollständig durchgeführten Tests schreiben separate Dateien in `output/life-test/headless/` und `output/life-test/3d/`: `report.json`, `adam-model.json`, `eva-model.json`. Ein neuer Lauf trainiert wieder von null; die gespeicherten Modelle sind Diagnose-Snapshots und werden noch nicht für die Bevölkerung geladen. Der parallele Vergleich zweier Testbots ist kein Maß für die Kosten von 1.000 Einwohnern, anatomisch realistischen Körpern, Tierwelt oder vollständiger 3D-Sinneswahrnehmung. Die native Kontinentansicht und der Universe Simulator bleiben unverändert.
+
+Quellen: [Watkins & Dayan (1992), Q-learning](https://www.gatsby.ucl.ac.uk/~dayan/papers/wd92.html); [Keramati & Gutkin (2014), Homeostatic reinforcement learning](https://pmc.ncbi.nlm.nih.gov/articles/PMC4270100/); [Panda3D](https://docs.panda3d.org/1.10/python/). Der konkrete Benchmark, die Körperparameter und der Neugierbonus sind eigene vereinfachte Implementierungen, keine biologisch validierten Modelle.
+
+Tests: `python -m unittest discover -s tests -v`. Der optionale Grafiktest benötigt unter Linux Panda3D mit EGL (`GENESIS_RENDER_TESTS=1`).
