@@ -20,15 +20,16 @@ def main():
     try:
         if args.life_test:
             from .life_benchmark import memory_bytes, run_benchmark
+            gravity = PhysicsProfile.load(args.profile).surface_gravity
             if args.no_open:
-                run_benchmark(args.output)
+                run_benchmark(args.output, gravity=gravity)
             else:
                 before = memory_bytes()
                 try:
                     from .life_viewer import run_graphical_benchmark
                 except ImportError as error:
                     parser.error(f"3D benchmark requires Panda3D and NumPy: {error}")
-                run_graphical_benchmark(args.output, before)
+                run_graphical_benchmark(args.output, before, gravity=gravity)
             return
         if args.view:
             try:

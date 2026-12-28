@@ -13,7 +13,7 @@ from genesis.life_benchmark import BenchmarkPair, evaluate_pair, frame_statistic
 
 class LearningTests(unittest.TestCase):
     def test_independent_memory_and_reproducibility(self):
-        pair, replica = BenchmarkPair(), BenchmarkPair()
+        pair, replica = BenchmarkPair(experimental=False), BenchmarkPair(experimental=False)
         adam, eva = [s.bot for s in pair.subjects]
         self.assertIsNot(adam.weights, eva.weights)
         self.assertIsNot(pair.env.bodies[0].memory, pair.env.bodies[1].memory)
@@ -79,7 +79,7 @@ class LearningTests(unittest.TestCase):
         self.assertEqual([b.position for b in env.bodies], [(2, 2), (3, 2)])
 
     def test_no_reset_at_former_trial_limit_or_death(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(experimental=False)
         env = pair.env
         for cell in env.food:
             env.food[cell] = 0
@@ -101,7 +101,7 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(sum(env.food.values()), 0)
 
     def test_food_is_monotone_in_real_run(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(experimental=False)
         env = pair.env
         remaining = sum(env.food.values())
         for _ in range(1000):
@@ -131,7 +131,7 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(env.contact(1), (4, 3, 4))
 
     def test_real_signals_are_recorded_in_seeded_run(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(experimental=False)
         for _ in range(180):
             if not pair.tick():
                 break
@@ -174,7 +174,7 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(env.bodies[0].intimacy_need, 0.)
 
     def test_evaluation_no_training(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(experimental=False)
         for _ in range(150):
             if not pair.tick():
                 break
@@ -289,7 +289,7 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(sum(env.food.values()), 0)
 
     def test_real_learning_uses_resources_without_refill(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(experimental=False)
         for _ in range(1200):
             if not pair.tick():
                 break
@@ -302,7 +302,7 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(sum(env.food.values())+sum(c["food_eaten"] for c in env.contacts), env.initial_food)
 
     def test_seeded_long_run_can_exhaust_resources_and_die(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(experimental=False)
         for _ in range(12000):
             if not pair.tick():
                 break

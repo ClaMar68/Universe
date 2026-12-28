@@ -121,6 +121,8 @@ class Body:
 
 
 class SharedHabitat:
+    action_names = ACTIONS
+
     def __init__(self, seed, trial_limit=None, drives=None):
         rng = Random(seed)
         cells = [(x, y) for y in range(SIZE) for x in range(SIZE)]
@@ -241,7 +243,7 @@ class SharedHabitat:
         if len(actions) != 2:
             raise ValueError("Both individuals must have an action slot")
         for body, action in zip(self.bodies, actions):
-            if (body.alive and (type(action) is not int or not 0 <= action < len(ACTIONS))
+            if (body.alive and (type(action) is not int or not 0 <= action < len(self.action_names))
                     or not body.alive and action is not None):
                 raise ValueError("Invalid action for current body")
         old_contacts = [self.contact(i) for i in range(2)]
@@ -264,19 +266,18 @@ class SharedHabitat:
             body.grow_reproductive_needs()
             if action < 4:
                 body.heading = action
-                if not contested and destinations[i] != origins[1-i]:
+                if not contested and destinations[i] != origins[1-i] and self.can_move(i):
                     body.position = destinations[i]
                 body.fatigue += .0015
             elif action == 4:
                 self.contacts[i]["eat_attempts"] += 1
-                if self.food.get(body.position, 0) and body.hunger >= .05:
-                    self.food[body.position] -= 1
+                if self.consume_food(i):
                     body.hunger -= .34
                     self.contacts[i]["food_eaten"] += 1
                     self.event("ate", i)
             elif action == 5:
                 self.contacts[i]["drink_attempts"] += 1
-                if body.position in self.water and body.thirst >= .05:
+                if self.can_drink(i) and body.thirst >= .05:
                     body.thirst -= .46
                     self.contacts[i]["water_drunk"] += 1
                     self.event("drank", i)
@@ -303,6 +304,8 @@ class SharedHabitat:
                     label = "bond_offer" if action == BOND else "offspring_offer"
                     self.contacts[i][label] += 1
                     self.event(label, i)
+            elif action >= len(ACTIONS):
+                self.apply_object_action(i, action)
             body.hunger, body.thirst, body.fatigue = map(
                 clip, (body.hunger, body.thirst, body.fatigue))
             damage_by_need = {
@@ -375,10 +378,29 @@ class SharedHabitat:
             return tuple(reward)
         return (0., 0.)
 
+    def can_move(self, index):
+        return True
+
+    def can_drink(self, index):
+        return self.bodies[index].position in self.water
+
+    def consume_food(self, index):
+        body = self.bodies[index]
+        if self.food.get(body.position, 0) and body.hunger >= .05:
+            self.food[body.position] -= 1
+            return True
+        return False
+
+    def apply_object_action(self, index, action):
+        raise ValueError("No object actions in this habitat")
+
+    def food_remaining(self):
+        return sum(self.food.values())
+
     def contact_summary(self):
         return {
             "initial_food": self.initial_food,
-            "remaining_food": sum(self.food.values()),
+            "remaining_food": self.food_remaining(),
             "mutual_visible_ticks": self.mutual_visible_ticks,
             "bond_agreements": self.bond_agreements,
             "offspring_agreements": self.offspring_agreements,
@@ -388,6 +410,8 @@ class SharedHabitat:
 
 
 class Learner:
+    action_names = ACTIONS
+
     def __init__(self, name, seed, drives=None):
         self.name = name
         self.seed = seed
@@ -404,7 +428,7 @@ class Learner:
         return max(.10, .45/(1+self.decisions/1600))
 
     def action_weights(self, state):
-        weights = [1.]*len(ACTIONS)
+        weights = [1.]*len(self.action_names)
         visible, _, audible = state[7:10]
         intimacy, offspring, attachment, invitation = state[10:14]
         if visible != 4 or audible != 4:
@@ -447,24 +471,24 @@ class Learner:
 
     def action_values(self, state):
         if not self.weights:
-            return [0.]*len(ACTIONS)
-        return [self.value(state, a) for a in range(len(ACTIONS))]
+            return [0.]*len(self.action_names)
+        return [self.value(state, a) for a in range(len(self.action_names))]
 
     def action(self, state, *, training=True, rng=None):
         rng = self.rng if rng is None else rng
         weights = self.action_weights(state)
         if training and rng.random() < self.epsilon:
-            return rng.choices(range(len(ACTIONS)), weights=weights, k=1)[0]
+            return rng.choices(range(len(self.action_names)), weights=weights, k=1)[0]
         values = self.action_values(state)
         best = max(values)
         candidates = [i for i, value in enumerate(values) if value == best]
         return rng.choices(candidates, weights=[weights[i] for i in candidates], k=1)[0]
 
-    def learn(self, state, action, survival_reward, next_state, terminal, reproduction_reward=0.):
+    def learn(self, state, action, survival_reward, next_state, terminal, reproduction_reward=0., sensory_bonus=0.):
         key = (state, action)
         count = self.visits.get(key, 0) + 1
         self.visits[key] = count
-        reward = self.drives.survival*2*survival_reward+reproduction_reward
+        reward = self.drives.survival*2*survival_reward+reproduction_reward+self.drives.curiosity*sensory_bonus
         seen = self.observations.get(next_state, 0)+1
         self.observations[next_state] = seen
         reward += self.drives.curiosity*(.0015/sqrt(count)+.0015/sqrt(seen))
@@ -493,7 +517,7 @@ class Learner:
             "name": self.name,
             "seed": self.seed,
             "drives": vars(self.drives).copy(),
-            "actions": list(ACTIONS),
+            "actions": list(self.action_names),
             "decisions": self.decisions,
             "weights": [[list(key), value] for key, value in sorted(self.weights.items())],
             "observations": [[list(state), count] for state, count in sorted(self.observations.items())],

@@ -10,7 +10,8 @@ from panda3d.core import (
     GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter,
     LineSegs, TextNode, loadPrcFileData,
 )
-from .learning import SIZE, ACTIONS, METABOLIC_MINUTES_PER_TICK
+from .learning import SIZE, METABOLIC_MINUTES_PER_TICK, DIRECTIONS
+from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, G
 from .humans import HumanMesh
 from .life_benchmark import (
     BenchmarkPair, DECISIONS_PER_BOT, untrained_reference, finish_benchmark,
@@ -89,9 +90,9 @@ class PersonVisual:
         self.since = 0.
         self.walking = False
 
-    def place(self, body, now, changed_world=False, animate=False):
+    def place(self, body, now, changed_world=False, animate=False, elevation=0., interval=TICK_INTERVAL):
         x, y = body.position
-        pos = (x*CELL, y*CELL, 0)
+        pos = (x*CELL, y*CELL, elevation)
         if changed_world or self.destination is None:
             self.origin = self.destination = pos
             self.walking = False
@@ -101,12 +102,13 @@ class PersonVisual:
             self.origin, self.destination = tuple(current), pos
             self.walking = True
             self.since = now
-            if not animate:
+            if not animate or interval <= 0.001:
                 self.actor.setPos(*pos)
+                self.walking = False
         elif not animate:
             self.walking = False
         if animate and self.walking:
-            t = min(1., (now-self.since)/TICK_INTERVAL)
+            t = min(1., (now-self.since)/max(.001, interval))
             self.actor.setPos(*(a+(b-a)*t for a, b in zip(self.origin, self.destination)))
             if t >= 1.:
                 self.walking = False
@@ -155,6 +157,7 @@ class Arena:
                 self.water[p] = self.ball(self.root, (x*CELL+.42, y*CELL, .055),
                                           (.54, .54, .055), (.16, .55, .81, 1))
         self.people = [PersonVisual(self.root, s.bot.name) for s in pair.subjects]
+        self.object_nodes = {oid: self.make_object(obj) for oid, obj in pair.env.objects.items()}
         self.previous_env = None
         self.update(time.perf_counter())
 
@@ -166,6 +169,62 @@ class Arena:
         node.setColor(*color)
         node.setTwoSided(True)
         return node
+
+    def make_object(self, obj):
+        root = self.root.attachNewNode(f"{KINDS[obj.kind]}-{obj.id}")
+        if obj.kind == TREE:
+            self.ball(root, (0, 0, 1.28), (.16, .16, 1.28), (.38, .23, .13, 1))
+            self.ball(root, (0, 0, 2.65), (.82, .76, .66), (.16, .36, .12, 1))
+            self.ball(root, (.47, .12, 2.48), (.56, .57, .51), (.21, .43, .14, 1))
+            self.ball(root, (-.44, -.15, 2.58), (.58, .54, .55), (.20, .40, .12, 1))
+        elif obj.kind == ROCK:
+            stone = self.ball(root, (0, 0, .09), (.13, .11, .09), (.44, .47, .49, 1))
+            stone.setH((obj.id*47)%180)
+        elif obj.kind == STICK:
+            branch = self.ball(root, (0, 0, .05), (.34, .035, .035), (.44, .27, .14, 1))
+            branch.setH((obj.id*53)%180)
+            self.ball(root, (.13, .03, .07), (.10, .025, .025), (.41, .25, .12, 1)).setH(28)
+        elif obj.kind == NUT:
+            self.ball(root, (0, 0, .07), (.073, .06, .066), (.42, .24, .12, 1)).setName("shell")
+            opened = self.ball(root, (0, 0, .06), (.057, .055, .05), (.86, .73, .45, 1))
+            opened.setName("kernel")
+            opened.hide()
+        elif obj.kind == FRUIT:
+            for n in range(3):
+                angle = n*2*pi/3
+                node = self.ball(root, (.10*cos(angle), .10*sin(angle), .095),
+                                 (.084, .081, .085), (.86, .27, .13, 1))
+                node.setName(f"fruit-{n}")
+        return root
+
+    def update_objects(self, env):
+        for oid, obj in env.objects.items():
+            root = self.object_nodes[oid]
+            if env.depleted(obj):
+                root.hide()
+                continue
+            root.show()
+            if obj.holder is not None:
+                actor = self.people[obj.holder].actor
+                x, y, z = actor.getPos()
+                dx, dy = DIRECTIONS[env.bodies[obj.holder].heading]
+                root.setPos(x+.33*dy+.17*dx, y-.33*dx+.17*dy, z+1.)
+            elif obj.kind == TREE:
+                root.setPos(obj.cell[0]*CELL+.32, obj.cell[1]*CELL+.32, 0.)
+            elif obj.parent is not None:
+                root.setPos(obj.cell[0]*CELL+.77, obj.cell[1]*CELL+.32, obj.height)
+            else:
+                angle = obj.id*2.39996323
+                root.setPos(obj.cell[0]*CELL+.55*cos(angle), obj.cell[1]*CELL+.55*sin(angle), obj.height)
+            if obj.kind == NUT:
+                root.find("shell").hide() if obj.fractured else root.find("shell").show()
+                root.find("kernel").show() if obj.fractured else root.find("kernel").hide()
+            elif obj.kind == FRUIT:
+                for n in range(3):
+                    node = root.find(f"fruit-{n}")
+                    node.show() if n < obj.portions else node.hide()
+            elif obj.kind == STICK:
+                root.setScale(.65 if obj.fractured else 1., 1., 1.)
 
     def update(self, now, animate=False):
         env = self.pair.env
@@ -182,15 +241,16 @@ class Arena:
                 node.show()
             else:
                 node.hide()
-        for person, body in zip(self.people, env.bodies):
-            person.place(body, now, changed, animate)
+        for i, (person, body) in enumerate(zip(self.people, env.bodies)):
+            person.place(body, now, changed, animate, env.elevation[i], self.viewer.tick_interval)
+        self.update_objects(env)
 
 
 class LifeViewer(ShowBase):
-    def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL):
+    def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v4 | Adam and Eva | 3D learning test\n"
+        loadPrcFileData("", "window-title Genesis v5 | Adam and Eva | object experiment\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -209,12 +269,13 @@ class LifeViewer(ShowBase):
         node.setHpr(-35, -55, 0)
         self.render.setLight(node)
         self.sphere = sphere_mesh()
-        self.pair = BenchmarkPair()
+        self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        self.baseline = untrained_reference()
+        print("Genesis V5 | evaluating independent reference layouts...", flush=True)
+        self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V5", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -224,9 +285,9 @@ class LifeViewer(ShowBase):
                                    scale=.031, align=TextNode.ALeft, mayChange=True,
                                    fg=(.88, .91, .94, 1))
         self.person_text = [
-            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .48), scale=.032,
+            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .56), scale=.030,
                          align=TextNode.ALeft, mayChange=True, fg=(.86, .93, 1, 1)),
-            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .48), scale=.032,
+            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .56), scale=.030,
                          align=TextNode.ARight, mayChange=True, fg=(1, .87, .78, 1)),
         ]
         self.help = OnscreenText(text="1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc",
@@ -250,6 +311,7 @@ class LifeViewer(ShowBase):
         self.report = None
         self.accept("escape", self.userExit)
         self.accept("space", self.toggle_live)
+        self.accept("f", self.change_speed)
         self.follow = None
         self.view_distance = 2.8
         self.orbit = 0.
@@ -268,15 +330,17 @@ class LifeViewer(ShowBase):
         minutes = env.ticks*METABOLIC_MINUTES_PER_TICK
         days, minute = divmod(minutes, 1440)
         hour, minute = divmod(minute, 60)
-        self.status.setText(status+f" | tick {env.ticks:,} | metabolic day {days+1} {hour:02}:{minute:02}"
-                            f" | food {sum(env.food.values())}/{env.initial_food}")
+        sealed = sum(obj.portions for obj in env.objects.values() if obj.sealed)
+        high = sum(obj.portions for obj in env.objects.values() if obj.parent is not None)
+        self.status.setText(status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
+                            f" | food {env.food_remaining()}/{env.initial_food} | sealed {sealed} | attached {high}")
         names = [s.bot.name for s in self.subjects]
         for i, (subject, e, text) in enumerate(zip(self.subjects, env.bodies, self.person_text)):
             b = subject.bot
             visible, band, audible = env.contact(i)
             dirs = ("N", "E", "S", "W", "-")
             action = self.pair.last_actions[i]
-            last = ACTIONS[action] if action is not None else "-"
+            last = env.action_names[action] if action is not None else "-"
             sight = f"{names[1-i]} {dirs[visible]} ({('near', 'mid', 'far', '-')[band]})" if visible != 4 else "none"
             hearing = f"signal {dirs[audible]}" if audible != 4 else "none"
             sources = ("none", "seen/touched", "smelled", "remembered")
@@ -288,18 +352,28 @@ class LifeViewer(ShowBase):
                 return f"{sources[source]} {dirs[direction]} ({bands[band]})" if source else "none"
 
             contacts = env.contacts[i]
+            target, held = env.selected(i), env.held(i)
+            def label(obj):
+                if obj is None:
+                    return "-"
+                return KINDS[obj.kind]+(" / open" if obj.fractured else " / high" if obj.height > 1.5 and obj.holder is None else "")
+            effects = env.experiments[i]
             text.setText(f"{b.name} | {b.decisions:,} decisions | {last}\n"
                          f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | fatigue {e.fatigue:.0%}\n"
                          f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%}\n"
                          f"Intimacy {e.intimacy_need:.0%} | offspring {e.offspring_need:.0%} | attachment {e.attachment_need:.0%}\n"
                          f"Sight: {sight} | hearing: {hearing}\n"
                          f"Food: {cue_text(e.resource_cues[0])} | water: {cue_text(e.resource_cues[1])}\n"
-                         f"Eaten {contacts['food_eaten']} | drunk {contacts['water_drunk']} | memory {len(e.memory.cells)} cells")
+                         f"Eaten {contacts['food_eaten']} | drunk {contacts['water_drunk']} | memory {len(e.memory.cells)} cells\n"
+                         f"Target {label(target)} | hand {label(held)} | height {env.elevation[i]:.1f} m\n"
+                         f"Inspected {effects['inspected']} | nuts opened {effects['nuts_opened']} | "
+                         f"fruit/nut eaten {effects['fruit_eaten']+effects['nut_eaten']} | witnessed {sum(env.witnessed[i].values())}")
         labels = []
         for event in list(env.events)[-3:]:
             actor = names[event["actor"]] if event["actor"] is not None else "Both"
             target = f" > {names[event['target']]}" if event["target"] is not None else ""
-            labels.append(f"{event['tick']:>4}  {actor}: {event['kind'].replace('_', ' ')}{target}")
+            object_label = f" ({event['object_kind']} #{event['object_id']})" if "object_kind" in event else ""
+            labels.append(f"{event['tick']:>4}  {actor}: {event['kind'].replace('_', ' ')}{target}{object_label}")
         self.events.setText("\n".join(labels))
 
     def toggle_live(self):
@@ -314,6 +388,16 @@ class LifeViewer(ShowBase):
             self.live = not self.live
         self.next_tick = None
         self.refresh("Observation paused" if not self.live else "Live observation | no reset")
+
+    def change_speed(self):
+        if not self.done:
+            return
+        intervals = (TICK_INTERVAL, .10, .03, 0.)
+        index = min(range(len(intervals)), key=lambda i: abs(intervals[i]-self.tick_interval))
+        self.tick_interval = intervals[(index+1)%len(intervals)]
+        self.next_tick = None
+        mode = f"{self.tick_interval:.2f} s/tick" if self.tick_interval else "one tick per frame"
+        self.help.setText(f"F speed: {mode} | 1 Adam | 2 Eva | Home overview | Space pause | Esc")
 
     def select_person(self, index):
         self.follow = index
@@ -364,7 +448,7 @@ class LifeViewer(ShowBase):
             peak_after, graphics)
         self.done = True
         self.refresh(f"Measured {graphics['mean_fps']:.1f} FPS | RAM {mib(rss_after)} | world continues")
-        self.help.setText("Results saved | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc")
+        self.help.setText("Results saved | F speed | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc")
 
     def update(self, task):
         now = time.perf_counter()
@@ -406,15 +490,15 @@ class LifeViewer(ShowBase):
         return task.cont
 
 
-def run_graphical_benchmark(output, memory_before):
-    viewer = LifeViewer(output, memory_before)
+def run_graphical_benchmark(output, memory_before, gravity=G):
+    viewer = LifeViewer(output, memory_before, gravity=gravity)
     try:
         viewer.run()
     finally:
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v4",
+            "schema": "genesis-live-observation-v5",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

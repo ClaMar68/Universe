@@ -33,11 +33,12 @@ class LifeViewerTests(unittest.TestCase):
                 viewer.update_camera()
                 self.assertEqual(viewer.follow, 0)
                 env = viewer.pair.env
-                food = sum(env.food.values())
+                food = env.food_remaining()
                 for _ in range(5):
                     viewer.taskMgr.step()
                 self.assertIs(viewer.pair.env, env)
-                self.assertLessEqual(sum(env.food.values()), food)
+                self.assertLessEqual(env.food_remaining(), food)
+                self.assertEqual(len(viewer.arena.object_nodes), len(env.objects))
                 image = PNMImage()
                 self.assertTrue(viewer.win.getScreenshot(image))
                 self.assertGreater(image.getXSize(), 300)

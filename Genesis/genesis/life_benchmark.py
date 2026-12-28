@@ -6,7 +6,8 @@ import platform
 from random import Random
 import sys
 import time
-from .learning import ACTIONS, Learner, SharedHabitat, TRIAL_STEPS, METABOLIC_MINUTES_PER_TICK
+from .learning import Learner, SharedHabitat, TRIAL_STEPS, METABOLIC_MINUTES_PER_TICK
+from .experiment import ExperimentHabitat, ExperimentLearner, G
 
 DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 12
@@ -52,21 +53,24 @@ def mib(value):
     return "n/a" if value is None else f"{value/1048576:.2f} MiB"
 
 
-def evaluate_pair(bots, episodes=EVAL_EPISODES):
+def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G):
     health, ticks, reward, completed = ([0., 0.], [0, 0], [0., 0.], [0, 0])
     counts = [Counter(), Counter()]
     resources = [Counter(), Counter()]
+    experiment_counts = [Counter(), Counter()]
+    habitat_type = ExperimentHabitat if isinstance(bots[0], ExperimentLearner) else SharedHabitat
     final_needs = [Counter(), Counter()]
+    habitat_options = {"gravity": gravity} if habitat_type is ExperimentHabitat else {}
     rngs = [Random(74915), Random(74916)]
     for index in range(episodes):
-        env = SharedHabitat(900000+index, trial_limit=TRIAL_STEPS, drives=[b.drives for b in bots])
+        env = habitat_type(900000+index, trial_limit=TRIAL_STEPS, drives=[b.drives for b in bots], **habitat_options)
         while not env.finished:
             actions = [bot.action(env.observe(i), training=False, rng=rngs[i])
                        if env.bodies[i].alive else None for i, bot in enumerate(bots)]
             feedback = env.step(actions)
             for i, action in enumerate(actions):
                 if action is not None:
-                    counts[i][ACTIONS[action]] += 1
+                    counts[i][env.action_names[action]] += 1
                     reward[i] += feedback[i]
         for i, body in enumerate(env.bodies):
             ticks[i] += body.ticks
@@ -76,6 +80,8 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES):
                 resources[i][key] += env.contacts[i][key]
             for key in ("hunger", "thirst", "fatigue"):
                 final_needs[i][key] += getattr(body, key)
+            if isinstance(env, ExperimentHabitat):
+                experiment_counts[i].update(env.experiments[i])
     return [{
         "episodes": episodes,
         "trial_steps": TRIAL_STEPS,
@@ -85,24 +91,25 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES):
         "mean_survival_reward": reward[i]/max(1, ticks[i]),
         "actions": dict(counts[i]),
         "resource_totals": dict(resources[i]),
+        "experiment_totals": dict(experiment_counts[i]),
         "mean_final_needs": {key: value/episodes for key, value in final_needs[i].items()},
     } for i in range(2)]
 
 
-def untrained_reference():
-    return evaluate_pair([Learner("reference Adam", 123), Learner("reference Eva", 124)])
+def untrained_reference(gravity=G):
+    return evaluate_pair([ExperimentLearner("reference Adam", 123), ExperimentLearner("reference Eva", 124)], gravity=gravity)
 
 
 class BenchmarkSubject:
-    def __init__(self, name, seed):
-        self.bot = Learner(name, seed)
+    def __init__(self, name, seed, learner_type, drives=None):
+        self.bot = learner_type(name, seed, drives)
         self.cpu_seconds = 0.
         self.actions = Counter()
 
     def stats(self, pair, index):
         ended = pair.env.finished
         body = pair.env.bodies[index]
-        return {
+        result = {
             "name": self.bot.name,
             "decisions": self.bot.decisions,
             "cpu_seconds": self.cpu_seconds,
@@ -126,12 +133,23 @@ class BenchmarkSubject:
             "reproductive_needs": {key: getattr(pair.env.bodies[index], key) for key in
                                    ("intimacy_need", "offspring_need", "attachment_need")},
         }
+        if isinstance(pair.env, ExperimentHabitat):
+            result["experiment"] = pair.env.experiment_stats(index)
+            result["learned_action_effects"] = len(self.bot.experiences)
+            result["learned_demonstrations"] = sum(self.bot.demonstrations.values())
+            result["reproduced_observed_effects"] = sum(self.bot.reproduced_demonstrations.values())
+        return result
 
 
 class BenchmarkPair:
-    def __init__(self, seed=10000):
-        self.subjects = [BenchmarkSubject("Adam", 1729), BenchmarkSubject("Eva", 2718)]
-        self.env = SharedHabitat(seed, drives=[s.bot.drives for s in self.subjects])
+    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G):
+        learner_type = ExperimentLearner if experimental else Learner
+        habitat_type = ExperimentHabitat if experimental else SharedHabitat
+        traits = drives if drives is not None else (None, None)
+        self.subjects = [BenchmarkSubject("Adam", 1729, learner_type, traits[0]),
+                         BenchmarkSubject("Eva", 2718, learner_type, traits[1])]
+        self.env = habitat_type(seed, drives=[s.bot.drives for s in self.subjects],
+                                **({"gravity": gravity} if experimental else {}))
         self.world_cpu_seconds = 0.
         self.ticks = 0
         self.last_actions = [None, None]
@@ -146,7 +164,7 @@ class BenchmarkPair:
             start = time.thread_time()
             states[i] = self.env.observe(i)
             actions[i] = subject.bot.action(states[i])
-            subject.actions[ACTIONS[actions[i]]] += 1
+            subject.actions[self.env.action_names[actions[i]]] += 1
             subject.cpu_seconds += time.thread_time()-start
         start = time.thread_time()
         rewards = self.env.step(actions)
@@ -156,9 +174,16 @@ class BenchmarkPair:
                 continue
             start = time.thread_time()
             next_state = self.env.observe(i) if self.env.bodies[i].alive else states[i]
-            subject.bot.learn(states[i], actions[i], rewards[i], next_state,
-                              self.env.finished or not self.env.bodies[i].alive,
-                              reproduction_reward=self.env.last_reproductive_feedback[i])
+            terminal = self.env.finished or not self.env.bodies[i].alive
+            if isinstance(self.env, ExperimentHabitat):
+                subject.bot.learn_experiment(states[i], actions[i], rewards[i], next_state, terminal,
+                                             self.env.last_reproductive_feedback[i], self.env.last_effects[i])
+                if self.env.bodies[i].alive:
+                    for demonstration in self.env.last_demonstrations[i]:
+                        subject.bot.see_demonstration(demonstration)
+            else:
+                subject.bot.learn(states[i], actions[i], rewards[i], next_state, terminal,
+                                  reproduction_reward=self.env.last_reproductive_feedback[i])
             subject.cpu_seconds += time.thread_time()-start
         self.ticks += 1
         self.last_actions = actions
@@ -171,7 +196,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     stats = []
-    evaluation = evaluate_pair([subject.bot for subject in pair.subjects])
+    evaluation = evaluate_pair([subject.bot for subject in pair.subjects], gravity=getattr(pair.env, "gravity", G))
     for i, subject in enumerate(pair.subjects):
         bot = subject.bot
         file = output/(bot.name.lower()+"-model.json")
@@ -182,7 +207,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v4-spatial-feature-learning",
+        "schema": "genesis-life-benchmark-v5-object-experiment",
         "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
         "simulated_metabolic_minutes": pair.ticks*METABOLIC_MINUTES_PER_TICK,
         "environment": "single continuous shared habitat; no resets or replenishment",
@@ -211,7 +236,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         "bots": stats,
     }
     (output/"report.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
-    print(f"\nGenesis | Adam & Eva | independent feature Q-learning v4")
+    print(f"\nGenesis | Adam & Eva | independent feature Q-learning v5")
     print(f"Training: {report['actual_total_decisions']:,} decisions / {pair.ticks:,} shared ticks in {elapsed:.3f} s | "
           f"CPU {cpu:.3f} s | {report['training_cpu_percent_one_core']:.1f}% of one core")
     print(f"Rate: {report['training_decisions_per_second']:,.0f} decisions/s")
@@ -245,19 +270,25 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         print(f"  Food eaten {item['resources']['food_eaten']} | water drunk {item['resources']['water_drunk']} | "
               f"known cells {len(item['spatial_memory'])} | health {body['health']:.0%} | "
               f"hunger {body['hunger']:.0%} | thirst {body['thirst']:.0%}")
+        if "experiment" in item:
+            activity = item["experiment"]["actions_and_effects"]
+            print(f"  Objects inspected {activity.get('inspected', 0)} | picked up {activity.get('picked_up', 0)} | "
+                  f"nuts opened {activity.get('nuts_opened', 0)} | nuts eaten {activity.get('nut_eaten', 0)} | "
+                  f"fruit eaten {activity.get('fruit_eaten', 0)} | "
+                  f"distinct effects {item['learned_action_effects']} | witnessed demonstrations {item['learned_demonstrations']}")
         print(f"  Frozen held-out trials (no learning/exploration): mean {ev['mean_steps_alive']:.1f}/{TRIAL_STEPS} steps alive | "
               f"{ev['survived']}/{EVAL_EPISODES} completed alive | final health {ev['mean_final_health']:.3f}")
     print(f"Results: {output.resolve()}")
     return report
 
 
-def run_benchmark(output, decisions=DECISIONS_PER_BOT, *, progress=True):
+def run_benchmark(output, decisions=DECISIONS_PER_BOT, *, progress=True, gravity=G):
     if type(decisions) is not int or decisions < 1:
         raise ValueError("The benchmark requires a positive decision count")
     output = Path(output)/"life-test"/"headless"
     rss_before, peak_before = memory_bytes()
-    pair = BenchmarkPair()
-    baseline = untrained_reference()
+    pair = BenchmarkPair(gravity=gravity)
+    baseline = untrained_reference(gravity)
     rss_start, _ = memory_bytes()
     start, cpu_start = time.perf_counter(), time.process_time()
     interval = max(1, decisions//5)
