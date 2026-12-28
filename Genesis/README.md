@@ -62,3 +62,31 @@ Noch nicht implementiert: automatische Kollisionsdetektion, Drehbewegung und sta
 - NIST, CODATA 2022 – [Newtonian constant of gravitation](https://physics.nist.gov/cuu/pdf/RevModPhys.97.025002.pdf)
 - NIST – [Standard acceleration of gravity](https://physics.nist.gov/cgi-bin/cuu/Value?gn)
 - OpenStax, University Physics Vol. 1 – [Forces](https://openstax.org/books/university-physics-volume-1/pages/5-1-forces), [Work and kinetic energy](https://openstax.org/books/university-physics-volume-1/pages/7-summary), [Momentum and collisions](https://openstax.org/books/university-physics-volume-1/pages/9-summary), [Gravitation](https://openstax.org/books/university-physics-volume-1/pages/13-key-equations).
+
+## Erster Kontinent – Beobachter v1
+
+Aus dem vorhandenen Python-Verzeichnis starten:
+
+```powershell
+python -m genesis --world
+```
+
+Der lokale Browser öffnet die interaktive Beobachterkarte. Ein Webserver und eine Internetverbindung sind dafür nicht erforderlich. Die bisherigen Physikdiagnosen bleiben unverändert.
+
+Der Generator schreibt `output/continent.json` (Modelldaten) und `output/continent.html` (lokaler Viewer). Beim erneuten Start wird dieses erzeugte Szenario ersetzt; andere Experimente können in getrennten Ausgabeverzeichnissen archiviert werden. Für automatisierte Ausführung ohne Browser steht `--no-open` zur Verfügung. Die Eingaben stehen in `config/continent.json`; Seed, Raster und physikalisches Profil bestimmen das Ergebnis reproduzierbar.
+
+Das Standardraster ist 256 × 192 Zellen mit 6,25 km Kantenlänge (1.600 × 1.200 km). Die Karte ist eine regionale, ebene Näherung, noch kein kompletter kugelförmiger Planet. Die Landfläche ergibt sich aus der prozeduralen Küstenlinie. Ein abgegrenzter Kontinent umfasst Küste, Gebirge, Seen, Flüsse, Biotope und Ressourcenvorkommen. Es gibt eine anhand der Modellwerte ausgewählte, fruchtbare Startregion nahe Süßwasser, **noch keine Bewohner**.
+
+### Modellannahmen
+
+- Seed-basierte, versionierte Topografie; Gelände wird nicht durch die Kamera verändert. Keine echte Plattentektonik, Erosion oder geologische Vorgeschichte.
+- Modellierte Jahresmitteltemperatur anhand Breitengrad/Planetenradius und pauschaler Temperaturabnahme mit Höhe. Niederschlag anhand vereinfachter westlicher Feuchtezufuhr und Regenschatten. Parameter sind heuristische Modellannahmen, keine gemessenen Werte.
+- Hydrologische Abflusswege durch gefüllte Geländesenken zum Randmeer, Seen aufgrund der modellierten Senken. Ein konfigurierter Flussabfluss-Schwellenwert bestimmt sichtbare Flüsse. Mittlerer Abfluss ist aus Jahresniederschlag und angenommener Abflussquote abgeleitet; keine dynamischen Wasserstände, saisonalen Niederschläge, Grundwasser- oder Verdunstungssimulation. Die Abflussbilanz wird geprüft.
+- Biotope und relative Bodeneignung aus Klima und Gelände. Ressourcen und Tierhabitate sind boolesche Potenzialindikatoren, keine vorgegebenen Tierpopulationen, Erzvorräte oder Nahrungslager.
+- Die Physikprofile sind verknüpft; die veränderte Gravitation wird dokumentiert. Das vereinfachte Gelände-/Klimamodell berechnet noch keine durch alternative Gravitation verursachten geologischen oder atmosphärischen Effekte.
+- Der Viewer hat keinen Einfluss auf Weltzustand oder Geografie und kann keine Ressourcen verändern. Er bietet Zoom, Verschieben, Ortsauswahl und Ebenen für Relief, Biotope, Niederschlag, Temperatur und Ressourcen. Eine begehbare 3D-Ansicht und ein zeitlich fortschreitendes Ökosystem folgen separat.
+- Die Zukunftsarchitektur sieht eine grobe globale Geografie mit reproduzierbarer regionaler Verfeinerung vor. Die aktuelle Kontinentkarte definiert noch keine anderen Kontinente.
+
+Fachlicher Hintergrund: [USGS – Streamflow and the water cycle](https://www.usgs.gov/media/images/streamflow-moves-water-part-natural-water-cycle), [USGS – Watersheds and Drainage Basins](https://www.usgs.gov/water-science-school/science/watersheds-and-drainage-basins). Die prozeduralen Modellparameter sind keine von USGS abgeleiteten Messdaten.
+
+Tests: `python -m unittest discover -s tests -v`.

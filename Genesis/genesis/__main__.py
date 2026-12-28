@@ -1,15 +1,33 @@
 import argparse
+import webbrowser
 from pathlib import Path
 from .physics import PhysicsProfile, fall_from_rest
+from .world import WorldSettings, generate_world, save_world
 
 
 def main():
     parser = argparse.ArgumentParser(description="Genesis physics diagnostics")
     parser.add_argument("--profile", default=str(Path(__file__).resolve().parents[1]/"config"/"earth.json"))
     parser.add_argument("--height", type=float, default=10.)
+    parser.add_argument("--world", action="store_true", help="Generate the continent and open the local observer map")
+    parser.add_argument("--world-config", default=str(Path(__file__).resolve().parents[1]/"config"/"continent.json"))
+    parser.add_argument("--output", default=str(Path(__file__).resolve().parents[1]/"output"))
+    parser.add_argument("--no-open", action="store_true")
     args = parser.parse_args()
     try:
         profile = PhysicsProfile.load(args.profile)
+        if args.world:
+            settings = WorldSettings.load(args.world_config)
+            print("Genesis | Generating deterministic continent...", flush=True)
+            world = generate_world(settings, profile)
+            viewer = save_world(world, args.output)
+            print(f"Land area: {world['meta']['land_km2']:,} km²")
+            print(f"Highest point: {world['meta']['highest_m']:.1f} m")
+            print(f"World SHA-256: {world['meta']['fingerprint']}")
+            print(f"Local observer: {viewer}")
+            if not args.no_open:
+                webbrowser.open(viewer.as_uri())
+            return
         duration, speed = fall_from_rest(args.height, profile.surface_gravity)
     except (OSError, ValueError) as error:
         parser.error(str(error))
