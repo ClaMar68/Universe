@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from genesis.learning import (
     ACTIONS, BOND, OFFSPRING, ORIENT, SIGNAL, Drives, Learner,
-    SharedHabitat, TRIAL_STEPS,
+    SharedHabitat, TRIAL_STEPS, CUE_NONE, CUE_SEEN, CUE_SMELLED, CUE_REMEMBERED,
 )
 from genesis.life_benchmark import BenchmarkPair, evaluate_pair, frame_statistics, run_benchmark
 
@@ -15,32 +15,37 @@ class LearningTests(unittest.TestCase):
     def test_independent_memory_and_reproducibility(self):
         pair, replica = BenchmarkPair(), BenchmarkPair()
         adam, eva = [s.bot for s in pair.subjects]
-        self.assertIsNot(adam.q, eva.q)
+        self.assertIsNot(adam.weights, eva.weights)
+        self.assertIsNot(pair.env.bodies[0].memory, pair.env.bodies[1].memory)
         self.assertIsNot(adam.visits, eva.visits)
         self.assertIsNot(adam.observations, eva.observations)
         self.assertIsNot(pair.env.bodies[0], pair.env.bodies[1])
         self.assertNotEqual(pair.env.bodies[0].position, pair.env.bodies[1].position)
-        self.assertFalse(adam.q)
-        self.assertFalse(eva.q)
+        self.assertFalse(adam.weights)
+        self.assertFalse(pair.env.bodies[0].memory.cells)
+        self.assertFalse(eva.weights)
+        self.assertFalse(pair.env.bodies[1].memory.cells)
         for _ in range(500):
             pair.tick()
             replica.tick()
         self.assertEqual(adam.snapshot(), replica.subjects[0].bot.snapshot())
         self.assertEqual(eva.snapshot(), replica.subjects[1].bot.snapshot())
-        self.assertNotEqual(adam.q, eva.q)
+        self.assertNotEqual(adam.weights, eva.weights)
         self.assertEqual(pair.env.food, replica.env.food)
 
     def test_q_learning_updates_from_consequence(self):
         bot = Learner("test", 42, Drives(curiosity=0))
-        state = (0, 1, 2, 0, 1, 4, 4, 3, 0, 4, 0, 0, 0, 0)
-        after = (0, 0, 2, 0, 1, 4, 4, 3, 0, 4, 0, 0, 0, 0)
+        env = self.adjacent()
+        env.water = {env.bodies[0].position}
+        state = env.observe(0)
+        after = state[:1]+(0,)+state[2:]
         bot.learn(state, 5, .2, after, False)
-        self.assertAlmostEqual(bot.q[state][5], .04)
+        self.assertAlmostEqual(bot.value(state, 5), .05)
         self.assertEqual(bot.visits[(state, 5)], 1)
         self.assertEqual(bot.decisions, 1)
         self.assertEqual(bot.action(state, training=False), 5)
         bot.learn(state, 5, -.4, after, True)
-        self.assertLess(bot.q[state][5], 0.)
+        self.assertLess(bot.value(state, 5), 0.)
 
     def adjacent(self, drives=None):
         habitat = SharedHabitat(123, drives=drives)
@@ -51,7 +56,7 @@ class LearningTests(unittest.TestCase):
     def test_shared_food_and_observation(self):
         habitat = self.adjacent()
         habitat.food = {(4, 4): 1}
-        self.assertEqual(len(habitat.observe(0)), 14)
+        self.assertEqual(len(habitat.observe(0)), 20)
         self.assertEqual(habitat.peer_cue(0), 1)
         self.assertEqual(habitat.peer_cue(1), 3)
         self.assertEqual(habitat.observe(1)[5], 3)
@@ -106,8 +111,8 @@ class LearningTests(unittest.TestCase):
             current = sum(env.food.values())
             self.assertLessEqual(current, remaining)
             remaining = current
-        self.assertTrue(env.finished)
         self.assertLess(remaining, env.initial_food)
+        self.assertFalse(env.finished)
 
     def test_sight_and_hearing_are_directional_and_local(self):
         env = self.adjacent()
@@ -142,7 +147,7 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(env.bond_agreements, 0)
         self.assertEqual(env.last_reproductive_feedback, (0., 0.))
         self.assertGreater(env.bodies[0].intimacy_need, before)
-        self.assertEqual(env.observe(1)[-1], 1)
+        self.assertEqual(env.observe(1)[13], 1)
         env.step((6, BOND))
         self.assertEqual(env.bond_agreements, 1)
         self.assertEqual(env.bodies[0].intimacy_need, 0.)
@@ -151,7 +156,7 @@ class LearningTests(unittest.TestCase):
         learner = Learner("no other rewards", 42, Drives(survival=0, curiosity=0))
         state = env.observe(0)
         learner.learn(state, BOND, 0., state, True, reproduction_reward=earned)
-        self.assertGreater(learner.q[state][BOND], 0.)
+        self.assertGreater(learner.value(state, BOND), 0.)
         env.step((OFFSPRING, OFFSPRING))
         self.assertEqual(env.offspring_agreements, 1)
         self.assertEqual(env.bodies[0].offspring_need, 0.)
@@ -199,7 +204,115 @@ class LearningTests(unittest.TestCase):
                 self.assertLessEqual(item["decisions"], report["training_world_ticks"])
                 self.assertEqual(saved["decisions"], item["decisions"])
                 self.assertEqual(item["model_file_bytes"], path.stat().st_size)
-                self.assertGreater(len(saved["q"]), 0)
+                self.assertGreater(len(saved["weights"]), 0)
+                self.assertGreater(len(item["spatial_memory"]), 0)
+
+    def test_limited_senses_and_independent_spatial_memory(self):
+        env = self.adjacent()
+        env.food, env.water = {(8, 8): 2}, {(8, 8)}
+        body = env.bodies[0]
+        body.position, body.heading = (0, 0), 0
+        env.observe(0)
+        self.assertEqual(body.resource_cues, ((4, 4, CUE_NONE), (4, 4, CUE_NONE)))
+        self.assertNotIn((8, 8), body.memory.cells)
+        self.assertFalse(env.bodies[1].memory.cells)
+        body.position, body.heading = (8, 5), 2
+        env.observe(0)
+        self.assertEqual(body.resource_cues, ((2, 2, CUE_SEEN), (2, 2, CUE_SEEN)))
+        self.assertIn((8, 8), body.memory.food)
+        self.assertIn((8, 8), body.memory.water)
+        body.heading = 0
+        env.observe(0)
+        self.assertEqual(body.resource_cues, ((2, 2, CUE_REMEMBERED), (2, 2, CUE_REMEMBERED)))
+        env.food[(8, 8)] = 0
+        env.observe(0)
+        self.assertIn((8, 8), body.memory.food)
+        body.heading = 2
+        env.observe(0)
+        self.assertNotIn((8, 8), body.memory.food)
+        self.assertEqual(body.resource_cues[0], (4, 4, CUE_NONE))
+        self.assertFalse(env.bodies[1].memory.cells)
+
+    def test_smell_behind_does_not_supply_exact_coordinates_or_water_map(self):
+        env = self.adjacent()
+        env.food, env.water = {(4, 6): 1}, {(4, 6)}
+        env.bodies[0].heading = 0
+        env.observe(0)
+        body = env.bodies[0]
+        self.assertEqual(body.resource_cues[0], (2, 2, CUE_SMELLED))
+        self.assertEqual(body.resource_cues[1], (4, 4, CUE_NONE))
+        self.assertNotIn((4, 6), body.memory.cells)
+
+    def test_learned_features_transfer_across_headings_and_unrelated_peer_state(self):
+        bot = Learner("test", 42, Drives(curiosity=0))
+        env = self.adjacent()
+        state = list(env.observe(0))
+        state[5:10] = [1, 1, 4, 3, 4]
+        state[14:18] = [1, 1, CUE_SEEN, CUE_SEEN]
+        state[19] = 0
+        state = tuple(state)
+        rotated = list(state)
+        rotated[5:7] = [2, 2]
+        rotated = tuple(rotated)
+        self.assertEqual(bot.action_values(state), [0.]*len(ACTIONS))
+        bot.learn(state, 1, .2, state, True)
+        self.assertGreater(bot.value(rotated, 2), bot.value(rotated, 0))
+        self.assertGreater(bot.value(rotated, 2), 0.)
+        different_peer = list(rotated)
+        different_peer[7:10] = [3, 1, 3]
+        self.assertGreater(bot.value(tuple(different_peer), 2), 0.)
+
+    def test_urgent_untrained_bots_still_choose_all_actions(self):
+        env = self.adjacent()
+        body = env.bodies[0]
+        body.hunger = body.thirst = body.fatigue = 1.
+        state = env.observe(0)
+        bot = Learner("untrained", 42)
+        self.assertEqual(bot.action_weights(state), [1.]*len(ACTIONS))
+        self.assertEqual({bot.action(state) for _ in range(500)}, set(range(len(ACTIONS))))
+
+    def test_slower_metabolism_and_no_immortality(self):
+        env = self.adjacent()
+        env.food.clear()
+        env.water.clear()
+        for _ in range(180):
+            env.step((6, 6))
+        self.assertTrue(all(b.alive for b in env.bodies))
+        previous_health = [b.health for b in env.bodies]
+        for _ in range(2000):
+            if env.finished:
+                break
+            env.step(tuple(6 if b.alive else None for b in env.bodies))
+        self.assertTrue(env.finished)
+        self.assertTrue(all(b.health == 0. for b in env.bodies))
+        self.assertTrue(all(h > 0. for h in previous_health))
+        self.assertEqual(sum(env.food.values()), 0)
+
+    def test_real_learning_uses_resources_without_refill(self):
+        pair = BenchmarkPair()
+        for _ in range(1200):
+            if not pair.tick():
+                break
+        env = pair.env
+        for i, body in enumerate(env.bodies):
+            self.assertTrue(body.alive)
+            self.assertGreater(env.contacts[i]["food_eaten"], 3)
+            self.assertGreater(env.contacts[i]["water_drunk"], 3)
+            self.assertGreater(len(body.memory.cells), 0)
+        self.assertEqual(sum(env.food.values())+sum(c["food_eaten"] for c in env.contacts), env.initial_food)
+
+    def test_seeded_long_run_can_exhaust_resources_and_die(self):
+        pair = BenchmarkPair()
+        for _ in range(12000):
+            if not pair.tick():
+                break
+        env = pair.env
+        self.assertTrue(env.finished)
+        self.assertEqual(sum(env.food.values()), 0)
+        self.assertEqual(sum(c["food_eaten"] for c in env.contacts), env.initial_food)
+        self.assertTrue(all(b.cumulative_damage["hunger"] > .9 for b in env.bodies))
+        self.assertTrue(all(b.ticks > 1200 for b in env.bodies))
+        self.assertFalse(pair.tick())
 
     def test_frame_measurements(self):
         stats = frame_statistics([.01]*19+[.05])

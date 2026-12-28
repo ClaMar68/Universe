@@ -10,7 +10,7 @@ from panda3d.core import (
     GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter,
     LineSegs, TextNode, loadPrcFileData,
 )
-from .learning import SIZE, ACTIONS
+from .learning import SIZE, ACTIONS, METABOLIC_MINUTES_PER_TICK
 from .humans import HumanMesh
 from .life_benchmark import (
     BenchmarkPair, DECISIONS_PER_BOT, untrained_reference, finish_benchmark,
@@ -190,7 +190,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis | Adam and Eva | 3D performance test\n"
+        loadPrcFileData("", "window-title Genesis v4 | Adam and Eva | 3D learning test\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -224,9 +224,9 @@ class LifeViewer(ShowBase):
                                    scale=.031, align=TextNode.ALeft, mayChange=True,
                                    fg=(.88, .91, .94, 1))
         self.person_text = [
-            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .41), scale=.032,
+            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .48), scale=.032,
                          align=TextNode.ALeft, mayChange=True, fg=(.86, .93, 1, 1)),
-            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .41), scale=.032,
+            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .48), scale=.032,
                          align=TextNode.ARight, mayChange=True, fg=(1, .87, .78, 1)),
         ]
         self.help = OnscreenText(text="1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc",
@@ -265,7 +265,11 @@ class LifeViewer(ShowBase):
 
     def refresh(self, status):
         env = self.pair.env
-        self.status.setText(status+f" | tick {env.ticks:,} | food {sum(env.food.values())}/{env.initial_food}")
+        minutes = env.ticks*METABOLIC_MINUTES_PER_TICK
+        days, minute = divmod(minutes, 1440)
+        hour, minute = divmod(minute, 60)
+        self.status.setText(status+f" | tick {env.ticks:,} | metabolic day {days+1} {hour:02}:{minute:02}"
+                            f" | food {sum(env.food.values())}/{env.initial_food}")
         names = [s.bot.name for s in self.subjects]
         for i, (subject, e, text) in enumerate(zip(self.subjects, env.bodies, self.person_text)):
             b = subject.bot
@@ -275,11 +279,22 @@ class LifeViewer(ShowBase):
             last = ACTIONS[action] if action is not None else "-"
             sight = f"{names[1-i]} {dirs[visible]} ({('near', 'mid', 'far', '-')[band]})" if visible != 4 else "none"
             hearing = f"signal {dirs[audible]}" if audible != 4 else "none"
+            sources = ("none", "seen/touched", "smelled", "remembered")
+            bands = ("here", "near", "mid", "far", "-")
+            def cue_text(cue):
+                direction, band, source = cue
+                if source == 2:
+                    return f"smelled {dirs[direction]}"
+                return f"{sources[source]} {dirs[direction]} ({bands[band]})" if source else "none"
+
+            contacts = env.contacts[i]
             text.setText(f"{b.name} | {b.decisions:,} decisions | {last}\n"
                          f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | fatigue {e.fatigue:.0%}\n"
                          f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%}\n"
                          f"Intimacy {e.intimacy_need:.0%} | offspring {e.offspring_need:.0%} | attachment {e.attachment_need:.0%}\n"
-                         f"Sight: {sight} | hearing: {hearing}")
+                         f"Sight: {sight} | hearing: {hearing}\n"
+                         f"Food: {cue_text(e.resource_cues[0])} | water: {cue_text(e.resource_cues[1])}\n"
+                         f"Eaten {contacts['food_eaten']} | drunk {contacts['water_drunk']} | memory {len(e.memory.cells)} cells")
         labels = []
         for event in list(env.events)[-3:]:
             actor = names[event["actor"]] if event["actor"] is not None else "Both"
@@ -399,13 +414,20 @@ def run_graphical_benchmark(output, memory_before):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v3",
+            "schema": "genesis-live-observation-v4",
+            "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
+            "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,
             "both_dead": env.finished,
             "contacts": env.contact_summary(),
             "individuals": [subject.stats(viewer.pair, i) for i, subject in enumerate(viewer.subjects)],
         }
         (viewer.output/"observation.json").write_text(json.dumps(observation, indent=2), encoding="utf-8")
+        for subject in viewer.subjects:
+            name = subject.bot.name.lower()
+            (viewer.output/(name+"-live-model.json")).write_text(
+                json.dumps(subject.bot.snapshot(), separators=(",", ":"), allow_nan=False), encoding="utf-8")
+        print(f"Final observation: {viewer.output.joinpath('observation.json').resolve()}", flush=True)
         viewer.destroy()
     if not viewer.done:
         print("3D benchmark interrupted; no new complete 3D report was written.", flush=True)

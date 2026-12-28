@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from math import sqrt, hypot
+from functools import lru_cache
 from collections import Counter, deque
 from random import Random
 
@@ -9,7 +10,54 @@ SIGHT_RANGE = 6.
 HEARING_RANGE = 5.
 DIRECTIONS = ((0, -1), (1, 0), (0, 1), (-1, 0))
 SIZE = 9
-TRIAL_STEPS = 360
+TRIAL_STEPS = 1200
+METABOLIC_MINUTES_PER_TICK = 5
+SMELL_RANGE = 2.
+CUE_NONE, CUE_SEEN, CUE_SMELLED, CUE_REMEMBERED = range(4)
+
+
+def need_band(value):
+    return min(4, int(value*5))
+
+
+def urgency(value):
+    return .25*value + .75*value*value
+
+
+@lru_cache(maxsize=SIZE*SIZE*4)
+def local_cells(position, heading):
+    x, y = position
+    hx, hy = DIRECTIONS[heading]
+    visible, smell = [], []
+    for cy in range(SIZE):
+        for cx in range(SIZE):
+            dx, dy = cx-x, cy-y
+            distance = hypot(dx, dy)
+            if distance == 0 or distance <= SIGHT_RANGE and (dx*hx+dy*hy) >= .5*distance:
+                visible.append(((cx, cy), distance))
+            if 0 < distance <= SMELL_RANGE:
+                smell.append(((cx, cy), distance))
+    return tuple(sorted(visible, key=lambda entry: (entry[1], entry[0]))), tuple(sorted(smell, key=lambda entry: (entry[1], entry[0])))
+
+
+@dataclass
+class SpatialMemory:
+    cells: dict = field(default_factory=dict)
+    food: set = field(default_factory=set)
+    water: set = field(default_factory=set)
+
+    def remember(self, cell, food, water, tick):
+        self.cells[cell] = (bool(food), bool(water), tick)
+        for present, known in ((food, self.food), (water, self.water)):
+            if present:
+                known.add(cell)
+            else:
+                known.discard(cell)
+
+    def snapshot(self):
+        return [{"cell": list(cell), "food": food, "water": water, "last_seen_tick": tick}
+                for cell, (food, water, tick) in sorted(self.cells.items())]
+
 
 
 @dataclass(frozen=True)
@@ -44,6 +92,9 @@ class Body:
     offspring_need: float = 0.
     attachment_need: float = 0.
     offer: int = 0
+    memory: SpatialMemory = field(default_factory=SpatialMemory)
+    resource_cues: tuple = ((4, 4, CUE_NONE), (4, 4, CUE_NONE))
+    cumulative_damage: Counter = field(default_factory=Counter)
 
     def __post_init__(self):
         self.intimacy_need = .35*self.drives.sexual_drive
@@ -52,9 +103,9 @@ class Body:
 
     def grow_reproductive_needs(self):
         for name, strength, rate in (
-            ("intimacy_need", self.drives.sexual_drive, .008),
-            ("offspring_need", self.drives.desire_for_children, .004),
-            ("attachment_need", self.drives.attachment, .006),
+            ("intimacy_need", self.drives.sexual_drive, .001),
+            ("offspring_need", self.drives.desire_for_children, .0005),
+            ("attachment_need", self.drives.attachment, .0008),
         ):
             setattr(self, name, min(strength, getattr(self, name)+rate*strength))
 
@@ -63,7 +114,10 @@ class Body:
         return self.health > 0
 
     def deficit(self):
-        return .4*self.hunger + .45*self.thirst + .15*self.fatigue
+        return .4*urgency(self.hunger) + .45*urgency(self.thirst) + .15*urgency(self.fatigue)
+
+    def physical_capacity(self):
+        return 1.-max(self.hunger, self.thirst, self.fatigue)**2
 
 
 class SharedHabitat:
@@ -107,12 +161,39 @@ class SharedHabitat:
             return 1 if dx > 0 else 3
         return 2 if dy > 0 else 0
 
-    def cue(self, position, resource):
-        for direction in range(4):
-            cell = self.neighbor(position, direction)
-            if cell != position and resource(cell):
-                return direction
-        return 4
+    def sense_resources(self, index):
+        body = self.bodies[index]
+        pos, memory = body.position, body.memory
+        visible, nearby = local_cells(pos, body.heading)
+        seen_food, seen_water = [], []
+        for cell, distance in visible:
+            food, water = self.food.get(cell, 0) > 0, cell in self.water
+            memory.remember(cell, food, water, self.ticks)
+            if food:
+                seen_food.append((cell, distance))
+            if water:
+                seen_water.append((cell, distance))
+
+        def describe(cell, distance, source):
+            band = 0 if distance == 0 else 1 if distance <= 1 else 2 if distance <= 3 else 3
+            return self.bearing(pos, cell), band, source
+
+        def nearest(seen, known, odor=False):
+            if seen and seen[0][1] == 0:
+                return describe(*seen[0], CUE_SEEN)
+            scented = next(((cell, distance) for cell, distance in nearby
+                            if self.food.get(cell, 0) > 0), None) if odor else None
+            if seen and (scented is None or seen[0][1] <= scented[1]):
+                return describe(*seen[0], CUE_SEEN)
+            if scented is not None:
+                return self.bearing(pos, scented[0]), 2, CUE_SMELLED
+            if known:
+                cell = min(known, key=lambda cell: (hypot(cell[0]-pos[0], cell[1]-pos[1]), cell))
+                return describe(cell, hypot(cell[0]-pos[0], cell[1]-pos[1]), CUE_REMEMBERED)
+            return 4, 4, CUE_NONE
+
+        body.resource_cues = (nearest(seen_food, memory.food, True), nearest(seen_water, memory.water))
+        return body.resource_cues
 
     def contact(self, index):
         body, peer = self.bodies[index], self.bodies[1-index]
@@ -135,15 +216,16 @@ class SharedHabitat:
     def observe(self, index):
         body = self.bodies[index]
         pos = body.position
-        food = lambda cell: self.food.get(cell, 0) > 0
-        water = self.water.__contains__
+        food, water = self.sense_resources(index)
         contact = self.contact(index)
         peer_offer = self.bodies[1-index].offer if contact[0] != 4 or contact[2] != 4 else 0
-        return (min(2, int(body.hunger*3)), min(2, int(body.thirst*3)),
-                min(2, int(body.fatigue*3)), int(food(pos)), int(water(pos)),
-                self.cue(pos, food), self.cue(pos, water), *contact,
-                min(2, int(body.intimacy_need*3)), min(2, int(body.offspring_need*3)),
-                min(2, int(body.attachment_need*3)), peer_offer)
+        walls = sum((1 << d) for d in range(4) if self.neighbor(pos, d) == pos)
+        return (need_band(body.hunger), need_band(body.thirst), need_band(body.fatigue),
+                int(self.food.get(pos, 0) > 0), int(pos in self.water),
+                food[0], water[0], *contact,
+                need_band(body.intimacy_need), need_band(body.offspring_need),
+                need_band(body.attachment_need), peer_offer,
+                food[1], water[1], food[2], water[2], need_band(1-body.health), walls)
 
     @property
     def finished(self):
@@ -176,23 +258,30 @@ class SharedHabitat:
             if action is None:
                 continue
             previous_deficit, previous_health = body.deficit(), body.health
-            body.hunger += .012
-            body.thirst += .018
-            body.fatigue += .010
+            body.hunger += .0012
+            body.thirst += .0022
+            body.fatigue += .004
             body.grow_reproductive_needs()
             if action < 4:
                 body.heading = action
                 if not contested and destinations[i] != origins[1-i]:
                     body.position = destinations[i]
-                body.fatigue += .006
-            elif action == 4 and self.food.get(body.position, 0):
-                if body.hunger >= .05:
+                body.fatigue += .0015
+            elif action == 4:
+                self.contacts[i]["eat_attempts"] += 1
+                if self.food.get(body.position, 0) and body.hunger >= .05:
                     self.food[body.position] -= 1
                     body.hunger -= .34
-            elif action == 5 and body.position in self.water:
-                body.thirst -= .46
+                    self.contacts[i]["food_eaten"] += 1
+                    self.event("ate", i)
+            elif action == 5:
+                self.contacts[i]["drink_attempts"] += 1
+                if body.position in self.water and body.thirst >= .05:
+                    body.thirst -= .46
+                    self.contacts[i]["water_drunk"] += 1
+                    self.event("drank", i)
             elif action == 6:
-                body.fatigue -= .14
+                body.fatigue -= .024
             elif action == TURN_LEFT:
                 body.heading = (body.heading-1)%4
             elif action == TURN_RIGHT:
@@ -216,9 +305,15 @@ class SharedHabitat:
                     self.event(label, i)
             body.hunger, body.thirst, body.fatigue = map(
                 clip, (body.hunger, body.thirst, body.fatigue))
-            body.health = clip(body.health - .035*(
-                max(0., body.hunger-.85) + max(0., body.thirst-.85) +
-                max(0., body.fatigue-.95)))
+            damage_by_need = {
+                "hunger": .0008*max(0., body.hunger-.85)/.15,
+                "thirst": .004*max(0., body.thirst-.85)/.15,
+                "fatigue": .0005*max(0., body.fatigue-.95)/.05,
+            }
+            body.cumulative_damage.update(damage_by_need)
+            damage = sum(damage_by_need.values())
+            recovery = .0006 if max(body.hunger, body.thirst, body.fatigue) < .6 else 0.
+            body.health = clip(body.health - damage + recovery)
             body.ticks += 1
             if not body.alive:
                 body.signaling = False
@@ -276,7 +371,7 @@ class SharedHabitat:
                 for field in attributes:
                     setattr(body, field, 0.)
                 body.offer = 0
-                reward.append(.30*relief)
+                reward.append(.30*relief*body.physical_capacity())
             return tuple(reward)
         return (0., 0.)
 
@@ -298,37 +393,69 @@ class Learner:
         self.seed = seed
         self.drives = drives if drives is not None else Drives()
         self.rng = Random(seed)
-        self.q = {}
+        self.weights = {}
         self.visits = {}
         self.observations = {}
+        self.traces = {}
         self.decisions = 0
 
     @property
     def epsilon(self):
-        return max(.06, .35/(1+self.decisions/8000))
+        return max(.10, .45/(1+self.decisions/1600))
 
     def action_weights(self, state):
         weights = [1.]*len(ACTIONS)
-        if len(state) < 14:
-            return weights
         visible, _, audible = state[7:10]
         intimacy, offspring, attachment, invitation = state[10:14]
         if visible != 4 or audible != 4:
-            pair = self.drives.sexual_drive*(.25+.75*intimacy/2)
-            pair += .5*self.drives.attachment*(.25+.75*attachment/2)
-            family = self.drives.desire_for_children*(.25+.75*offspring/2)
-            weights[BOND] += 3*pair*(2 if invitation == 1 else 1)
-            weights[OFFSPRING] += 3*family*(2 if invitation == 2 else 1)
+            capacity = 1.-(max(state[:3])/4)**2
+            pair = self.drives.sexual_drive*(.25+.75*intimacy/4)
+            pair += .5*self.drives.attachment*(.25+.75*attachment/4)
+            family = self.drives.desire_for_children*(.25+.75*offspring/4)
+            weights[BOND] += 3*capacity*pair*(2 if invitation == 1 else 1)
+            weights[OFFSPRING] += 3*capacity*family*(2 if invitation == 2 else 1)
         return weights
+
+    @staticmethod
+    def features(state, action):
+        h, t, f, food, water, fd, wd, peer, distance, audible, intimate, offspring, attachment, offer, fr, wr, fs, ws, damage, walls = state
+        group = "move" if action < 4 else ACTIONS[action]
+        common = ((group, "bias"), (group, "hunger", h), (group, "thirst", t),
+                  (group, "fatigue", f), (group, "damage", damage))
+        if action < 4:
+            def relative(direction):
+                return (direction-action)%4 if direction < 4 else 4
+            rf, rw = relative(fd), relative(wd)
+            return common + (("move", "food", rf, fr, h),
+                             ("move", "water", rw, wr, t),
+                             ("move", "food_bearing", rf, h),
+                             ("move", "water_bearing", rw, t),
+                             ("move", "food_source", rf, fs),
+                             ("move", "water_source", rw, ws),
+                             ("move", "blocked", int(bool(walls & (1 << action)))),
+                             ("move", "at_resource", food, water),
+                             ("move", "peer", relative(peer), distance))
+        if action in (4, 5, 6):
+            return common + ((group, "food_here", food, h), (group, "water_here", water, t),
+                             (group, "food_here_general", food), (group, "water_here_general", water))
+        return common + ((group, "contact", int(peer != 4), int(audible != 4), distance),
+                         (group, "social", intimate, offspring, attachment, offer),
+                         (group, "resources", food, water))
+
+    def value(self, state, action):
+        return sum(self.weights.get(key, 0.) for key in self.features(state, action))
+
+    def action_values(self, state):
+        if not self.weights:
+            return [0.]*len(ACTIONS)
+        return [self.value(state, a) for a in range(len(ACTIONS))]
 
     def action(self, state, *, training=True, rng=None):
         rng = self.rng if rng is None else rng
         weights = self.action_weights(state)
         if training and rng.random() < self.epsilon:
             return rng.choices(range(len(ACTIONS)), weights=weights, k=1)[0]
-        values = self.q.get(state)
-        if values is None:
-            return rng.choices(range(len(ACTIONS)), weights=weights, k=1)[0]
+        values = self.action_values(state)
         best = max(values)
         candidates = [i for i, value in enumerate(values) if value == best]
         return rng.choices(candidates, weights=[weights[i] for i in candidates], k=1)[0]
@@ -340,21 +467,35 @@ class Learner:
         reward = self.drives.survival*2*survival_reward+reproduction_reward
         seen = self.observations.get(next_state, 0)+1
         self.observations[next_state] = seen
-        reward += self.drives.curiosity*(.015/sqrt(count)+.015/sqrt(seen))
-        values = self.q.setdefault(state, [0.]*len(ACTIONS))
-        future = 0. if terminal else max(self.q.get(next_state, (0.,)))
-        values[action] += .2*(reward + .96*future-values[action])
+        reward += self.drives.curiosity*(.0015/sqrt(count)+.0015/sqrt(seen))
+        features = self.features(state, action)
+        prediction = sum(self.weights.get(k, 0.) for k in features)
+        if prediction < max(self.action_values(state))-1e-12:
+            self.traces.clear()
+        future = 0. if terminal else max(self.action_values(next_state))
+        delta = reward + .96*future-prediction
+        for k in list(self.traces):
+            self.traces[k] *= .96*.65
+            if self.traces[k] < .005:
+                del self.traces[k]
+        for k in features:
+            self.traces[k] = 1.
+        rate = .25/len(features)
+        for k, trace in self.traces.items():
+            self.weights[k] = max(-2., min(2., self.weights.get(k, 0.)+rate*delta*trace))
+        if terminal:
+            self.traces.clear()
         self.decisions += 1
 
     def snapshot(self):
         return {
-            "schema": "genesis-tabular-q-v3-three-drives",
+            "schema": "genesis-feature-q-v4",
             "name": self.name,
             "seed": self.seed,
             "drives": vars(self.drives).copy(),
             "actions": list(ACTIONS),
             "decisions": self.decisions,
-            "q": [[list(state), values.copy()] for state, values in sorted(self.q.items())],
+            "weights": [[list(key), value] for key, value in sorted(self.weights.items())],
             "observations": [[list(state), count] for state, count in sorted(self.observations.items())],
             "visits": [[list(state), action, count]
                        for (state, action), count in sorted(self.visits.items())],
