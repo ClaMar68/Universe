@@ -298,3 +298,20 @@ def save_world(world, output):
     viewer = output/"continent.html"
     viewer.write_text(template.replace("__WORLD_DATA__",data.replace("<","\\u003c")),encoding="utf-8")
     return viewer.resolve()
+
+
+def load_saved_world(path):
+    world = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(world,dict) or not isinstance(world.get("meta"),dict):
+        raise ValueError("Invalid saved world data")
+    meta = world["meta"]
+    expected = meta.pop("fingerprint",None)
+    try:
+        actual = fingerprint(world)
+    finally:
+        meta["fingerprint"] = expected
+    if expected != actual:
+        raise ValueError("Saved world fingerprint does not match; the world was not modified")
+    if meta.get("model") != MODEL_VERSION:
+        raise ValueError("Unsupported saved world model")
+    return world

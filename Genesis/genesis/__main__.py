@@ -2,19 +2,41 @@ import argparse
 import webbrowser
 from pathlib import Path
 from .physics import PhysicsProfile, fall_from_rest
-from .world import WorldSettings, generate_world, save_world
+from .world import WorldSettings, generate_world, save_world, load_saved_world
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Genesis physics diagnostics")
+    parser = argparse.ArgumentParser(description="Genesis | physics, continent and 3D observer")
     parser.add_argument("--profile", default=str(Path(__file__).resolve().parents[1]/"config"/"earth.json"))
     parser.add_argument("--height", type=float, default=10.)
-    parser.add_argument("--world", action="store_true", help="Generate the continent and open the local observer map")
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--world", action="store_true", help="Generate the continent and open the local observer map")
+    mode.add_argument("--view", action="store_true", help="Open the saved continent in the native 3D observer")
     parser.add_argument("--world-config", default=str(Path(__file__).resolve().parents[1]/"config"/"continent.json"))
     parser.add_argument("--output", default=str(Path(__file__).resolve().parents[1]/"output"))
     parser.add_argument("--no-open", action="store_true")
     args = parser.parse_args()
     try:
+        if args.view:
+            try:
+                from .viewer import ContinentViewer
+            except ImportError as error:
+                parser.error(f"3D viewer requires Panda3D and NumPy: {error}")
+            saved=Path(args.output)/"continent.json"
+            if saved.exists():
+                world=load_saved_world(saved)
+            else:
+                print("Genesis | No saved continent; generating deterministic continent...",flush=True)
+                profile=PhysicsProfile.load(args.profile)
+                world=generate_world(WorldSettings.load(args.world_config),profile)
+                save_world(world,args.output)
+            print(f"Genesis | Read-only 3D observer | world {world['meta']['fingerprint']}",flush=True)
+            observer=ContinentViewer(world)
+            try:
+                observer.run()
+            finally:
+                observer.destroy()
+            return
         profile = PhysicsProfile.load(args.profile)
         if args.world:
             settings = WorldSettings.load(args.world_config)

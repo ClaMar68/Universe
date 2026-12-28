@@ -84,9 +84,45 @@ Das Standardraster ist 256 × 192 Zellen mit 6,25 km Kantenlänge (1.600 × 1.20
 - Hydrologische Abflusswege durch gefüllte Geländesenken zum Randmeer, Seen aufgrund der modellierten Senken. Ein konfigurierter Flussabfluss-Schwellenwert bestimmt sichtbare Flüsse. Mittlerer Abfluss ist aus Jahresniederschlag und angenommener Abflussquote abgeleitet; keine dynamischen Wasserstände, saisonalen Niederschläge, Grundwasser- oder Verdunstungssimulation. Die Abflussbilanz wird geprüft.
 - Biotope und relative Bodeneignung aus Klima und Gelände. Ressourcen und Tierhabitate sind boolesche Potenzialindikatoren, keine vorgegebenen Tierpopulationen, Erzvorräte oder Nahrungslager.
 - Die Physikprofile sind verknüpft; die veränderte Gravitation wird dokumentiert. Das vereinfachte Gelände-/Klimamodell berechnet noch keine durch alternative Gravitation verursachten geologischen oder atmosphärischen Effekte.
-- Der Viewer hat keinen Einfluss auf Weltzustand oder Geografie und kann keine Ressourcen verändern. Er bietet Zoom, Verschieben, Ortsauswahl und Ebenen für Relief, Biotope, Niederschlag, Temperatur und Ressourcen. Eine begehbare 3D-Ansicht und ein zeitlich fortschreitendes Ökosystem folgen separat.
+- Der Viewer hat keinen Einfluss auf Weltzustand oder Geografie und kann keine Ressourcen verändern. Er bietet Zoom, Verschieben, Ortsauswahl und Ebenen für Relief, Biotope, Niederschlag, Temperatur und Ressourcen. Die native 3D-Ansicht ist im nächsten Abschnitt beschrieben; ein zeitlich fortschreitendes Ökosystem folgt separat.
 - Die Zukunftsarchitektur sieht eine grobe globale Geografie mit reproduzierbarer regionaler Verfeinerung vor. Die aktuelle Kontinentkarte definiert noch keine anderen Kontinente.
 
 Fachlicher Hintergrund: [USGS – Streamflow and the water cycle](https://www.usgs.gov/media/images/streamflow-moves-water-part-natural-water-cycle), [USGS – Watersheds and Drainage Basins](https://www.usgs.gov/water-science-school/science/watersheds-and-drainage-basins). Die prozeduralen Modellparameter sind keine von USGS abgeleiteten Messdaten.
 
 Tests: `python -m unittest discover -s tests -v`.
+
+## Native 3D-Beobachteransicht
+
+Aus dem Verzeichnis `Genesis`:
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --view
+```
+
+Der native Panda3D-Viewer verwendet NumPy und Panda3D, die bereits in der Windows-Umgebung des Universe Simulators installiert sind. Der Genesis-Physikkern und der bisherige HTML-Beobachter bleiben unabhängig davon verwendbar. Es ist kein Browser oder Webserver für die 3D-Ansicht erforderlich.
+
+Der Viewer lädt `output/continent.json`, verifiziert dessen Welthash und verändert die Datei nicht. Falls noch keine gespeicherte Welt vorliegt, erzeugt er sie mit dem konfigurierten Profil. Eine bereits gespeicherte Welt wird nicht durch andere Profilargumente ersetzt; für eine ausdrücklich neu zu erzeugende Welt ist weiterhin `--world` zuständig.
+
+| Taste | Funktion |
+| --- | --- |
+| W / A / S / D | Vorwärts / seitwärts / rückwärts relativ zur Blickrichtung |
+| Q / E | Sinken / steigen |
+| Pfeiltasten | Blickrichtung ändern |
+| Mausrad oder +/- | Fluggeschwindigkeit verändern |
+| Home | Kontinentübersicht |
+| G | Startregion aus der Luft |
+| M | Gebirgsaussicht |
+| B | Ansicht eines Sees |
+| V | Bodennähe (200 m über Oberfläche) |
+| H | Instrumente ausblenden/einblenden |
+| Esc | Viewer beenden |
+
+Die 3D-Höhen und waagerechten Entfernungen verwenden denselben Maßstab (Kilometer intern); keine vertikale Übertreibung. Grobe Rasterpunkte stimmen mit dem bisherigen Weltmodell überein. Das Gelände wird dreieckig interpoliert und auf reproduzierbare Weise anhand des Welt-Seeds verfeinert. Die Verfeinerung ist eine prozedurale, grobe Reliefannahme und keine geologische Berechnung. Für Übergänge bleiben die Höhen an Kachelgrenzen und ursprünglichen Rasterpunkten konsistent. Die Kamera kann das kartierte Rechteck nicht verlassen; außerhalb dieses Bereichs ist noch keine Welt definiert.
+
+Das Ozean- und Seewasser wird durch statische Oberflächen dargestellt. Flussstreifen sind optische Hinweise entlang der berechneten Abflusswege; ihre Breiten werden nur näherungsweise aus dem Abfluss abgeleitet. Keine Simulation von Wellen, Strömungen, Erosion, Jahreszeiten oder Wetter. Einfache Beleuchtung, atmosphärischer Dunst, Oberflächentextur und lokale, seed-basierte Vegetationsgeometrie dienen der Orientierung. Die Bäume stellen noch keine einzeln simulierten Pflanzen oder Rohstoffe dar; sie sind ausschließlich visuelle Platzhalter. Es existieren noch keine Tiere, Bewohner, Gebäude oder Zivilisationen, und die Kamera interagiert nicht mit dem Weltzustand.
+
+Das bestehende Kontinentraster besitzt 6,25 km Abstand; die feinste 3D-Gitterebene beträgt rund 195 m. Details in Menschengröße sind noch nicht Bestandteil des physikalischen Weltmodells. Ein kugelförmiger Planet, begehbare Terrain- und Objektmodelle auf Metermaßstab sowie ein lebendes Ökosystem sind weitere Entwicklungsstufen. Die 3D-Auflösung hängt von der Entfernung ab, ohne die gespeicherte Geografie zu verändern.
+
+Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mit `GENESIS_RENDER_TESTS=1` (EGL/Panda3D). Überprüft geometrische Maßstabstreue, Reproduzierbarkeit, Kachelgrenzen, die Ansichten und den unveränderten Weltzustand.
+
+Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
