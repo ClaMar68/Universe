@@ -127,7 +127,7 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
-## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 10
+## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 11
 
 Aus dem Verzeichnis `Genesis`:
 
@@ -137,6 +137,26 @@ Aus dem Verzeichnis `Genesis`:
 ```
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 18 × 18 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt oder aufgefüllt. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
+
+### Individuelle Ortsbewertung, Warnlaute und Vorräte (V11)
+
+Die Ausgangswelt und ihre 50 endlichen Nahrungsportionen bleiben unverändert. Zwei zunächst leere, unsichtbare Transportobjekte repräsentieren jeweils eine lose Portion in der Hand. Mit `gather` kann man am eigenen Standort eine Portion aufnehmen; die Menge am Boden sinkt exakt um eins. `drop` legt diese Portion zu einem vorhandenen Vorrat am selben Standort oder bildet einen neuen Vorrat. Obst, Nüsse und Fleisch bleiben beim Transport physische Einzelobjekte mit ihren bestehenden Eigenschaften. Geworfene oder beim Tod fallengelassene lose Nahrung bleibt in der Welt. Eine Hand ist die gegenwärtige Transportkapazität. Keine automatische Vermehrung, kein Auffüllen und kein Privateigentum; beide Körper können die erreichbaren Vorräte nutzen.
+
+- Jeder Bot bewertet die Orte getrennt anhand eigener oder lokal beobachteter Angriffe, schadlos erlebter Nähe zu einer bekannten Gefahr, beobachteter Ausweichbewegungen der Katze und erlebter Erholung. Die Werte sind vereinfachte, potenziell falsche Schätzungen; der Bot kennt weder eine garantierte sichere Zone noch die Karte des Löwen. Die Ortsbewertung beeinflusst die Wegkosten und kann die Wahl eines Fluchtwegs ändern. Beobachtete Katzenbewegungen liefern lediglich schwache Evidenz, keine übertragene Kenntnis ihrer Ziele.
+- `alarm_call` ist ein zusätzlicher Laut bei Angst, kein Sprachbefehl. Der andere Bot kann ihn innerhalb der Hörreichweite wahrnehmen und sich ausrichten. Nur wenn er zugleich selbst den Löwen sieht, entsteht eine schwache vorläufige Assoziation. Der Laut liefert keine verborgenen Koordinaten und keine fertige Handlungsempfehlung. Bei akutem körperlichem Mangel kann der Planer trotz Angst Versorgungshandlungen versuchen, solange die wahrgenommene Gefahr nicht unmittelbar in Kontakt ist.
+- Vorratsplanung nutzt erinnerte sichtbare lose Vorräte, Erfahrung mit Aufheben/Ablegen und erkannter Nahrung, Ortsbewertung und Entfernung. Erst nach entsprechenden Handlungserfahrungen oder beobachteten Vorführungen kann zielgerichtet gesammelt werden. Eine einfache vorgegebene Bewertungsheuristik gibt dem Planer die Möglichkeit zur vorausschauenden Lagerbildung; sie ist kein Beweis, dass die Bots das Prinzip selbst erfunden haben. Kein vorgegebenes Lagerziel, keine feste Präferenz für das Haus und kein Zwang zur Zusammenarbeit. Die Lagerstrategie kann sich als ungünstig erweisen.
+- Der Viewer zeigt die aktuelle und höchste Vorratsmenge im Schutzraum, die abgelegten Portionen sowie ausgesendete/gehörte Warnlaute. Das Protokoll `observation.json` hat Schema `genesis-live-observation-v11`, Szenario `v11-safety-and-food-stock`, und enthält Ortsbewertungen, bekannte Vorräte, transportierte Mengen, Warnlaute und Entscheidungszähler. V10 bleibt über `BenchmarkPair(version=10)` reproduzierbar.
+
+Vier deterministische Vergleichsläufe (Seed 10000–10003; je zwei Lernende; 5 simulierte Minuten pro Tick) prüfen zusätzlich die Nahrungserhaltung in jedem Schritt:
+
+| Seed | Schritte bis beide starben | Am Ende übrige Portionen | Neu im Schutzraum abgelegte Portionen (kumuliert) | Schutzraumvorrat Anfang / Maximum / Ende |
+| --- | ---: | ---: | ---: | ---: |
+| 10000 | 2128 | 23 | 1 | 4 / 4 / 0 |
+| 10001 | 2830 | 14 | 1 | 4 / 4 / 0 |
+| 10002 | 2490 | 15 | 1 | 4 / 5 / 0 |
+| 10003 | 2129 | 27 | 3 | 4 / 7 / 6 |
+
+In jedem Lauf legen die Bots Nahrung im Schutzraum ab. Das ist noch keine stabile Versorgungsstrategie. Insgesamt bleiben 45 Löwenangriffe auf die Menschen (V10: 33), und alle acht Personen sterben. V11 ist eine Erweiterung der Möglichkeiten und kein belegter Überlebensvorteil. Die Werte sind Simulationsergebnisse, keine physiologisch validierten Messdaten.
 
 ### Angeborene Angstreaktion und erlernte Auslöser (V10)
 

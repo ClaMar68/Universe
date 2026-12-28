@@ -30,7 +30,7 @@ class FearTests(unittest.TestCase):
 
     def test_world_and_unlearned_behavior_are_unchanged(self):
         old = BenchmarkPair(version=9)
-        new = BenchmarkPair()
+        new = BenchmarkPair(version=10)
         self.assertIsInstance(new.env, FearHabitat)
         self.assertIsInstance(new.subjects[0].bot, FearLearner)
         self.assertEqual(old.env.food, new.env.food)
@@ -154,7 +154,7 @@ class FearTests(unittest.TestCase):
         self.assertNotEqual(env.fear_memory[0].level, 0.)
 
     def test_frozen_evaluation_keeps_weights_unchanged(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=10)
         bots = [s.bot for s in pair.subjects]
         initial = [b.snapshot() for b in bots]
         evaluation = evaluate_pair(bots, episodes=1)

@@ -11,7 +11,7 @@ from panda3d.core import (
     LineSegs, TextNode, loadPrcFileData,
 )
 from .learning import SIZE, METABOLIC_MINUTES_PER_TICK, DIRECTIONS
-from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, BED, CHAIR, G
+from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, BED, CHAIR, G, LOOSE_FOOD
 from .rest_trial import BED_CELL, CHAIR_CELL, TIRED_ENERGY
 from .humans import HumanMesh
 from .fauna import MEAT, SHELTER
@@ -337,6 +337,8 @@ class Arena:
                 angle = n*2*pi/4
                 self.ball(root, (.14*cos(angle), .14*sin(angle), .07),
                           (.115, .085, .07), (.45, .20, .16, 1)).setName(f"meat-{n}")
+        elif obj.kind == LOOSE_FOOD:
+            self.ball(root, (0, 0, .07), (.12, .10, .07), (.37, .72, .24, 1))
         elif obj.kind == FRUIT:
             for n in range(3):
                 angle = n*2*pi/3
@@ -347,6 +349,8 @@ class Arena:
 
     def update_objects(self, env):
         for oid, obj in env.objects.items():
+            if oid not in self.object_nodes:
+                self.object_nodes[oid] = self.make_object(obj)
             root = self.object_nodes[oid]
             if env.depleted(obj):
                 root.hide()
@@ -405,7 +409,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v10 | Adam and Eva | learned fear\n"
+        loadPrcFileData("", "window-title Genesis v11 | Adam and Eva | safety and food stock\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -428,10 +432,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V10 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V11 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V10", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V11", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -493,7 +497,7 @@ class LifeViewer(ShowBase):
         high = sum(obj.portions for obj in env.objects.values() if obj.parent is not None)
         self.status.setText(status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
                             f" | food {env.food_remaining()}/{env.initial_food} | sealed {sealed} | attached {high}"
-                            f" | shelter {env.shelter_food_remaining}/{env.shelter_food_initial}")
+                            f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock})")
         self.animal_text.setText("\n".join(
             f"{animal.species.capitalize()} | {animal.behavior.replace('_', ' ')} | "
             f"health {animal.health:.0%} | hunger {animal.hunger:.0%} | thirst {animal.thirst:.0%}"
@@ -523,6 +527,7 @@ class LifeViewer(ShowBase):
                 return KINDS[obj.kind]+(" / open" if obj.fractured else " / high" if obj.height > 1.5 and obj.holder is None else "")
             effects = env.experiments[i]
             fear = env.fear_stats(i)
+            community = env.community[i]
             plan = b.session
             goal = plan.goal
             goal_text = (f"{goal.cue} {goal.cell} | {'probe' if goal.action < 0 else env.action_names[goal.action]} | "
@@ -545,7 +550,8 @@ class LifeViewer(ShowBase):
                          f"cat touches {env.fauna_contacts[i]['cat_touched']} | lion attacks {env.fauna_contacts[i]['lion_attacks']}\n"
                          f"Watch {env.social_contacts[i]['watch_successes']} | witnessed food/water "
                          f"{env.social_contacts[i]['witnessed_food']}/{env.social_contacts[i]['witnessed_water']} | "
-                         f"learned danger sites {len(env.danger_memory[i])}\n"
+                         f"danger sites {sum(p.attacks > 0 for p in community.places.values())} | safe estimates {sum(p.safety >= .35 for p in community.places.values())}\n"
+                         f"Deposited {community.counters['food_portions_deposited']} (shelter {community.counters['food_portions_deposited_in_shelter']}) | alarms sent/heard {community.counters['alarm_calls']}/{community.counters['alarms_heard']}\n"
                          f"Plan ({plan.last_decision_mode}): {goal_text}")
         labels = []
         for event in list(env.events)[-3:]:
@@ -679,8 +685,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v10",
-            "scenario": "v10-learned-fear",
+            "schema": "genesis-live-observation-v11",
+            "scenario": "v11-safety-and-food-stock",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,
