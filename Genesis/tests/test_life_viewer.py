@@ -14,15 +14,15 @@ class LifeViewerTests(unittest.TestCase):
         from genesis.life_viewer import LifeViewer
         loadPrcFileData("", "load-display p3headlessgl\nwindow-type offscreen\naudio-library-name null")
         with tempfile.TemporaryDirectory() as output:
-            viewer = LifeViewer(output, memory_bytes(), decisions=75)
+            viewer = LifeViewer(output, memory_bytes(), decisions=75, tick_interval=0.)
             try:
-                for _ in range(45):
+                for _ in range(120):
                     viewer.taskMgr.step()
                     if viewer.done:
                         break
                 self.assertTrue(viewer.done)
                 self.assertEqual(viewer.report["mode"], "3d")
-                self.assertEqual(viewer.report["graphics"]["frames"], 3)
+                self.assertEqual(viewer.report["graphics"]["frames"], 75)
                 self.assertEqual(viewer.pair.ticks, 75)
                 self.assertEqual(len(viewer.arena.people), 2)
                 self.assertTrue(all(n > 20000 for n in viewer.report["graphics"]["human_triangles"]))
@@ -32,6 +32,12 @@ class LifeViewerTests(unittest.TestCase):
                 viewer.select_person(0)
                 viewer.update_camera()
                 self.assertEqual(viewer.follow, 0)
+                env = viewer.pair.env
+                food = sum(env.food.values())
+                for _ in range(5):
+                    viewer.taskMgr.step()
+                self.assertIs(viewer.pair.env, env)
+                self.assertLessEqual(sum(env.food.values()), food)
                 image = PNMImage()
                 self.assertTrue(viewer.win.getScreenshot(image))
                 self.assertGreater(image.getXSize(), 300)

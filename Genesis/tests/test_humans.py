@@ -14,4 +14,5 @@ class HumanTests(unittest.TestCase):
             self.assertTrue(np.all(np.isfinite(mesh.normals(neutral))))
             self.assertGreater(float(np.max(np.abs(mesh.pose(1.2, True)-neutral))), .05)
             self.assertTrue(np.allclose(mesh.weights.sum(axis=1), 1.))
+            self.assertGreater(float(np.max(np.abs(mesh.pose(signaling=True)-neutral))), .05)
         self.assertNotEqual(adam.triangle_count, eva.triangle_count)

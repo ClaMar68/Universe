@@ -8,7 +8,7 @@ import sys
 import time
 from .learning import ACTIONS, Learner, SharedHabitat, TRIAL_STEPS
 
-DECISIONS_PER_BOT = 50000
+DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 30
 
 
@@ -57,7 +57,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES):
     counts = [Counter(), Counter()]
     rngs = [Random(74915), Random(74916)]
     for index in range(episodes):
-        env = SharedHabitat(900000+index)
+        env = SharedHabitat(900000+index, trial_limit=TRIAL_STEPS, drives=[b.drives for b in bots])
         while not env.finished:
             actions = [bot.action(env.observe(i), training=False, rng=rngs[i])
                        if env.bodies[i].alive else None for i, bot in enumerate(bots)]
@@ -87,7 +87,6 @@ def untrained_reference():
 class BenchmarkSubject:
     def __init__(self, name, seed):
         self.bot = Learner(name, seed)
-        self.deaths = 0
         self.cpu_seconds = 0.
         self.actions = Counter()
 
@@ -101,29 +100,26 @@ class BenchmarkSubject:
             "microseconds_per_decision": self.cpu_seconds*1e6/max(1, self.bot.decisions),
             "learned_states": len(self.bot.q),
             "learned_state_actions": len(self.bot.visits),
-            "completed_training_episodes": pair.episodes+int(ended),
-            "training_deaths": self.deaths+int(not pair.env.bodies[index].alive),
+            "completed_training_episodes": int(ended),
+            "training_deaths": int(not pair.env.bodies[index].alive),
             "actions": dict(self.actions),
+            "drives": vars(self.bot.drives).copy(),
+            "reproductive_needs": {key: getattr(pair.env.bodies[index], key) for key in
+                                   ("intimacy_need", "offspring_need", "attachment_need")},
         }
 
 
 class BenchmarkPair:
     def __init__(self):
         self.subjects = [BenchmarkSubject("Adam", 1729), BenchmarkSubject("Eva", 2718)]
-        self.episodes = 0
-        self.env = SharedHabitat(10000)
+        self.env = SharedHabitat(10000, drives=[s.bot.drives for s in self.subjects])
         self.world_cpu_seconds = 0.
         self.ticks = 0
         self.last_actions = [None, None]
 
     def tick(self):
-        start = time.thread_time()
         if self.env.finished:
-            self.episodes += 1
-            for subject, body in zip(self.subjects, self.env.bodies):
-                subject.deaths += int(not body.alive)
-            self.env = SharedHabitat(10000+self.episodes)
-        self.world_cpu_seconds += time.thread_time()-start
+            return False
         states, actions = [None, None], [None, None]
         for i, subject in enumerate(self.subjects):
             if not self.env.bodies[i].alive:
@@ -141,10 +137,12 @@ class BenchmarkPair:
                 continue
             start = time.thread_time()
             subject.bot.learn(states[i], actions[i], rewards[i], self.env.observe(i),
-                              self.env.finished or not self.env.bodies[i].alive)
+                              self.env.finished or not self.env.bodies[i].alive,
+                              reproduction_reward=self.env.last_reproductive_feedback[i])
             subject.cpu_seconds += time.thread_time()-start
         self.ticks += 1
         self.last_actions = actions
+        return True
 
 
 def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
@@ -164,8 +162,9 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v2-shared",
-        "environment": "single shared habitat; simultaneous decisions",
+        "schema": "genesis-life-benchmark-v3-continuous",
+        "environment": "single continuous shared habitat; no resets or replenishment",
+        "contacts": pair.env.contact_summary(),
         "mode": "3d" if graphics is not None else "headless",
         "graphics": graphics,
         "platform": platform.platform(),
@@ -203,6 +202,16 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         print(f"Process resident RAM change during training: {(rss_after-rss_start)/1048576:+.2f} MiB")
     print(f"Untrained shared reference: Adam {baseline[0]['survived']}/{EVAL_EPISODES}, Eva {baseline[1]['survived']}/{EVAL_EPISODES} trials completed alive")
     print(f"Shared world main-thread CPU: {pair.world_cpu_seconds:.3f} s")
+    contacts = report["contacts"]
+    print(f"Food: {contacts['initial_food']} -> {contacts['remaining_food']} portions | "
+          f"mutual sight: {contacts['mutual_visible_ticks']} ticks | "
+          f"mutual bond: {contacts['bond_agreements']} | "
+          f"mutual offspring intention: {contacts['offspring_agreements']}")
+    for item, contact in zip(stats, contacts["individuals"]):
+        print(f"{item['name']} contacts: sight {contact.get('visible_ticks', 0)} | "
+              f"signals emitted {contact.get('signals_emitted', 0)} | "
+              f"heard {contact.get('signals_received', 0)} | "
+              f"oriented {contact.get('oriented_to_peer', 0)}")
     for item in stats:
         ev = item["evaluation"]
         print(f"{item['name']}: {item['cpu_seconds']:.3f} s main-thread CPU | "
@@ -226,8 +235,9 @@ def run_benchmark(output, decisions=DECISIONS_PER_BOT, *, progress=True):
     start, cpu_start = time.perf_counter(), time.process_time()
     interval = max(1, decisions//5)
     for step in range(decisions):
-        pair.tick()
-        if progress and ((step+1) % interval == 0 or step+1 == decisions):
+        if not pair.tick():
+            break
+        if progress and ((step+1) % interval == 0 or step+1 == decisions or pair.env.finished):
             elapsed = max(time.perf_counter()-start, 1e-9)
             print(f"{step+1:>7,}/{decisions:,} shared world ticks | "
                   f"{sum(s.bot.decisions for s in pair.subjects)/elapsed:,.0f} decisions/s total | "

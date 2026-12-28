@@ -58,7 +58,7 @@ class HumanMesh:
         if np.any(self.weights < 0) or not np.allclose(self.weights.sum(axis=1), 1., atol=.001):
             raise ValueError("Invalid human skin weights")
 
-    def pose(self, phase=0., walking=False):
+    def pose(self, phase=0., walking=False, signaling=False):
         v = self.vertices
         result = v*self.weights[:, :1]
         swing = math.sin(phase) if walking else 0.
@@ -68,6 +68,9 @@ class HumanMesh:
             if limb < 2:
                 target_upper = (side*.16, -.98, -.28*side*swing)
                 target_lower = (side*.10, -.98, .13-.38*side*swing)
+                if signaling and limb == 0:
+                    target_upper = (.75, .12, .48)
+                    target_lower = (.05, .90, .28)
             else:
                 target_upper = (side*.045, -1., .48*side*swing)
                 knee_bend = .35*max(0., -side*swing) if walking else 0.

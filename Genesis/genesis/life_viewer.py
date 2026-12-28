@@ -1,5 +1,6 @@
 from math import cos, sin, pi, radians, hypot
 from pathlib import Path
+import json
 import time
 
 from direct.showbase.ShowBase import ShowBase
@@ -9,7 +10,7 @@ from panda3d.core import (
     GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter,
     LineSegs, TextNode, loadPrcFileData,
 )
-from .learning import SIZE
+from .learning import SIZE, ACTIONS
 from .humans import HumanMesh
 from .life_benchmark import (
     BenchmarkPair, DECISIONS_PER_BOT, untrained_reference, finish_benchmark,
@@ -17,7 +18,7 @@ from .life_benchmark import (
 )
 
 CELL = 2.
-BATCH = 25
+TICK_INTERVAL = .35
 
 
 def sphere_mesh():
@@ -80,6 +81,7 @@ class PersonVisual:
         self.poses = [self.actor.attachNewNode(human_geom(self.mesh, self.mesh.pose()))]
         self.poses.extend(self.actor.attachNewNode(human_geom(
             self.mesh, self.mesh.pose(2*pi*i/8, walking=True))) for i in range(8))
+        self.poses.append(self.actor.attachNewNode(human_geom(self.mesh, self.mesh.pose(signaling=True))))
         for node in self.poses[1:]:
             node.hide()
         self.frame = 0
@@ -99,23 +101,24 @@ class PersonVisual:
             self.origin, self.destination = tuple(current), pos
             self.walking = True
             self.since = now
-            self.actor.lookAt(*pos)
             if not animate:
                 self.actor.setPos(*pos)
         elif not animate:
             self.walking = False
         if animate and self.walking:
-            t = min(1., (now-self.since)/.25)
+            t = min(1., (now-self.since)/TICK_INTERVAL)
             self.actor.setPos(*(a+(b-a)*t for a, b in zip(self.origin, self.destination)))
             if t >= 1.:
                 self.walking = False
+        self.actor.setH(180+body.heading*90)
         if not body.alive:
             self.walking = False
             self.actor.setP(90)
             self.actor.setZ(.20)
         else:
             self.actor.setP(0)
-        frame = 1+int(now*14)%8 if self.walking else 0
+        frame = (9 if body.alive and body.signaling else
+                 1+int(now*14)%8 if self.walking else 0)
         if frame != self.frame:
             self.poses[self.frame].hide()
             self.poses[frame].show()
@@ -184,7 +187,7 @@ class Arena:
 
 
 class LifeViewer(ShowBase):
-    def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT):
+    def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
         loadPrcFileData("", "window-title Genesis | Adam and Eva | 3D performance test\n"
@@ -207,6 +210,7 @@ class LifeViewer(ShowBase):
         self.render.setLight(node)
         self.sphere = sphere_mesh()
         self.pair = BenchmarkPair()
+        self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
         self.baseline = untrained_reference()
         self.arena = Arena(self, self.pair)
@@ -216,13 +220,16 @@ class LifeViewer(ShowBase):
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
                                    scale=.039, align=TextNode.ALeft, mayChange=True,
                                    fg=(.90, .94, .98, 1))
+        self.events = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.25),
+                                   scale=.031, align=TextNode.ALeft, mayChange=True,
+                                   fg=(.88, .91, .94, 1))
         self.person_text = [
-            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .27), scale=.040,
+            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .41), scale=.032,
                          align=TextNode.ALeft, mayChange=True, fg=(.86, .93, 1, 1)),
-            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .27), scale=.040,
+            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .41), scale=.032,
                          align=TextNode.ARight, mayChange=True, fg=(1, .87, .78, 1)),
         ]
-        self.help = OnscreenText(text="Green: food | Blue: water | Esc: exit",
+        self.help = OnscreenText(text="1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc",
                                   parent=self.a2dBottomCenter, pos=(0, .055), scale=.033,
                                   fg=(.91, .94, .96, 1), align=TextNode.ACenter,
                                   mayChange=True)
@@ -231,7 +238,7 @@ class LifeViewer(ShowBase):
         self.decisions = decisions
         self.frames = []
         self.done = False
-        self.live = False
+        self.live = True
         self.warmup = 30
         self.steps = 0
         self.start = None
@@ -239,7 +246,7 @@ class LifeViewer(ShowBase):
         self.cpu_start = None
         self.rss_start = None
         self.last_ui = 0.
-        self.last_live = 0.
+        self.next_tick = None
         self.report = None
         self.accept("escape", self.userExit)
         self.accept("space", self.toggle_live)
@@ -257,22 +264,43 @@ class LifeViewer(ShowBase):
         self.refresh("Warm-up / shared habitat and human meshes")
 
     def refresh(self, status):
-        self.status.setText(status+f" | shared food {sum(self.pair.env.food.values())} portions")
-        for subject, e, text in zip(self.subjects, self.pair.env.bodies, self.person_text):
+        env = self.pair.env
+        self.status.setText(status+f" | tick {env.ticks:,} | food {sum(env.food.values())}/{env.initial_food}")
+        names = [s.bot.name for s in self.subjects]
+        for i, (subject, e, text) in enumerate(zip(self.subjects, env.bodies, self.person_text)):
             b = subject.bot
-            text.setText(f"{b.name} | {b.decisions:,} decisions\n"
+            visible, band, audible = env.contact(i)
+            dirs = ("N", "E", "S", "W", "-")
+            action = self.pair.last_actions[i]
+            last = ACTIONS[action] if action is not None else "-"
+            sight = f"{names[1-i]} {dirs[visible]} ({('near', 'mid', 'far', '-')[band]})" if visible != 4 else "none"
+            hearing = f"signal {dirs[audible]}" if audible != 4 else "none"
+            text.setText(f"{b.name} | {b.decisions:,} decisions | {last}\n"
                          f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | fatigue {e.fatigue:.0%}\n"
-                         f"Health {e.health:.0%} | learned states {len(b.q):,}")
+                         f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%}\n"
+                         f"Intimacy {e.intimacy_need:.0%} | offspring {e.offspring_need:.0%} | attachment {e.attachment_need:.0%}\n"
+                         f"Sight: {sight} | hearing: {hearing}")
+        labels = []
+        for event in list(env.events)[-3:]:
+            actor = names[event["actor"]] if event["actor"] is not None else "Both"
+            target = f" > {names[event['target']]}" if event["target"] is not None else ""
+            labels.append(f"{event['tick']:>4}  {actor}: {event['kind'].replace('_', ' ')}{target}")
+        self.events.setText("\n".join(labels))
 
     def toggle_live(self):
-        if self.done:
+        if self.pair.env.finished:
+            return
+        if not self.done and self.start is not None and self.live:
+            now = time.perf_counter()
+            self.frames.append(max(1e-9, now-self.last))
+            self.finish(now, reason="paused_by_observer")
+            self.live = False
+        else:
             self.live = not self.live
-            self.last_live = time.perf_counter()
-            self.help.setText("1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space live | Esc")
+        self.next_tick = None
+        self.refresh("Observation paused" if not self.live else "Live observation | no reset")
 
     def select_person(self, index):
-        if not self.done:
-            return
         self.follow = index
         self.view_distance = 2.8
         self.orbit = 0.
@@ -283,11 +311,11 @@ class LifeViewer(ShowBase):
             self.update_camera()
 
     def zoom(self, factor):
-        if self.done and self.follow is not None:
+        if self.follow is not None:
             self.view_distance = min(12., max(.65, self.view_distance*factor))
 
     def rotate(self, delta):
-        if self.done and self.follow is not None:
+        if self.follow is not None:
             self.orbit += delta
 
     def update_camera(self):
@@ -301,7 +329,7 @@ class LifeViewer(ShowBase):
         self.camera.setPos(x+sin(angle)*distance, y+cos(angle)*distance, z+height+.18)
         self.camera.lookAt(x, y, z+height)
 
-    def finish(self, now):
+    def finish(self, now, reason="measurement_complete"):
         cpu = time.process_time()-self.cpu_start
         rss_after, peak_after = memory_bytes()
         graphics = frame_statistics(self.frames)
@@ -310,53 +338,56 @@ class LifeViewer(ShowBase):
             getter = getattr(gsg, method, None)
             graphics[field] = str(getter()) if getter is not None else None
         graphics.update(width=self.win.getXSize(), height=self.win.getYSize(),
-                        world_ticks_per_frame=BATCH, sync_video_requested=False,
+                        world_tick_interval_seconds=self.tick_interval, world_ticks_per_update=1,
+                        measurement_end_reason=reason, sync_video_requested=False,
                         human_triangles=[p.mesh.triangle_count for p in self.arena.people],
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
-                        cached_pose_meshes_per_person=9)
+                        cached_pose_meshes_per_person=10)
         self.report = finish_benchmark(
             self.output, self.pair, self.decisions, self.baseline,
             now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
             peak_after, graphics)
         self.done = True
-        self.refresh(f"Benchmark finished | {graphics['mean_fps']:.1f} FPS | "
-                     f"p95 {graphics['p95_frame_ms']:.2f} ms | RAM {mib(rss_after)}")
-        self.help.setText("Results saved | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space live | Esc")
+        self.refresh(f"Measured {graphics['mean_fps']:.1f} FPS | RAM {mib(rss_after)} | world continues")
+        self.help.setText("Results saved | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc")
 
     def update(self, task):
         now = time.perf_counter()
-        if self.done:
-            if self.live and now-self.last_live >= .25:
-                self.last_live = now
-                self.pair.tick()
-                self.refresh("Live observation / outside benchmark")
-            if self.live:
-                self.arena.update(now, animate=True)
-            self.update_camera()
-            return task.cont
         if self.warmup > 0:
             self.warmup -= 1
             return task.cont
-        if self.start is None:
-            self.rss_start, _ = memory_bytes()
-            self.start = self.last = time.perf_counter()
-            self.cpu_start = time.process_time()
+        if not self.live:
+            self.update_camera()
+            return task.cont
+        if not self.done:
+            if self.start is None:
+                self.rss_start, _ = memory_bytes()
+                self.start = self.last = time.perf_counter()
+                self.cpu_start = time.process_time()
+            else:
+                self.frames.append(max(1e-9, now-self.last))
+                self.last = now
+                if self.steps >= self.decisions or self.pair.env.finished:
+                    reason = "both_died" if self.pair.env.finished else "measurement_complete"
+                    self.finish(now, reason)
+                    return task.cont
+        if self.pair.env.finished:
+            self.live = False
+            self.arena.update(now, animate=True)
+            self.refresh("Both individuals died - world preserved; no automatic restart")
         else:
-            self.frames.append(max(1e-9, now-self.last))
-            self.last = now
-            if self.steps == self.decisions:
-                self.finish(now)
-                return task.cont
-        count = min(BATCH, self.decisions-self.steps)
-        for _ in range(count):
-            self.pair.tick()
-        self.steps += count
-        self.arena.update(now)
-        if now-self.last_ui >= .25:
-            self.last_ui = now
-            elapsed = max(.001, now-self.start)
-            fps = len(self.frames)/elapsed
-            self.refresh(f"3D training | {self.steps:,}/{self.decisions:,} shared ticks | {fps:.0f} FPS")
+            if self.next_tick is None or now >= self.next_tick:
+                if self.pair.tick():
+                    self.steps += 1
+                self.next_tick = now+self.tick_interval
+                if self.done:
+                    self.refresh("Live observation | no reset")
+                else:
+                    elapsed = max(.001, now-self.start)
+                    self.refresh(f"3D measurement | {self.steps:,}/{self.decisions:,} ticks | "
+                                 f"{len(self.frames)/elapsed:.0f} FPS")
+            self.arena.update(now, animate=True)
+        self.update_camera()
         return task.cont
 
 
@@ -365,6 +396,16 @@ def run_graphical_benchmark(output, memory_before):
     try:
         viewer.run()
     finally:
+        viewer.output.mkdir(parents=True, exist_ok=True)
+        env = viewer.pair.env
+        observation = {
+            "schema": "genesis-live-observation-v3",
+            "world_ticks": env.ticks,
+            "both_dead": env.finished,
+            "contacts": env.contact_summary(),
+            "individuals": [subject.stats(viewer.pair, i) for i, subject in enumerate(viewer.subjects)],
+        }
+        (viewer.output/"observation.json").write_text(json.dumps(observation, indent=2), encoding="utf-8")
         viewer.destroy()
     if not viewer.done:
         print("3D benchmark interrupted; no new complete 3D report was written.", flush=True)
