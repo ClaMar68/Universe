@@ -1,4 +1,4 @@
-from math import cos, sin, pi
+from math import cos, sin, pi, radians, hypot
 from pathlib import Path
 import time
 
@@ -9,14 +9,14 @@ from panda3d.core import (
     GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter,
     LineSegs, TextNode, loadPrcFileData,
 )
-from .learning import SIZE, Learner, ACTIONS
+from .learning import SIZE
+from .humans import HumanMesh
 from .life_benchmark import (
-    BenchmarkSubject, DECISIONS_PER_BOT, evaluate, finish_benchmark,
+    BenchmarkPair, DECISIONS_PER_BOT, untrained_reference, finish_benchmark,
     frame_statistics, memory_bytes, mib,
 )
 
 CELL = 2.
-ARENA_SPACING = 22.
 BATCH = 25
 
 
@@ -49,12 +49,84 @@ def sphere_mesh():
     return node
 
 
+def human_geom(mesh, points):
+    points = points.copy()
+    points[:, 2] -= points[:, 2].min()
+    normals = mesh.normals(points)
+    data = GeomVertexData("human", GeomVertexFormat.getV3n3c4(), Geom.UHStatic)
+    data.setNumRows(len(points))
+    v = GeomVertexWriter(data, "vertex")
+    n = GeomVertexWriter(data, "normal")
+    c = GeomVertexWriter(data, "color")
+    for pos, norm, color in zip(points, normals, mesh.colors):
+        v.addData3f(*map(float, pos))
+        n.addData3f(*map(float, norm))
+        c.addData4f(*map(float, color))
+    triangles = GeomTriangles(Geom.UHStatic)
+    for face in mesh.triangles:
+        triangles.addVertices(*map(int, face))
+    triangles.closePrimitive()
+    geom = Geom(data)
+    geom.addPrimitive(triangles)
+    node = GeomNode("human")
+    node.addGeom(geom)
+    return node
+
+
+class PersonVisual:
+    def __init__(self, parent, name):
+        self.mesh = HumanMesh.load(name.lower())
+        self.actor = parent.attachNewNode(name)
+        self.poses = [self.actor.attachNewNode(human_geom(self.mesh, self.mesh.pose()))]
+        self.poses.extend(self.actor.attachNewNode(human_geom(
+            self.mesh, self.mesh.pose(2*pi*i/8, walking=True))) for i in range(8))
+        for node in self.poses[1:]:
+            node.hide()
+        self.frame = 0
+        self.origin = self.destination = None
+        self.since = 0.
+        self.walking = False
+
+    def place(self, body, now, changed_world=False, animate=False):
+        x, y = body.position
+        pos = (x*CELL, y*CELL, 0)
+        if changed_world or self.destination is None:
+            self.origin = self.destination = pos
+            self.walking = False
+            self.actor.setPos(*pos)
+        elif pos != self.destination:
+            current = self.actor.getPos()
+            self.origin, self.destination = tuple(current), pos
+            self.walking = True
+            self.since = now
+            self.actor.lookAt(*pos)
+            if not animate:
+                self.actor.setPos(*pos)
+        elif not animate:
+            self.walking = False
+        if animate and self.walking:
+            t = min(1., (now-self.since)/.25)
+            self.actor.setPos(*(a+(b-a)*t for a, b in zip(self.origin, self.destination)))
+            if t >= 1.:
+                self.walking = False
+        if not body.alive:
+            self.walking = False
+            self.actor.setP(90)
+            self.actor.setZ(.20)
+        else:
+            self.actor.setP(0)
+        frame = 1+int(now*14)%8 if self.walking else 0
+        if frame != self.frame:
+            self.poses[self.frame].hide()
+            self.poses[frame].show()
+            self.frame = frame
+
+
 class Arena:
-    def __init__(self, viewer, subject, offset, color):
+    def __init__(self, viewer, pair):
         self.viewer = viewer
-        self.subject = subject
-        self.root = viewer.render.attachNewNode(subject.bot.name)
-        self.root.setX(offset)
+        self.pair = pair
+        self.root = viewer.render.attachNewNode("shared-habitat")
         card = CardMaker("ground")
         card.setFrame(-CELL/2, (SIZE-.5)*CELL, -CELL/2, (SIZE-.5)*CELL)
         ground = self.root.attachNewNode(card.generate())
@@ -79,19 +151,12 @@ class Arena:
                                          (.42, .42, .24), (.37, .72, .24, 1))
                 self.water[p] = self.ball(self.root, (x*CELL+.42, y*CELL, .055),
                                           (.54, .54, .055), (.16, .55, .81, 1))
-        self.actor = self.root.attachNewNode("humanoid")
-        self.ball(self.actor, (0, 0, 1.22), (.25, .17, .37), color)
-        self.ball(self.actor, (0, 0, 1.71), (.14, .14, .17), (.78, .68, .55, 1))
-        for side in (-1, 1):
-            self.ball(self.actor, (.32*side, 0, 1.18), (.085, .085, .31), color)
-            self.ball(self.actor, (.13*side, 0, .48), (.10, .12, .46), (.25, .28, .32, 1))
-            self.ball(self.actor, (.13*side, -.05, .09), (.11, .17, .09), (.19, .20, .22, 1))
+        self.people = [PersonVisual(self.root, s.bot.name) for s in pair.subjects]
         self.previous_env = None
-        self.previous_position = None
-        self.update()
+        self.update(time.perf_counter())
 
     def ball(self, parent, pos, scale, color):
-        node = parent.attachNewNode("part")
+        node = parent.attachNewNode("resource")
         node.attachNewNode(self.viewer.sphere)
         node.setPos(*pos)
         node.setScale(*scale)
@@ -99,22 +164,23 @@ class Arena:
         node.setTwoSided(True)
         return node
 
-    def update(self):
-        env = self.subject.env
-        if env is not self.previous_env:
+    def update(self, now, animate=False):
+        env = self.pair.env
+        changed = env is not self.previous_env
+        if changed:
             for cell, node in self.water.items():
                 node.show() if cell in env.water else node.hide()
             self.previous_env = env
-            self.previous_position = None
         for cell, node in self.food.items():
-            node.show() if env.food.get(cell, 0) > 0 else node.hide()
-        x, y = env.position
-        pos = (x*CELL, y*CELL, 0)
-        if self.previous_position is not None and pos != self.previous_position:
-            self.actor.setPos(*self.previous_position)
-            self.actor.lookAt(*pos)
-        self.actor.setPos(*pos)
-        self.previous_position = pos
+            stock = env.food.get(cell, 0)
+            if stock:
+                scale = .42*(stock/7)**.35
+                node.setScale(scale, scale, .24*(stock/7)**.35)
+                node.show()
+            else:
+                node.hide()
+        for person, body in zip(self.people, env.bodies):
+            person.place(body, now, changed, animate)
 
 
 class LifeViewer(ShowBase):
@@ -129,8 +195,8 @@ class LifeViewer(ShowBase):
         self.setBackgroundColor(.12, .16, .20, 1)
         self.camLens.setFov(62)
         self.camLens.setNearFar(.1, 160)
-        self.camera.setPos(19, -31, 33)
-        self.camera.lookAt(19, 8, 0)
+        self.camera.setPos(8, -15, 17)
+        self.camera.lookAt(8, 8, 0)
         light = AmbientLight("ambient")
         light.setColor((.55, .55, .55, 1))
         self.render.setLight(self.render.attachNewNode(light))
@@ -140,10 +206,10 @@ class LifeViewer(ShowBase):
         node.setHpr(-35, -55, 0)
         self.render.setLight(node)
         self.sphere = sphere_mesh()
-        self.subjects = [BenchmarkSubject("Adam", 1729), BenchmarkSubject("Eva", 2718)]
-        self.baseline = evaluate(Learner("Untrained reference", 123))
-        self.arenas = [Arena(self, self.subjects[0], 0, (.24, .45, .79, 1)),
-                       Arena(self, self.subjects[1], ARENA_SPACING, (.77, .39, .25, 1))]
+        self.pair = BenchmarkPair()
+        self.subjects = self.pair.subjects
+        self.baseline = untrained_reference()
+        self.arena = Arena(self, self.pair)
         self.title = OnscreenText(text="GENESIS / ADAM & EVA", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
@@ -177,13 +243,23 @@ class LifeViewer(ShowBase):
         self.report = None
         self.accept("escape", self.userExit)
         self.accept("space", self.toggle_live)
+        self.follow = None
+        self.view_distance = 2.8
+        self.orbit = 0.
+        self.accept("1", self.select_person, [0])
+        self.accept("2", self.select_person, [1])
+        self.accept("home", self.select_person, [None])
+        self.accept("wheel_up", self.zoom, [.8])
+        self.accept("wheel_down", self.zoom, [1.25])
+        self.accept("arrow_left", self.rotate, [-.25])
+        self.accept("arrow_right", self.rotate, [.25])
         self.taskMgr.add(self.update, "life-benchmark", sort=0)
-        self.refresh("Warm-up / preparing identical test subjects")
+        self.refresh("Warm-up / shared habitat and human meshes")
 
     def refresh(self, status):
-        self.status.setText(status)
-        for subject, text in zip(self.subjects, self.person_text):
-            e, b = subject.env, subject.bot
+        self.status.setText(status+f" | shared food {sum(self.pair.env.food.values())} portions")
+        for subject, e, text in zip(self.subjects, self.pair.env.bodies, self.person_text):
+            b = subject.bot
             text.setText(f"{b.name} | {b.decisions:,} decisions\n"
                          f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | fatigue {e.fatigue:.0%}\n"
                          f"Health {e.health:.0%} | learned states {len(b.q):,}")
@@ -192,7 +268,38 @@ class LifeViewer(ShowBase):
         if self.done:
             self.live = not self.live
             self.last_live = time.perf_counter()
-            self.help.setText("Green: food | Blue: water | Space: pause/resume | Esc: exit")
+            self.help.setText("1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space live | Esc")
+
+    def select_person(self, index):
+        if not self.done:
+            return
+        self.follow = index
+        self.view_distance = 2.8
+        self.orbit = 0.
+        if index is None:
+            self.camera.setPos(8, -15, 17)
+            self.camera.lookAt(8, 8, 0)
+        else:
+            self.update_camera()
+
+    def zoom(self, factor):
+        if self.done and self.follow is not None:
+            self.view_distance = min(12., max(.65, self.view_distance*factor))
+
+    def rotate(self, delta):
+        if self.done and self.follow is not None:
+            self.orbit += delta
+
+    def update_camera(self):
+        if self.follow is None:
+            return
+        actor = self.arena.people[self.follow].actor
+        x, y, z = actor.getPos()
+        angle = radians(-actor.getH())+self.orbit
+        distance = self.view_distance
+        height = 1.52 if distance < 1.3 else 1.03
+        self.camera.setPos(x+sin(angle)*distance, y+cos(angle)*distance, z+height+.18)
+        self.camera.lookAt(x, y, z+height)
 
     def finish(self, now):
         cpu = time.process_time()-self.cpu_start
@@ -203,25 +310,29 @@ class LifeViewer(ShowBase):
             getter = getattr(gsg, method, None)
             graphics[field] = str(getter()) if getter is not None else None
         graphics.update(width=self.win.getXSize(), height=self.win.getYSize(),
-                        decisions_per_bot_per_frame=BATCH, sync_video_requested=False)
+                        world_ticks_per_frame=BATCH, sync_video_requested=False,
+                        human_triangles=[p.mesh.triangle_count for p in self.arena.people],
+                        human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
+                        cached_pose_meshes_per_person=9)
         self.report = finish_benchmark(
-            self.output, self.subjects, self.decisions, self.baseline,
+            self.output, self.pair, self.decisions, self.baseline,
             now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
             peak_after, graphics)
         self.done = True
         self.refresh(f"Benchmark finished | {graphics['mean_fps']:.1f} FPS | "
                      f"p95 {graphics['p95_frame_ms']:.2f} ms | RAM {mib(rss_after)}")
-        self.help.setText("Results saved | Space: start/stop slow observation (not measured) | Esc: exit")
+        self.help.setText("Results saved | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space live | Esc")
 
     def update(self, task):
         now = time.perf_counter()
         if self.done:
             if self.live and now-self.last_live >= .25:
                 self.last_live = now
-                for subject, arena in zip(self.subjects, self.arenas):
-                    subject.tick()
-                    arena.update()
+                self.pair.tick()
                 self.refresh("Live observation / outside benchmark")
+            if self.live:
+                self.arena.update(now, animate=True)
+            self.update_camera()
             return task.cont
         if self.warmup > 0:
             self.warmup -= 1
@@ -238,16 +349,14 @@ class LifeViewer(ShowBase):
                 return task.cont
         count = min(BATCH, self.decisions-self.steps)
         for _ in range(count):
-            for subject in self.subjects:
-                subject.tick()
+            self.pair.tick()
         self.steps += count
-        for arena in self.arenas:
-            arena.update()
+        self.arena.update(now)
         if now-self.last_ui >= .25:
             self.last_ui = now
             elapsed = max(.001, now-self.start)
             fps = len(self.frames)/elapsed
-            self.refresh(f"3D training | {self.steps:,}/{self.decisions:,} per bot | {fps:.0f} FPS")
+            self.refresh(f"3D training | {self.steps:,}/{self.decisions:,} shared ticks | {fps:.0f} FPS")
         return task.cont
 
 

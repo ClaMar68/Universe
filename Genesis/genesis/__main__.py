@@ -27,7 +27,7 @@ def main():
                 try:
                     from .life_viewer import run_graphical_benchmark
                 except ImportError as error:
-                    parser.error(f"3D benchmark requires Panda3D: {error}")
+                    parser.error(f"3D benchmark requires Panda3D and NumPy: {error}")
                 run_graphical_benchmark(args.output, before)
             return
         if args.view:

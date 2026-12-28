@@ -25,77 +25,111 @@ def clip(value):
     return min(1., max(0., value))
 
 
-class TestHabitat:
-    __test__ = False
+@dataclass
+class Body:
+    position: tuple[int, int]
+    hunger: float = .35
+    thirst: float = .35
+    fatigue: float = .15
+    health: float = 1.
+    ticks: int = 0
 
-    def __init__(self, seed):
-        rng = Random(seed)
-        cells = [(x, y) for y in range(SIZE) for x in range(SIZE)]
-        food = rng.sample(cells, 18)
-        water = rng.sample(cells, 14)
-        self.food = {cell: 7 for cell in food}
-        self.water = set(water)
-        self.position = rng.choice(cells)
-        self.hunger = .35
-        self.thirst = .35
-        self.fatigue = .15
-        self.health = 1.
-        self.ticks = 0
-
-    def neighbor(self, direction):
-        dx, dy = DIRECTIONS[direction]
-        x, y = self.position
-        return (max(0, min(SIZE-1, x+dx)), max(0, min(SIZE-1, y+dy)))
-
-    def cue(self, resource):
-        for direction in range(4):
-            cell = self.neighbor(direction)
-            if cell != self.position and resource(cell):
-                return direction
-        return 4
-
-    def observe(self):
-        food = lambda cell: self.food.get(cell, 0) > 0
-        water = self.water.__contains__
-        return (min(2, int(self.hunger*3)), min(2, int(self.thirst*3)),
-                min(2, int(self.fatigue*3)), int(food(self.position)),
-                int(water(self.position)), self.cue(food), self.cue(water))
+    @property
+    def alive(self):
+        return self.health > 0
 
     def deficit(self):
         return .4*self.hunger + .45*self.thirst + .15*self.fatigue
 
+
+class SharedHabitat:
+    def __init__(self, seed):
+        rng = Random(seed)
+        cells = [(x, y) for y in range(SIZE) for x in range(SIZE)]
+        self.food = {cell: 7 for cell in rng.sample(cells, 18)}
+        self.water = set(rng.sample(cells, 14))
+        self.bodies = [Body(position) for position in rng.sample(cells, 2)]
+        self.ticks = 0
+
+    @staticmethod
+    def neighbor(position, direction):
+        dx, dy = DIRECTIONS[direction]
+        x, y = position
+        return (max(0, min(SIZE-1, x+dx)), max(0, min(SIZE-1, y+dy)))
+
+    def cue(self, position, resource):
+        for direction in range(4):
+            cell = self.neighbor(position, direction)
+            if cell != position and resource(cell):
+                return direction
+        return 4
+
+    def peer_cue(self, index):
+        body, peer = self.bodies[index], self.bodies[1-index]
+        x, y = body.position
+        dx, dy = peer.position[0]-x, peer.position[1]-y
+        if not peer.alive or max(abs(dx), abs(dy)) > 2:
+            return 4
+        if abs(dx) >= abs(dy):
+            return 1 if dx > 0 else 3
+        return 2 if dy > 0 else 0
+
+    def observe(self, index):
+        body = self.bodies[index]
+        pos = body.position
+        food = lambda cell: self.food.get(cell, 0) > 0
+        water = self.water.__contains__
+        return (min(2, int(body.hunger*3)), min(2, int(body.thirst*3)),
+                min(2, int(body.fatigue*3)), int(food(pos)), int(water(pos)),
+                self.cue(pos, food), self.cue(pos, water), self.peer_cue(index))
+
     @property
     def finished(self):
-        return self.health <= 0 or self.ticks >= TRIAL_STEPS
+        return self.ticks >= TRIAL_STEPS or not any(body.alive for body in self.bodies)
 
-    def step(self, action):
+    def step(self, actions):
         if self.finished:
             raise RuntimeError("The test episode has ended")
-        if not 0 <= action < len(ACTIONS):
-            raise ValueError("Invalid action")
-        previous_deficit, previous_health = self.deficit(), self.health
-        self.hunger += .012
-        self.thirst += .018
-        self.fatigue += .010
-        if action < 4:
-            self.position = self.neighbor(action)
-            self.fatigue += .006
-        elif action == 4 and self.food.get(self.position, 0):
-            if self.hunger >= .05:
-                self.food[self.position] -= 1
-                self.hunger -= .34
-        elif action == 5 and self.position in self.water:
-            self.thirst -= .46
-        elif action == 6:
-            self.fatigue -= .14
-        self.hunger, self.thirst, self.fatigue = map(
-            clip, (self.hunger, self.thirst, self.fatigue))
-        self.health = clip(self.health - .035*(
-            max(0., self.hunger-.85) + max(0., self.thirst-.85) +
-            max(0., self.fatigue-.95)))
+        if len(actions) != 2:
+            raise ValueError("Both individuals must have an action slot")
+        for body, action in zip(self.bodies, actions):
+            if (body.alive and (type(action) is not int or not 0 <= action < len(ACTIONS))
+                    or not body.alive and action is not None):
+                raise ValueError("Invalid action for current body")
+        origins = [body.position for body in self.bodies]
+        destinations = [self.neighbor(body.position, action)
+                        if action is not None and action < 4 else body.position
+                        for body, action in zip(self.bodies, actions)]
+        contested = destinations[0] == destinations[1]
+        feedback = [0., 0.]
+        for i, (body, action) in enumerate(zip(self.bodies, actions)):
+            if action is None:
+                continue
+            previous_deficit, previous_health = body.deficit(), body.health
+            body.hunger += .012
+            body.thirst += .018
+            body.fatigue += .010
+            if action < 4:
+                if not contested and destinations[i] != origins[1-i]:
+                    body.position = destinations[i]
+                body.fatigue += .006
+            elif action == 4 and self.food.get(body.position, 0):
+                if body.hunger >= .05:
+                    self.food[body.position] -= 1
+                    body.hunger -= .34
+            elif action == 5 and body.position in self.water:
+                body.thirst -= .46
+            elif action == 6:
+                body.fatigue -= .14
+            body.hunger, body.thirst, body.fatigue = map(
+                clip, (body.hunger, body.thirst, body.fatigue))
+            body.health = clip(body.health - .035*(
+                max(0., body.hunger-.85) + max(0., body.thirst-.85) +
+                max(0., body.fatigue-.95)))
+            body.ticks += 1
+            feedback[i] = previous_deficit-body.deficit() + 2*(body.health-previous_health)
         self.ticks += 1
-        reward = previous_deficit-self.deficit() + 2*(self.health-previous_health)
-        return self.observe(), reward, self.finished
+        return tuple(feedback)
 
 
 class Learner:
@@ -135,7 +169,7 @@ class Learner:
 
     def snapshot(self):
         return {
-            "schema": "genesis-tabular-q-v1",
+            "schema": "genesis-tabular-q-v2-shared",
             "name": self.name,
             "seed": self.seed,
             "drives": vars(self.drives).copy(),
