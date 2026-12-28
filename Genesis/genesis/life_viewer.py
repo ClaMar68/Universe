@@ -459,7 +459,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v13 | Adam and Eva | water transport\n"
+        loadPrcFileData("", "window-title Genesis v14 | Adam and Eva | object state learning\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -482,10 +482,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V13 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V14 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V13", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V14", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -575,7 +575,7 @@ class LifeViewer(ShowBase):
             def label(obj):
                 if obj is None:
                     return "-"
-                return KINDS[obj.kind]+(f" {obj.water_ml}ml" if isinstance(obj, Vessel) else "")+(" / open" if obj.fractured else " / high" if obj.height > 1.5 and obj.holder is None else "")
+                return KINDS[obj.kind]+(f" {obj.water_ml}ml" if isinstance(obj, Vessel) else "")+(" / broken" if obj.fractured else " / sealed" if obj.sealed else " / high" if obj.height > 1.5 and obj.holder is None else "")
             effects = env.experiments[i]
             fear = env.fear_stats(i)
             community = env.community[i]
@@ -605,6 +605,7 @@ class LifeViewer(ShowBase):
                          f"danger sites {sum(p.attacks > 0 for p in community.places.values())} | safe estimates {sum(p.safety >= .35 for p in community.places.values())}\n"
                          f"Food deposited {community.counters['food_portions_deposited']} | water filled / stored {env.water_individuals[i]['filled_ml']}/{env.water_individuals[i]['water_deposited_in_shelter_ml']} ml\n"
                          f"Refuge estimates {sum(p.confidence >= .4 for p in causal.refuge.values())} | blocked passages seen/heard {causal.counters['visible_barrier_attempts']}/{causal.counters['audible_barrier_attempts']} | arrivals {plan.stats['refuge_arrivals']}\n"
+                         f"State changes {env.state_counters[i]['observed_state_changes']} | planned state choices {plan.stats['state_need_decisions']}\n"
                          f"Plan ({plan.last_decision_mode}): {goal_text}")
         labels = []
         for event in list(env.events)[-3:]:
@@ -739,8 +740,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v13",
-            "scenario": "v13-water-transport",
+            "schema": "genesis-live-observation-v14",
+            "scenario": "v14-object-state-learning",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

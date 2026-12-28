@@ -41,7 +41,7 @@ class WaterTests(unittest.TestCase):
         self.assertEqual(len(self.shells), 6)
         self.assertTrue(all(o.water_ml == 0 for o in self.shells))
         self.assertEqual(self.env.source_initial_ml, SOURCE_ML)
-        self.assertIsInstance(BenchmarkPair().env, WaterHabitat)
+        self.assertIsInstance(BenchmarkPair(version=13).env, WaterHabitat)
         bot = WaterLearner("Adam", 1)
         state = self.env.observe(0)
         view = self.env.planning_perception(0, state)
@@ -139,7 +139,7 @@ class WaterTests(unittest.TestCase):
         self.balance()
 
     def test_continuous_world_and_report(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=13)
         for _ in range(550):
             if not pair.tick():
                 break
