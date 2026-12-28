@@ -109,7 +109,7 @@ class FaunaTests(unittest.TestCase):
         self.assertEqual(len(learner.action_values(state)), 24)
 
     def test_long_live_run_conserves_resources_and_preserves_deaths(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=6)
         for _ in range(1800):
             if not pair.tick():
                 break

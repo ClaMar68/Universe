@@ -313,6 +313,14 @@ class FaunaHabitat(ExperimentHabitat):
                    and clear_line(lion.position, p.position)]
         return min(visible, key=lambda pi: self.distance(lion.position, pi[0].position)) if visible else None
 
+    def cat_perceives_threat(self, animal):
+        return (self.lion.alive and animal.position not in SHELTER
+                and self.distance(animal.position, self.lion.position) <= 3.
+                and clear_line(animal.position, self.lion.position))
+
+    def cat_stays_in_shelter(self, animal):
+        return False
+
     def tick_animal(self, animal, feedback):
         if not animal.alive:
             return
@@ -324,13 +332,15 @@ class FaunaHabitat(ExperimentHabitat):
         if self.distance(animal.position, WATER_CELL) <= 5. and clear_line(animal.position, WATER_CELL):
             animal.memory_water = True
         meat = self.find_meat(animal) if animal.hunger >= .26 else None
-        threat = (animal.species == "cat" and self.lion.alive and animal.position not in SHELTER
-                  and self.distance(animal.position, self.lion.position) <= 3.
-                  and clear_line(animal.position, self.lion.position))
+        threat = animal.species == "cat" and self.cat_perceives_threat(animal)
         if animal.species == "cat" and (animal.position in SHELTER or
                 self.distance(animal.position, DOOR_OUT) <= 5. and clear_line(animal.position, DOOR_OUT)):
             animal.memory_shelter = True
-        if threat:
+        if animal.species == "cat" and self.cat_stays_in_shelter(animal):
+            animal.behavior = "sheltering"
+            animal.fatigue = clip(animal.fatigue-.009)
+            animal.counters["shelter_wait_ticks"] += 1
+        elif threat:
             animal.behavior = "fleeing"
             if animal.memory_shelter:
                 self.move_animal(animal, DOOR_IN)

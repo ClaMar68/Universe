@@ -9,6 +9,7 @@ import time
 from .learning import Learner, SharedHabitat, TRIAL_STEPS, METABOLIC_MINUTES_PER_TICK
 from .experiment import ExperimentHabitat, ExperimentLearner, G
 from .fauna import FaunaHabitat, FaunaLearner
+from .discovery import DiscoveryHabitat, DiscoveryLearner
 
 DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 12
@@ -59,7 +60,8 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G):
     counts = [Counter(), Counter()]
     resources = [Counter(), Counter()]
     experiment_counts = [Counter(), Counter()]
-    habitat_type = (FaunaHabitat if isinstance(bots[0], FaunaLearner) else
+    habitat_type = (DiscoveryHabitat if isinstance(bots[0], DiscoveryLearner) else
+                    FaunaHabitat if isinstance(bots[0], FaunaLearner) else
                     ExperimentHabitat if isinstance(bots[0], ExperimentLearner) else SharedHabitat)
     final_needs = [Counter(), Counter()]
     habitat_options = {"gravity": gravity} if issubclass(habitat_type, ExperimentHabitat) else {}
@@ -99,7 +101,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G):
 
 
 def untrained_reference(gravity=G):
-    return evaluate_pair([FaunaLearner("reference Adam", 123), FaunaLearner("reference Eva", 124)], gravity=gravity)
+    return evaluate_pair([DiscoveryLearner("reference Adam", 123), DiscoveryLearner("reference Eva", 124)], gravity=gravity)
 
 
 class BenchmarkSubject:
@@ -140,13 +142,17 @@ class BenchmarkSubject:
             result["learned_action_effects"] = len(self.bot.experiences)
             result["learned_demonstrations"] = sum(self.bot.demonstrations.values())
             result["reproduced_observed_effects"] = sum(self.bot.reproduced_demonstrations.values())
+        if isinstance(self.bot, DiscoveryLearner):
+            result["discovery"] = self.bot.discovery_stats()
         return result
 
 
 class BenchmarkPair:
-    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=6):
-        learner_type = (FaunaLearner if version == 6 else ExperimentLearner) if experimental else Learner
-        habitat_type = (FaunaHabitat if version == 6 else ExperimentHabitat) if experimental else SharedHabitat
+    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=7):
+        learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner}[version]
+                        if experimental else Learner)
+        habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat}[version]
+                        if experimental else SharedHabitat)
         traits = drives if drives is not None else (None, None)
         self.subjects = [BenchmarkSubject("Adam", 1729, learner_type, traits[0]),
                          BenchmarkSubject("Eva", 2718, learner_type, traits[1])]
@@ -209,7 +215,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v6-fauna",
+        "schema": "genesis-life-benchmark-v7-discovery",
         "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
         "simulated_metabolic_minutes": pair.ticks*METABOLIC_MINUTES_PER_TICK,
         "environment": "single continuous shared habitat; no resets or replenishment",
@@ -233,12 +239,12 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         "rss_training_end_bytes": rss_after,
         "process_peak_before_bytes": peak_before,
         "process_peak_through_training_bytes": peak_after,
-        "evaluation_policy": "frozen weights; extra exploration disabled; random tie breaking; fresh spatial memory per trial",
+        "evaluation_policy": "frozen weights; extra exploration disabled; random tie breaking; fresh spatial, social and danger memory per trial; learned outcome statistics frozen",
         "untrained_evaluation": baseline,
         "bots": stats,
     }
     (output/"report.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
-    print(f"\nGenesis | Adam & Eva | independent feature Q-learning v6")
+    print(f"\nGenesis | Adam & Eva | independent feature Q-learning v7")
     print(f"Training: {report['actual_total_decisions']:,} decisions / {pair.ticks:,} shared ticks in {elapsed:.3f} s | "
           f"CPU {cpu:.3f} s | {report['training_cpu_percent_one_core']:.1f}% of one core")
     print(f"Rate: {report['training_decisions_per_second']:,.0f} decisions/s")
@@ -281,6 +287,12 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
                   f"nuts opened {activity.get('nuts_opened', 0)} | nuts eaten {activity.get('nut_eaten', 0)} | "
                   f"fruit eaten {activity.get('fruit_eaten', 0)} | "
                   f"distinct effects {item['learned_action_effects']} | witnessed demonstrations {item['learned_demonstrations']}")
+        if "discovery" in item:
+            social = item["experiment"]["social_learning"]["counters"]
+            print(f"  Watch {social.get('watch_successes', 0)} successful | witnessed food {social.get('witnessed_food', 0)} | "
+                  f"water {social.get('witnessed_water', 0)} | danger experiences {social.get('danger_experiences', 0)} | "
+                  f"reproduced effects {item['reproduced_observed_effects']} | "
+                  f"repeated-failure contexts {item['discovery']['contexts_with_repeated_failure']}")
         print(f"  Frozen held-out trials (no learning/exploration): mean {ev['mean_steps_alive']:.1f}/{TRIAL_STEPS} steps alive | "
               f"{ev['survived']}/{EVAL_EPISODES} completed alive | final health {ev['mean_final_health']:.3f}")
     print(f"Results: {output.resolve()}")

@@ -414,6 +414,8 @@ class SharedHabitat:
 
 class Learner:
     action_names = ACTIONS
+    discount = .96
+    trace_decay = .65
 
     def __init__(self, name, seed, drives=None):
         self.name = name
@@ -500,9 +502,9 @@ class Learner:
         if prediction < max(self.action_values(state))-1e-12:
             self.traces.clear()
         future = 0. if terminal else max(self.action_values(next_state))
-        delta = reward + .96*future-prediction
+        delta = reward + self.discount*future-prediction
         for k in list(self.traces):
-            self.traces[k] *= .96*.65
+            self.traces[k] *= self.discount*self.trace_decay
             if self.traces[k] < .005:
                 del self.traces[k]
         for k in features:
