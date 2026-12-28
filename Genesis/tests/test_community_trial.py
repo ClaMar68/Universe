@@ -26,7 +26,7 @@ class CommunityTests(unittest.TestCase):
         self.assertEqual(len(env.objects), len(old.objects)+2)
         self.assertTrue(all(not m.places and not m.piles for m in env.community))
         self.assertFalse(any(m.associations for m in env.fear_memory))
-        self.assertIsInstance(BenchmarkPair().env, CommunityHabitat)
+        self.assertIsInstance(BenchmarkPair(version=11).env, CommunityHabitat)
 
     def test_collect_move_drop_and_shared_eating(self):
         env = self.controlled()
@@ -152,7 +152,7 @@ class CommunityTests(unittest.TestCase):
         self.assertEqual(len(evaluation), 2)
 
     def test_seed_conserves_food_every_tick_and_autonomously_deposits(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=11)
         for _ in range(500):
             if not pair.tick():
                 break

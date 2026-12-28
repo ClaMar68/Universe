@@ -409,7 +409,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v11 | Adam and Eva | safety and food stock\n"
+        loadPrcFileData("", "window-title Genesis v12 | Adam and Eva | learned barrier effects\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -432,10 +432,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V11 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V12 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V11", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V12", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -528,6 +528,7 @@ class LifeViewer(ShowBase):
             effects = env.experiments[i]
             fear = env.fear_stats(i)
             community = env.community[i]
+            causal = env.causal[i]
             plan = b.session
             goal = plan.goal
             goal_text = (f"{goal.cue} {goal.cell} | {'probe' if goal.action < 0 else env.action_names[goal.action]} | "
@@ -552,6 +553,7 @@ class LifeViewer(ShowBase):
                          f"{env.social_contacts[i]['witnessed_food']}/{env.social_contacts[i]['witnessed_water']} | "
                          f"danger sites {sum(p.attacks > 0 for p in community.places.values())} | safe estimates {sum(p.safety >= .35 for p in community.places.values())}\n"
                          f"Deposited {community.counters['food_portions_deposited']} (shelter {community.counters['food_portions_deposited_in_shelter']}) | alarms sent/heard {community.counters['alarm_calls']}/{community.counters['alarms_heard']}\n"
+                         f"Refuge estimates {sum(p.confidence >= .4 for p in causal.refuge.values())} | blocked passages seen/heard {causal.counters['visible_barrier_attempts']}/{causal.counters['audible_barrier_attempts']} | arrivals {plan.stats['refuge_arrivals']}\n"
                          f"Plan ({plan.last_decision_mode}): {goal_text}")
         labels = []
         for event in list(env.events)[-3:]:
@@ -685,8 +687,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v11",
-            "scenario": "v11-safety-and-food-stock",
+            "schema": "genesis-live-observation-v12",
+            "scenario": "v12-learned-barrier-effects",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

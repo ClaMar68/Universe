@@ -127,7 +127,7 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
-## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 11
+## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 12
 
 Aus dem Verzeichnis `Genesis`:
 
@@ -137,6 +137,26 @@ Aus dem Verzeichnis `Genesis`:
 ```
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 18 × 18 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt oder aufgefüllt. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
+
+### Beobachtete Hindernisse, Verfolgung und Schutzvermutungen (V12)
+
+V12 erhält das Gelände, die Körperbedürfnisse, die 50 endlichen Nahrungsportionen und das Transportmodell aus V11. Die bereits vorhandene Zugangsbeschränkung des Schutzraums für den Löwen bleibt physisch bestehen. Geändert wird das Jagdverhalten: Der Löwe kann eine tatsächlich sichtbare Beute bis zum Eingang verfolgen und dort einen erfolglosen Durchgangsversuch ausführen. Bis zu zwei solche Versuche werden als Ereignis sichtbar bzw. im Nahbereich hörbar. Danach meidet er diese Passage für 24 Ticks und kann andere Ziele verfolgen; bei verlorener Sicht kann er den letzten selbst gesehenen Standort noch bis zu drei Ticks verfolgen. Diese Regeln sind vereinfachte tierische Verhaltens- und Kollisionsmodelle, kein zoologisch oder maßlich validierter Nachweis einer löwensicheren Öffnung.
+
+- Jeder Mensch speichert selbst ertastete bzw. lokal wahrgenommene Hinderniskanten, tatsächlich zurückgelegte oder sichtbar beobachtete Passagen und zeitliche Folgen aus Bewegung, Gefahr, blockiertem Zugang und anschließendem Ausbleiben direkter Gefahr. Eine Sichtbeobachtung eines blockierten Durchgangs mit sichtbarem Tier/Mensch auf der anderen Seite liefert starke Evidenz. Ein hörbarer Kontakt liefert nur grobe Richtung und Entfernungsband und kann mit einer kürzlich selbst durchquerten Passage verknüpft werden; ohne die passende Sequenz bleibt allein eine Richtungsinformation. Die Bots können sich aus Neugier zu einem kürzlich wahrgenommenen Geräusch drehen.
+- Die Wahrnehmung wird vor und nach einem Schritt erfasst. Schlafende oder nicht anwesende Personen erhalten keine fremden Ereignisse als Wissen. Eine ohne Angriff beendete eigene Fluchtsequenz liefert nur schwache Evidenz; selbst viele solche Beobachtungen allein können keinen Ort als ausreichenden Schutz bestätigen. Gegenteilige erlebte oder sichtbare Angriffe am bewerteten Ort senken die Einschätzung; ein Angriff erst außerhalb macht die bereits beobachtete Barriere nicht rückwirkend unwirksam.
+- Für jeden Ort entsteht eine individuelle, revidierbare Schutzvermutung. Erst ab einer modellierten Evidenzschwelle von 0,40 darf der Planer den Ort als eigenes Schutz- bzw. Ruheziel berücksichtigen. Er verwendet nur wahrgenommene und erinnerte Wege und die aktuelle geschätzte Gefahrenposition. Die Schutzbewertung fließt außerdem in die schon vorhandene Vorratsplanung ein. Die festen Regeln sind eine einfache zeitliche Ursache-Wirkungs-Heuristik, keine universelle kausale Intelligenz. Die Bots erhalten kein vorgegebenes Sicherheitsziel und wählen nicht zwingend das Haus.
+- Die 3D-Anzeige und `observation.json` enthalten die eigenen und beobachteten Sequenzen, hörbare/sichtbare Blockierungen, Hypothesen mit Evidenzstärken und Gegenbelegen, bekannte Passagen/Hindernisse und zielgerichtete Ankünfte an den erlernten Schutzorten. Das Protokoll hat Schema `genesis-live-observation-v12`, Szenario `v12-learned-barrier-effects`. V11 bleibt über `BenchmarkPair(version=11)` verfügbar.
+
+Vier vollständige deterministische Vergleichsläufe (Seed 10000–10003) prüfen die Nahrungserhaltung in jedem Schritt:
+
+| Seed | Schritte bis beide sterben V11 / V12 | Schutzraumeintritte Adam / Eva V11 | Schutzraumeintritte Adam / Eva V12 | Zielgerichtete Ankünfte an erlernten Schutzorten Adam / Eva V12 | Blockierte Löwenversuche V12 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10000 | 2128 / 2398 | 6 / 5 | 8 / 38 | 0 / 9 | 31 |
+| 10001 | 2830 / 2012 | 1 / 25 | 1 / 5 | 0 / 0 | 4 |
+| 10002 | 2490 / 2748 | 10 / 9 | 59 / 3 | 49 / 0 | 41 |
+| 10003 | 2129 / 1583 | 2 / 3 | 1 / 0 | 0 / 0 | 2 |
+
+Eva (10000) und Adam (10002) bewerten den Durchgangsort (1,1) nach eigenen visuellen bzw. akustischen Erfahrungen mit 0,95 und suchen ihn gezielt auf. In einem kontrollierten Test entsteht Schutzwissen auch beim Beobachter einer Katzenflucht mit gescheitertem Verfolgungsversuch; in den vier freien Läufen entsteht keine starke Schutzvermutung allein durch beobachtete fremde Sequenzen. Es sind insgesamt 115 statt 61 Schutzraumeintritte und 46 statt 45 Menschenangriffe zu beobachten; alle acht Menschen sterben weiterhin. Die Jagddynamik wurde zugleich mit der Lernmechanik geändert, daher sind die Überlebenszeiten keine isolierte Messung des Lernnutzens.
 
 ### Individuelle Ortsbewertung, Warnlaute und Vorräte (V11)
 
