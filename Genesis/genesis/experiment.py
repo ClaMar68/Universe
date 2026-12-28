@@ -10,7 +10,9 @@ EXPERIMENT_ACTIONS = ACTIONS + (
 )
 FOCUS, INSPECT, TAKE, DROP, PUSH, STRIKE, THROW, CLIMB, DESCEND = range(len(ACTIONS), len(EXPERIMENT_ACTIONS))
 ROCK, STICK, NUT, TREE, FRUIT = range(1, 6)
-KINDS = {0: "none", ROCK: "stone", STICK: "branch", NUT: "nut", TREE: "tree", FRUIT: "fruit"}
+BED, CHAIR = 7, 8
+KINDS = {0: "none", ROCK: "stone", STICK: "branch", NUT: "nut", TREE: "tree", FRUIT: "fruit",
+         BED: "bed", CHAIR: "chair"}
 G = 9.80665
 REACH = 1.5
 TREE_HEIGHT = 2.4

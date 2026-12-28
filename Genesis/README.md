@@ -127,7 +127,7 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
-## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 8.1
+## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 9
 
 Aus dem Verzeichnis `Genesis`:
 
@@ -138,11 +138,29 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 18 × 18 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt oder aufgefüllt. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### Energie, Müdigkeit, Schlaf und Einrichtung (V9)
+
+- Energie ist die inverse vorhandene Ermüdung (100 % minus Ermüdung); es gibt keine zweite, doppelt gezählte Energiegröße. Sie sinkt während der Aktivität. Der Körper beginnt müde zu werden, wenn höchstens 30 % Energie verbleiben. Eine freiwillige Ruhehandlung (`rest`) bei Müdigkeit löst Schlaf aus. Ab 5 % Energie setzt Schlaf durch Erschöpfung auch ohne freiwillige Entscheidung am aktuellen Standort ein. Die Schlafphase endet beim Erreichen von mindestens 80 % Energie oder bei einem erlebten Löwenangriff; bei einem Angriff ist anschließend mindestens ein eigener Entscheidungsschritt möglich. Der Körper kann auch im Schlaf verdursten, verhungern oder angegriffen werden. Hunger und Durst steigen im Schlaf etwas langsamer, Ressourcen werden nicht aufgefüllt.
+- Im bisherigen Schutzraum stehen ein festes einfaches Bett (Zelle 0,0) und ein Stuhl (Zelle 1,0). Der Eingang bleibt frei, die vorherige Futterstelle in Zelle 0,1 bleibt erhalten. Beide Möbel sind sichtbare und lokal untersuchbare Gegenstände. Ihre Erholungswirkung tritt nur bei tatsächlicher Ruhe bzw. tatsächlichem Schlaf in der entsprechenden Zelle am Boden ein; es gibt keinen vorgegebenen Weg, keinen Einrichtungsbonus und keine automatisch erlernte Bedeutung von Bett, Stuhl oder Schutzraum. Das vorhandene kontextbezogene Lernen kann sich aus tatsächlicher Bedürfnislinderung einen Nutzen erarbeiten.
+- Erholung pro fünf simulierte Minuten, netto nach dem weiterhin auflaufenden Ermüdungsgrundwert: auf dem Boden 0,6 Prozentpunkte beim wachen Ruhen bzw. 1,0 im Schlaf, auf dem Stuhl 1,0 bzw. 1,2, auf dem Bett 1,1 bzw. 1,4. Die Schwellen, Raten und der vereinfacht beschriebene Schlafzustand sind Modellannahmen und keine medizinisch validierte menschliche Schlafphysiologie. Der bisherige allgemeine Lernalgorithmus und die drei Antriebe bleiben gleich; eine freiwillige Ruheentscheidung wird anhand des unmittelbar erfahrenen Effekts gelernt. Automatisch ablaufende Schlafticks bewegen den Körper nicht, führen keine neuen KI-Entscheidungen oder Lernupdates aus und werden getrennt von freiwilligen Entscheidungen gezählt. Der nächste eigene Lernschritt erfolgt erst nach dem Aufwachen. Es wird keine vollständige mehrstündige Belohnung einer unfreiwilligen Aktion zugeschrieben.
+- Die 3D-Ansicht zeigt Möbel, liegende Schlafpositionen bzw. sitzende Körper auf dem Stuhl. Für Möbel gilt wie für die übrige Testwelt das abstrahierte 2-m-Raster, keine kontinuierliche Kontaktphysik. Das Protokoll enthält den Energie- und Schlafzustand, freiwillige und erschöpfungsbedingte Schlafstarts, Schlafdauer nach Unterlage, Wachruhe, vollständige Erholungen und Unterbrechungen durch Angriffe. Der Betrachter sieht Energie statt einer doppelten Ermüdungsanzeige.
+
+Vier kontrollierte Headless-Läufe mit den vorherigen Welt-Seeds (höchstens 4.000 Schritte):
+
+| Seed | Schritte V8.1 | Schritte V9 | Schutzraumeintritte Adam / Eva | Schlaf auf Bett Adam / Eva (Min.) | Wache Ruhe auf Stuhl Adam / Eva (Min.) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10000 | 1416 | 2050 | 1 / 4 | 0 / 185 | 0 / 5 |
+| 10001 | 1813 | 2187 | 3 / 1 | 190 / 0 | 0 / 0 |
+| 10002 | 2115 | 2541 | 4 / 2 | 0 / 185 | 5 / 5 |
+| 10003 | 1836 | 1556 | 3 / 2 | 0 / 0 | 5 / 0 |
+
+In zwei Läufen wurde auch auf dem Stuhl geschlafen (10001 durch beide, 10002 durch beide; die übrigen Läufe ohne Stuhlschlaf). Im Seed 10002 wurde der Schutzraum von Adam nach Verbrauch der Nahrung einmal erneut betreten, während der Löwe in der Nähe war. Die Läufe belegen Nutzung und Erholung, aber noch keine absichtliche Fluchtstrategie. Alle acht Personen starben an Löwenangriffen. Der Standardlauf verbrauchte 30 von 50 Nahrungsportionen einschließlich der Tiernahrung; 20 blieben übrig. Es wurden weder Tiere noch Ressourcen oder die ursprünglichen Hindernisse umplatziert. Für V8.1 steht intern `BenchmarkPair(version=8)` und für V8 `BenchmarkPair(version=8, shelter_food=False)` zur Verfügung.
+
 ### Kontrollversuch: Nahrung im Schutzraum (V8.1)
 
 Eine der sechs bisherigen losen pflanzlichen Futterstellen mit vier Portionen wird nach der unveränderten Weltgenerierung in die hintere Zelle des Schutzraums gegenüber der Tür verlegt. Fünf dieser Stellen bleiben außerhalb. Die insgesamt 50 Nahrungsportionen, die zentrale Wasserstelle, Tier- und Menschenpositionen, Körper- und Lernregeln sowie Zufallszahlengeneratoren bleiben gleich. Die Nahrung ist nur nach den bestehenden Sicht- und Bewegungsregeln zugänglich, wird nicht aufgefüllt und löst keine besondere Belohnung oder Fluchtentscheidung aus.
 
-Der Beobachter zeigt den Restbestand im Schutzraum an. Das Protokoll erfasst je Person Verzehr, Eintritte und Aufenthaltsdauer vor und nach vollständigem Verbrauch sowie Aufenthalte und erneute Eintritte nach Verbrauch mit dem lebenden Löwen in höchstens drei Rasterzellen Entfernung. Diese Zähler sind keine Eingaben der Lernmodelle. Rückkehr nach Verbrauch kann auf einen anderen Nutzen des Raums hindeuten, beweist aber keine Schutzabsicht. Der ursprüngliche V8-Versuch ist weiterhin intern mit `BenchmarkPair(shelter_food=False)` verfügbar.
+Der Beobachter zeigt den Restbestand im Schutzraum an. Das Protokoll erfasst je Person Verzehr, Eintritte und Aufenthaltsdauer vor und nach vollständigem Verbrauch sowie Aufenthalte und erneute Eintritte nach Verbrauch mit dem lebenden Löwen in höchstens drei Rasterzellen Entfernung. Diese Zähler sind keine Eingaben der Lernmodelle. Rückkehr nach Verbrauch kann auf einen anderen Nutzen des Raums hindeuten, beweist aber keine Schutzabsicht. Der ursprüngliche V8-Versuch ist weiterhin intern mit `BenchmarkPair(version=8, shelter_food=False)` verfügbar.
 
 Vier identische Vergleichs-Seeds (maximal 4.000 Schritte):
 

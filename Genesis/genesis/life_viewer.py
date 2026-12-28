@@ -11,7 +11,8 @@ from panda3d.core import (
     LineSegs, TextNode, loadPrcFileData,
 )
 from .learning import SIZE, METABOLIC_MINUTES_PER_TICK, DIRECTIONS
-from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, G
+from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, BED, CHAIR, G
+from .rest_trial import BED_CELL, CHAIR_CELL, TIRED_ENERGY
 from .humans import HumanMesh
 from .fauna import MEAT, SHELTER
 from .life_benchmark import (
@@ -52,6 +53,34 @@ def sphere_mesh():
     return node
 
 
+def box_mesh():
+    data = GeomVertexData("unit-box", GeomVertexFormat.getV3n3(), Geom.UHStatic)
+    v = GeomVertexWriter(data, "vertex")
+    n = GeomVertexWriter(data, "normal")
+    triangles = GeomTriangles(Geom.UHStatic)
+    faces = (
+        ((1, 0, 0), ((1,-1,-1), (1,1,-1), (1,1,1), (1,-1,1))),
+        ((-1, 0, 0), ((-1,1,-1), (-1,-1,-1), (-1,-1,1), (-1,1,1))),
+        ((0, 1, 0), ((1,1,-1), (-1,1,-1), (-1,1,1), (1,1,1))),
+        ((0, -1, 0), ((-1,-1,-1), (1,-1,-1), (1,-1,1), (-1,-1,1))),
+        ((0, 0, 1), ((-1,-1,1), (1,-1,1), (1,1,1), (-1,1,1))),
+        ((0, 0, -1), ((-1,1,-1), (1,1,-1), (1,-1,-1), (-1,-1,-1))),
+    )
+    for i, (normal, points) in enumerate(faces):
+        for point in points:
+            v.addData3f(*point)
+            n.addData3f(*normal)
+        j = i*4
+        triangles.addVertices(j, j+1, j+2)
+        triangles.addVertices(j, j+2, j+3)
+    triangles.closePrimitive()
+    geom = Geom(data)
+    geom.addPrimitive(triangles)
+    node = GeomNode("box")
+    node.addGeom(geom)
+    return node
+
+
 def human_geom(mesh, points):
     points = points.copy()
     points[:, 2] -= points[:, 2].min()
@@ -80,21 +109,30 @@ class PersonVisual:
     def __init__(self, parent, name):
         self.mesh = HumanMesh.load(name.lower())
         self.actor = parent.attachNewNode(name)
-        self.poses = [self.actor.attachNewNode(human_geom(self.mesh, self.mesh.pose()))]
+        neutral = self.mesh.pose()
+        self.lying_half_length = .5*float(neutral[:, 2].max()-neutral[:, 2].min())
+        self.lying_clearance = max(0., -float(neutral[:, 1].min()))+.025
+        self.poses = [self.actor.attachNewNode(human_geom(self.mesh, neutral))]
         self.poses.extend(self.actor.attachNewNode(human_geom(
             self.mesh, self.mesh.pose(2*pi*i/8, walking=True))) for i in range(8))
         self.poses.append(self.actor.attachNewNode(human_geom(self.mesh, self.mesh.pose(signaling=True))))
+        self.poses.append(self.actor.attachNewNode(human_geom(self.mesh, self.mesh.pose(sitting=True))))
         for node in self.poses[1:]:
             node.hide()
         self.frame = 0
         self.origin = self.destination = None
         self.since = 0.
         self.walking = False
+        self.rest_pose = False
 
     def place(self, body, now, changed_world=False, animate=False, elevation=0., interval=TICK_INTERVAL):
         x, y = body.position
-        pos = (x*CELL, y*CELL, elevation)
-        if changed_world or self.destination is None:
+        seated = body.alive and body.resting_on == "chair"
+        lying = body.alive and (body.resting_on == "bed" or body.sleeping and not seated)
+        rest_pose = seated or lying
+        offset = .67 if body.position == BED_CELL else .48 if body.position == CHAIR_CELL else 0.
+        pos = (x*CELL+(0. if rest_pose else offset), y*CELL, elevation)
+        if changed_world or self.destination is None or self.rest_pose or rest_pose:
             self.origin = self.destination = pos
             self.walking = False
             self.actor.setPos(*pos)
@@ -113,14 +151,26 @@ class PersonVisual:
             self.actor.setPos(*(a+(b-a)*t for a, b in zip(self.origin, self.destination)))
             if t >= 1.:
                 self.walking = False
+        self.rest_pose = rest_pose
         self.actor.setH(180+body.heading*90)
         if not body.alive:
             self.walking = False
             self.actor.setP(90)
             self.actor.setZ(.20)
+        elif lying:
+            self.walking = False
+            self.actor.setH(0)
+            self.actor.setP(90)
+            self.actor.setPos(x*CELL, y*CELL+self.lying_half_length,
+                              elevation+self.lying_clearance+(.40 if body.resting_on == "bed" else 0.))
+        elif seated:
+            self.walking = False
+            self.actor.setH(0)
+            self.actor.setP(0)
+            self.actor.setPos(x*CELL, y*CELL, elevation)
         else:
             self.actor.setP(0)
-        frame = (9 if body.alive and body.signaling else
+        frame = (10 if seated else 9 if body.alive and body.signaling else
                  1+int(now*14)%8 if self.walking else 0)
         if frame != self.frame:
             self.poses[self.frame].hide()
@@ -172,6 +222,14 @@ class Arena:
         node.setScale(*scale)
         node.setColor(*color)
         node.setTwoSided(True)
+        return node
+
+    def box(self, parent, pos, scale, color):
+        node = parent.attachNewNode("furniture-part")
+        node.attachNewNode(self.viewer.cube)
+        node.setPos(*pos)
+        node.setScale(*scale)
+        node.setColor(*color)
         return node
 
     def build_shelter(self):
@@ -240,7 +298,24 @@ class Arena:
 
     def make_object(self, obj):
         root = self.root.attachNewNode(f"{KINDS[obj.kind]}-{obj.id}")
-        if obj.kind == TREE:
+        if obj.kind == BED:
+            wood = (.34, .23, .14, 1)
+            for x in (-.35, .35):
+                for y in (-.78, .78):
+                    self.box(root, (x, y, .12), (.045, .045, .12), wood)
+            self.box(root, (0, 0, .24), (.43, .90, .07), wood)
+            self.box(root, (0, 0, .33), (.41, .87, .07), (.67, .57, .41, 1))
+            self.box(root, (0, -.68, .43), (.32, .16, .035), (.78, .73, .60, 1))
+        elif obj.kind == CHAIR:
+            wood = (.37, .25, .14, 1)
+            for x in (-.20, .20):
+                for y in (-.19, .19):
+                    self.box(root, (x, y, .22), (.033, .033, .22), wood)
+            self.box(root, (0, 0, .43), (.25, .25, .035), wood)
+            for x in (-.20, .20):
+                self.box(root, (x, -.22, .71), (.033, .033, .28), wood)
+            self.box(root, (0, -.22, .84), (.24, .045, .12), wood)
+        elif obj.kind == TREE:
             self.ball(root, (0, 0, 1.28), (.16, .16, 1.28), (.38, .23, .13, 1))
             self.ball(root, (0, 0, 2.65), (.82, .76, .66), (.16, .36, .12, 1))
             self.ball(root, (.47, .12, 2.48), (.56, .57, .51), (.21, .43, .14, 1))
@@ -282,6 +357,8 @@ class Arena:
                 x, y, z = actor.getPos()
                 dx, dy = DIRECTIONS[env.bodies[obj.holder].heading]
                 root.setPos(x+.33*dy+.17*dx, y-.33*dx+.17*dy, z+1.)
+            elif obj.kind in (BED, CHAIR):
+                root.setPos(obj.cell[0]*CELL, obj.cell[1]*CELL, 0.)
             elif obj.kind == TREE:
                 root.setPos(obj.cell[0]*CELL+.32, obj.cell[1]*CELL+.32, 0.)
             elif obj.parent is not None:
@@ -328,7 +405,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v8.1 | Adam and Eva | shelter food trial\n"
+        loadPrcFileData("", "window-title Genesis v9 | Adam and Eva | energy and sleep\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -347,13 +424,14 @@ class LifeViewer(ShowBase):
         node.setHpr(-35, -55, 0)
         self.render.setLight(node)
         self.sphere = sphere_mesh()
+        self.cube = box_mesh()
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V8.1 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V9 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V8.1", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V9", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -449,7 +527,9 @@ class LifeViewer(ShowBase):
             goal_text = (f"{goal.cue} {goal.cell} | {'probe' if goal.action < 0 else env.action_names[goal.action]} | "
                          f"route {len(plan.route)} steps" if goal else "none")
             text.setText(f"{b.name} | {b.decisions:,} decisions | {last}\n"
-                         f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | fatigue {e.fatigue:.0%}\n"
+                         f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | energy {e.energy:.0%}\n"
+                         f"{'DEAD' if not e.alive else 'ASLEEP' if e.sleeping else 'TIRED' if e.energy <= TIRED_ENERGY else 'AWAKE'}"
+                         f" | {e.resting_on or 'active'} | sleep {env.rest_counters[i]['sleep_ticks']*METABOLIC_MINUTES_PER_TICK} min\n"
                          f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%}\n"
                          f"Intimacy {e.intimacy_need:.0%} | offspring {e.offspring_need:.0%} | attachment {e.attachment_need:.0%}\n"
                          f"Sight: {sight} | hearing: {hearing}\n"
@@ -596,8 +676,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v8",
-            "scenario": "v8.1-shelter-food",
+            "schema": "genesis-live-observation-v9",
+            "scenario": "v9-energy-sleep",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

@@ -95,6 +95,8 @@ class Body:
     memory: SpatialMemory = field(default_factory=SpatialMemory)
     resource_cues: tuple = ((4, 4, CUE_NONE), (4, 4, CUE_NONE))
     cumulative_damage: Counter = field(default_factory=Counter)
+    sleeping: bool = False
+    resting_on: str | None = None
 
     def __post_init__(self):
         self.intimacy_need = .35*self.drives.sexual_drive
@@ -112,6 +114,10 @@ class Body:
     @property
     def alive(self):
         return self.health > 0
+
+    @property
+    def energy(self):
+        return 1.-self.fatigue
 
     def deficit(self):
         return .4*urgency(self.hunger) + .45*urgency(self.thirst) + .15*urgency(self.fatigue)
@@ -263,9 +269,10 @@ class SharedHabitat:
             if action is None:
                 continue
             previous_deficit, previous_health = body.deficit(), body.health
-            body.hunger += .0012
-            body.thirst += .0022
-            body.fatigue += .004
+            hunger, thirst, fatigue = self.metabolic_rates(i)
+            body.hunger += hunger
+            body.thirst += thirst
+            body.fatigue += fatigue
             body.grow_reproductive_needs()
             if action < 4:
                 body.heading = action
@@ -285,7 +292,7 @@ class SharedHabitat:
                     self.contacts[i]["water_drunk"] += 1
                     self.event("drank", i)
             elif action == 6:
-                body.fatigue -= .024
+                body.fatigue -= self.rest_recovery(i)
             elif action == TURN_LEFT:
                 body.heading = (body.heading-1)%4
             elif action == TURN_RIGHT:
@@ -380,6 +387,15 @@ class SharedHabitat:
                 reward.append(.30*relief*body.physical_capacity())
             return tuple(reward)
         return (0., 0.)
+
+    def metabolic_rates(self, index):
+        return .0012, .0022, .004
+
+    def rest_recovery(self, index):
+        return .024
+
+    def required_action(self, index):
+        return None
 
     def can_move(self, index):
         return True

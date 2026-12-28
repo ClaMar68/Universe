@@ -56,7 +56,7 @@ class ShelterTrialTests(unittest.TestCase):
         self.assertEqual(summary["individuals"][0]["shelter_food_eaten"], 4)
 
     def test_default_variant_preserves_independent_v8_learning(self):
-        variant = BenchmarkPair()
+        variant = BenchmarkPair(version=8)
         original = BenchmarkPair(shelter_food=False)
         self.assertIsInstance(variant.env, ShelterFoodHabitat)
         self.assertIs(type(original.env), PlanningHabitat)

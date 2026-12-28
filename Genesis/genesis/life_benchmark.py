@@ -12,6 +12,7 @@ from .fauna import FaunaHabitat, FaunaLearner
 from .discovery import DiscoveryHabitat, DiscoveryLearner
 from .planning import PlanningHabitat, PlanningLearner, Session
 from .shelter_trial import ShelterFoodHabitat
+from .rest_trial import RestHabitat
 
 DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 12
@@ -57,12 +58,13 @@ def mib(value):
     return "n/a" if value is None else f"{value/1048576:.2f} MiB"
 
 
-def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True):
+def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True, rest_trial=True):
     health, ticks, reward, completed = ([0., 0.], [0, 0], [0., 0.], [0, 0])
     counts = [Counter(), Counter()]
     resources = [Counter(), Counter()]
     experiment_counts = [Counter(), Counter()]
-    habitat_type = ((ShelterFoodHabitat if shelter_food else PlanningHabitat) if isinstance(bots[0], PlanningLearner) else
+    planning_habitat = (RestHabitat if rest_trial else ShelterFoodHabitat) if shelter_food else PlanningHabitat
+    habitat_type = (planning_habitat if isinstance(bots[0], PlanningLearner) else
                     DiscoveryHabitat if isinstance(bots[0], DiscoveryLearner) else
                     FaunaHabitat if isinstance(bots[0], FaunaLearner) else
                     ExperimentHabitat if isinstance(bots[0], ExperimentLearner) else SharedHabitat)
@@ -73,11 +75,20 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True)
         env = habitat_type(900000+index, trial_limit=TRIAL_STEPS, drives=[b.drives for b in bots], **habitat_options)
         sessions = [Session(), Session()] if isinstance(env, PlanningHabitat) else None
         while not env.finished:
-            before, actions = [None, None], [None, None]
+            before, actions, before_states = [None, None], [None, None], [None, None]
             for i, bot in enumerate(bots):
                 if not env.bodies[i].alive:
                     continue
+                mandatory = env.required_action(i)
+                if mandatory is not None:
+                    actions[i] = mandatory
+                    if sessions is not None:
+                        session = sessions[i]
+                        session.goal, session.route, session.planned_action = None, (), None
+                        session.last_decision_mode = "sleep"
+                    continue
                 state = env.observe(i)
+                before_states[i] = state
                 if sessions is not None:
                     before[i] = env.planning_perception(i, state)
                     actions[i] = bot.planning_action(state, before[i], session=sessions[i], training=False, rng=rngs[i])
@@ -86,8 +97,9 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True)
             feedback = env.step(actions)
             if sessions is not None:
                 for i, action in enumerate(actions):
-                    if action is not None:
-                        after = env.planning_perception(i, env.observe(i))
+                    if action is not None and before[i] is not None:
+                        state = env.after_sleep_state(i, before_states[i]) if env.bodies[i].sleeping else env.observe(i)
+                        after = env.planning_perception(i, state)
                         sessions[i].transition(before[i], action, after)
             for i, action in enumerate(actions):
                 if action is not None:
@@ -103,6 +115,8 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True)
                 final_needs[i][key] += getattr(body, key)
             if isinstance(env, ExperimentHabitat):
                 experiment_counts[i].update(env.experiments[i])
+            if isinstance(env, RestHabitat):
+                experiment_counts[i].update(env.rest_counters[i])
     return [{
         "episodes": episodes,
         "trial_steps": TRIAL_STEPS,
@@ -154,6 +168,9 @@ class BenchmarkSubject:
             "reproductive_needs": {key: getattr(pair.env.bodies[index], key) for key in
                                    ("intimacy_need", "offspring_need", "attachment_need")},
         }
+        if isinstance(pair.env, RestHabitat):
+            result["body"].update(energy=body.energy, sleeping=body.sleeping, tired=pair.env.rest_stats(index)["tired"], resting_on=body.resting_on)
+            result["rest"] = pair.env.rest_stats(index)
         if isinstance(pair.env, ExperimentHabitat):
             result["experiment"] = pair.env.experiment_stats(index)
             result["learned_action_effects"] = len(self.bot.experiences)
@@ -167,10 +184,11 @@ class BenchmarkSubject:
 
 
 class BenchmarkPair:
-    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=8, shelter_food=True):
-        learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner, 8: PlanningLearner}[version]
+    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=9, shelter_food=True):
+        learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner, 8: PlanningLearner, 9: PlanningLearner}[version]
                         if experimental else Learner)
-        habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat, 8: ShelterFoodHabitat if shelter_food else PlanningHabitat}[version]
+        habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat, 8: ShelterFoodHabitat if shelter_food else PlanningHabitat,
+                         9: RestHabitat if shelter_food else PlanningHabitat}[version]
                         if experimental else SharedHabitat)
         traits = drives if drives is not None else (None, None)
         self.subjects = [BenchmarkSubject("Adam", 1729, learner_type, traits[0]),
@@ -190,6 +208,17 @@ class BenchmarkPair:
             if not self.env.bodies[i].alive:
                 continue
             start = time.thread_time()
+            mandatory = self.env.required_action(i)
+            if mandatory is not None:
+                actions[i] = mandatory
+                if isinstance(subject.bot, PlanningLearner):
+                    session = subject.bot.session
+                    session.goal, session.route, session.planned_action = None, (), None
+                    session.last_decision_mode = "sleep"
+                subject.bot.traces.clear()
+                subject.actions[self.env.action_names[mandatory]] += 1
+                subject.cpu_seconds += time.thread_time()-start
+                continue
             states[i] = self.env.observe(i)
             if isinstance(subject.bot, PlanningLearner):
                 perceptions[i] = self.env.planning_perception(i, states[i])
@@ -202,11 +231,13 @@ class BenchmarkPair:
         rewards = self.env.step(actions)
         self.world_cpu_seconds += time.thread_time()-start
         for i, subject in enumerate(self.subjects):
-            if actions[i] is None:
+            if actions[i] is None or states[i] is None:
                 continue
             start = time.thread_time()
-            next_state = self.env.observe(i) if self.env.bodies[i].alive else states[i]
-            terminal = self.env.finished or not self.env.bodies[i].alive
+            body = self.env.bodies[i]
+            next_state = (self.env.after_sleep_state(i, states[i]) if body.sleeping else
+                          self.env.observe(i) if body.alive else states[i])
+            terminal = self.env.finished or not body.alive or body.sleeping
             if isinstance(subject.bot, PlanningLearner):
                 after = self.env.planning_perception(i, next_state)
                 subject.bot.record_experience(perceptions[i], actions[i], after)
@@ -233,7 +264,8 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
     output.mkdir(parents=True, exist_ok=True)
     stats = []
     evaluation = evaluate_pair([subject.bot for subject in pair.subjects], gravity=getattr(pair.env, "gravity", G),
-                               shelter_food=isinstance(pair.env, ShelterFoodHabitat))
+                               shelter_food=isinstance(pair.env, ShelterFoodHabitat),
+                               rest_trial=isinstance(pair.env, RestHabitat))
     for i, subject in enumerate(pair.subjects):
         bot = subject.bot
         file = output/(bot.name.lower()+"-model.json")
@@ -244,8 +276,9 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v8-planning",
-        "scenario": "v8.1-shelter-food" if isinstance(pair.env, ShelterFoodHabitat) else "original",
+        "schema": "genesis-life-benchmark-v9-rest" if isinstance(pair.env, RestHabitat) else "genesis-life-benchmark-v8-planning",
+        "scenario": "v9-energy-sleep" if isinstance(pair.env, RestHabitat) else
+                    "v8.1-shelter-food" if isinstance(pair.env, ShelterFoodHabitat) else "original",
         "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
         "simulated_metabolic_minutes": pair.ticks*METABOLIC_MINUTES_PER_TICK,
         "environment": "single continuous shared habitat; no resets or replenishment",
@@ -297,6 +330,9 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         trial = contacts["shelter_food_trial"]
         print(f"Shelter food: {trial['remaining_portions']}/{trial['initial_portions']} remaining | "
               f"depleted at tick {trial['depleted_at_tick']}")
+    if "rest_trial" in contacts:
+        for name, info in zip(("Adam", "Eva"), contacts["rest_trial"]["individuals"]):
+            print(f"{name} energy {info['energy']:.0%} | rest: {info['counters']}")
     for animal in contacts.get("animals", []):
         print(f"{animal['species']}: health {animal['health']:.0%} | hunger {animal['hunger']:.0%} | "
               f"thirst {animal['thirst']:.0%} | {animal['behavior']} | {animal['counters']}")
