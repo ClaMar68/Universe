@@ -13,6 +13,7 @@ from panda3d.core import (
 from .learning import SIZE, METABOLIC_MINUTES_PER_TICK, DIRECTIONS
 from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, G
 from .humans import HumanMesh
+from .fauna import MEAT, SHELTER
 from .life_benchmark import (
     BenchmarkPair, DECISIONS_PER_BOT, untrained_reference, finish_benchmark,
     frame_statistics, memory_bytes, mib,
@@ -154,10 +155,13 @@ class Arena:
                 p = (x, y)
                 self.food[p] = self.ball(self.root, (x*CELL-.42, y*CELL, .24),
                                          (.42, .42, .24), (.37, .72, .24, 1))
-                self.water[p] = self.ball(self.root, (x*CELL+.42, y*CELL, .055),
-                                          (.54, .54, .055), (.16, .55, .81, 1))
+                self.water[p] = self.ball(self.root, (x*CELL, y*CELL, .055),
+                                          (1.55, 1.55, .055), (.16, .55, .81, 1))
         self.people = [PersonVisual(self.root, s.bot.name) for s in pair.subjects]
         self.object_nodes = {oid: self.make_object(obj) for oid, obj in pair.env.objects.items()}
+        self.shelter_node = self.build_shelter()
+        self.animal_nodes = {animal.species: self.make_animal(animal.species)
+                             for animal in pair.env.animals}
         self.previous_env = None
         self.update(time.perf_counter())
 
@@ -169,6 +173,70 @@ class Arena:
         node.setColor(*color)
         node.setTwoSided(True)
         return node
+
+    def build_shelter(self):
+        root = self.root.attachNewNode("protected-shelter")
+        card = CardMaker("shelter-floor")
+        card.setFrame(-1., 3., -1., 3.)
+        floor = root.attachNewNode(card.generate())
+        floor.setP(-90)
+        floor.setZ(.025)
+        floor.setTwoSided(True)
+        floor.setColor(.40, .37, .30, 1)
+        def panel(name, x, y, length, heading):
+            card = CardMaker(name)
+            card.setFrame(0., length, 0., 1.65)
+            wall = root.attachNewNode(card.generate())
+            wall.setPos(x, y, .025)
+            wall.setH(heading)
+            wall.setColor(.59, .54, .44, 1)
+            wall.setTwoSided(True)
+        panel("north-wall", -1, -1, 4, 0)
+        panel("south-wall", -1, 3, 4, 0)
+        panel("west-wall", -1, -1, 4, 90)
+        panel("east-wall-a", 3, -1, 2.6, 90)
+        panel("east-wall-b", 3, 2.4, .6, 90)
+        return root
+
+    def make_animal(self, species):
+        root = self.root.attachNewNode(species)
+        lion = species == "lion"
+        coat = (.74, .53, .28, 1) if lion else (.47, .48, .50, 1)
+        lighter = (.86, .70, .47, 1) if lion else (.68, .69, .70, 1)
+        dark = (.36, .20, .09, 1) if lion else (.24, .24, .26, 1)
+        nose = (.14, .10, .09, 1)
+        def shape(pos, scale, color):
+            return self.ball(root, pos, scale, color)
+        shape((0, -.10, .76), (.34, .72, .36), coat)
+        shape((0, .45, .91), (.32, .32, .40), coat)
+        if lion:
+            shape((0, .46, .97), (.43, .38, .52), dark)
+        shape((0, .69, 1.03), (.28, .31, .29), coat)
+        shape((0, .93, .93), (.23, .15, .16), lighter)
+        shape((0, 1.07, .97), (.085, .06, .06), nose)
+        for side in (-1, 1):
+            shape((side*.17, .61, 1.27), (.105, .075, .105 if lion else .20), coat)
+            shape((side*.16, .91, 1.10), (.045, .025, .04), (.18, .16, .10, 1))
+            for y in (-.48, .40):
+                shape((side*.23, y, .39), (.11, .13, .39), coat)
+                shape((side*.23, y+.05, .09), (.13, .18, .085), lighter)
+        shape((0, -.87, .78), (.065, .30, .065), coat).setP(-20)
+        shape((0, -1.13, .97), (.065, .27, .066), coat).setP(-47)
+        shape((0, -1.28, 1.15), (.092, .15, .092), dark)
+        root.setScale(1.0 if lion else .28)
+        return root
+
+    def update_animals(self, env):
+        for animal in env.animals:
+            node = self.animal_nodes[animal.species]
+            x, y = animal.position
+            node.setPos(x*CELL, y*CELL, 0.)
+            node.setH(180+animal.heading*90)
+            node.setR(0 if animal.alive else 90)
+            if not animal.alive:
+                node.setZ(.37 if animal.species == "lion" else .11)
+            elif animal.behavior == "resting":
+                node.setZ(-.07 if animal.species == "lion" else -.019)
 
     def make_object(self, obj):
         root = self.root.attachNewNode(f"{KINDS[obj.kind]}-{obj.id}")
@@ -189,6 +257,11 @@ class Arena:
             opened = self.ball(root, (0, 0, .06), (.057, .055, .05), (.86, .73, .45, 1))
             opened.setName("kernel")
             opened.hide()
+        elif obj.kind == MEAT:
+            for n in range(4):
+                angle = n*2*pi/4
+                self.ball(root, (.14*cos(angle), .14*sin(angle), .07),
+                          (.115, .085, .07), (.45, .20, .16, 1)).setName(f"meat-{n}")
         elif obj.kind == FRUIT:
             for n in range(3):
                 angle = n*2*pi/3
@@ -219,6 +292,10 @@ class Arena:
             if obj.kind == NUT:
                 root.find("shell").hide() if obj.fractured else root.find("shell").show()
                 root.find("kernel").show() if obj.fractured else root.find("kernel").hide()
+            elif obj.kind == MEAT:
+                for n in range(4):
+                    node = root.find(f"meat-{n}")
+                    node.show() if n < obj.portions else node.hide()
             elif obj.kind == FRUIT:
                 for n in range(3):
                     node = root.find(f"fruit-{n}")
@@ -244,13 +321,14 @@ class Arena:
         for i, (person, body) in enumerate(zip(self.people, env.bodies)):
             person.place(body, now, changed, animate, env.elevation[i], self.viewer.tick_interval)
         self.update_objects(env)
+        self.update_animals(env)
 
 
 class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v5 | Adam and Eva | object experiment\n"
+        loadPrcFileData("", "window-title Genesis v6 | Adam and Eva | animals and shelter\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -272,10 +350,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V5 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V6 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V5", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V6", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -284,10 +362,13 @@ class LifeViewer(ShowBase):
         self.events = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.25),
                                    scale=.031, align=TextNode.ALeft, mayChange=True,
                                    fg=(.88, .91, .94, 1))
+        self.animal_text = OnscreenText(text="", parent=self.a2dTopRight, pos=(-.05, -.27),
+                                       scale=.034, align=TextNode.ARight, mayChange=True,
+                                       fg=(.96, .88, .70, 1))
         self.person_text = [
-            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .56), scale=.030,
+            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .61), scale=.030,
                          align=TextNode.ALeft, mayChange=True, fg=(.86, .93, 1, 1)),
-            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .56), scale=.030,
+            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .61), scale=.030,
                          align=TextNode.ARight, mayChange=True, fg=(1, .87, .78, 1)),
         ]
         self.help = OnscreenText(text="1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc",
@@ -334,6 +415,10 @@ class LifeViewer(ShowBase):
         high = sum(obj.portions for obj in env.objects.values() if obj.parent is not None)
         self.status.setText(status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
                             f" | food {env.food_remaining()}/{env.initial_food} | sealed {sealed} | attached {high}")
+        self.animal_text.setText("\n".join(
+            f"{animal.species.capitalize()} | {animal.behavior.replace('_', ' ')} | "
+            f"health {animal.health:.0%} | hunger {animal.hunger:.0%} | thirst {animal.thirst:.0%}"
+            for animal in env.animals))
         names = [s.bot.name for s in self.subjects]
         for i, (subject, e, text) in enumerate(zip(self.subjects, env.bodies, self.person_text)):
             b = subject.bot
@@ -367,12 +452,16 @@ class LifeViewer(ShowBase):
                          f"Eaten {contacts['food_eaten']} | drunk {contacts['water_drunk']} | memory {len(e.memory.cells)} cells\n"
                          f"Target {label(target)} | hand {label(held)} | height {env.elevation[i]:.1f} m\n"
                          f"Inspected {effects['inspected']} | nuts opened {effects['nuts_opened']} | "
-                         f"fruit/nut eaten {effects['fruit_eaten']+effects['nut_eaten']} | witnessed {sum(env.witnessed[i].values())}")
+                         f"fruit/nut eaten {effects['fruit_eaten']+effects['nut_eaten']} | witnessed {sum(env.witnessed[i].values())}\n"
+                         f"Shelter: {'inside' if e.position in SHELTER else 'known' if env.shelter_known[i] else 'unknown'} | "
+                         f"cat touches {env.fauna_contacts[i]['cat_touched']} | lion attacks {env.fauna_contacts[i]['lion_attacks']}")
         labels = []
         for event in list(env.events)[-3:]:
-            actor = names[event["actor"]] if event["actor"] is not None else "Both"
+            actor = names[event["actor"]] if event["actor"] is not None else event.get("animal", "Both").capitalize()
             target = f" > {names[event['target']]}" if event["target"] is not None else ""
             object_label = f" ({event['object_kind']} #{event['object_id']})" if "object_kind" in event else ""
+            if event.get("animal") and event["actor"] is not None:
+                object_label += f" ({event['animal']})"
             labels.append(f"{event['tick']:>4}  {actor}: {event['kind'].replace('_', ' ')}{target}{object_label}")
         self.events.setText("\n".join(labels))
 
@@ -498,7 +587,7 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v5",
+            "schema": "genesis-live-observation-v6",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

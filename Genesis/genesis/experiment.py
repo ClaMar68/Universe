@@ -149,7 +149,7 @@ class ExperimentHabitat(SharedHabitat):
 
     def sense_objects(self, index):
         body = self.bodies[index]
-        visible, _ = local_cells(body.position, body.heading)
+        visible, _ = self.visible_cells(body.position, body.heading)
         cells = {cell for cell, _ in visible}
         known = self.known[index]
         seen = []

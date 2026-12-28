@@ -163,10 +163,13 @@ class SharedHabitat:
             return 1 if dx > 0 else 3
         return 2 if dy > 0 else 0
 
+    def visible_cells(self, position, heading):
+        return local_cells(position, heading)
+
     def sense_resources(self, index):
         body = self.bodies[index]
         pos, memory = body.position, body.memory
-        visible, nearby = local_cells(pos, body.heading)
+        visible, nearby = self.visible_cells(pos, body.heading)
         seen_food, seen_water = [], []
         for cell, distance in visible:
             food, water = self.food.get(cell, 0) > 0, cell in self.water

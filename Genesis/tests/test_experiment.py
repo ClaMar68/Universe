@@ -164,7 +164,7 @@ class ExperimentTests(unittest.TestCase):
         self.assertFalse(env.known[1])
 
     def test_real_experiment_is_reproducible_without_refill(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=5)
         for _ in range(2400):
             if not pair.tick():
                 break

@@ -8,6 +8,7 @@ import sys
 import time
 from .learning import Learner, SharedHabitat, TRIAL_STEPS, METABOLIC_MINUTES_PER_TICK
 from .experiment import ExperimentHabitat, ExperimentLearner, G
+from .fauna import FaunaHabitat, FaunaLearner
 
 DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 12
@@ -58,9 +59,10 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G):
     counts = [Counter(), Counter()]
     resources = [Counter(), Counter()]
     experiment_counts = [Counter(), Counter()]
-    habitat_type = ExperimentHabitat if isinstance(bots[0], ExperimentLearner) else SharedHabitat
+    habitat_type = (FaunaHabitat if isinstance(bots[0], FaunaLearner) else
+                    ExperimentHabitat if isinstance(bots[0], ExperimentLearner) else SharedHabitat)
     final_needs = [Counter(), Counter()]
-    habitat_options = {"gravity": gravity} if habitat_type is ExperimentHabitat else {}
+    habitat_options = {"gravity": gravity} if issubclass(habitat_type, ExperimentHabitat) else {}
     rngs = [Random(74915), Random(74916)]
     for index in range(episodes):
         env = habitat_type(900000+index, trial_limit=TRIAL_STEPS, drives=[b.drives for b in bots], **habitat_options)
@@ -97,7 +99,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G):
 
 
 def untrained_reference(gravity=G):
-    return evaluate_pair([ExperimentLearner("reference Adam", 123), ExperimentLearner("reference Eva", 124)], gravity=gravity)
+    return evaluate_pair([FaunaLearner("reference Adam", 123), FaunaLearner("reference Eva", 124)], gravity=gravity)
 
 
 class BenchmarkSubject:
@@ -142,9 +144,9 @@ class BenchmarkSubject:
 
 
 class BenchmarkPair:
-    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G):
-        learner_type = ExperimentLearner if experimental else Learner
-        habitat_type = ExperimentHabitat if experimental else SharedHabitat
+    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=6):
+        learner_type = (FaunaLearner if version == 6 else ExperimentLearner) if experimental else Learner
+        habitat_type = (FaunaHabitat if version == 6 else ExperimentHabitat) if experimental else SharedHabitat
         traits = drives if drives is not None else (None, None)
         self.subjects = [BenchmarkSubject("Adam", 1729, learner_type, traits[0]),
                          BenchmarkSubject("Eva", 2718, learner_type, traits[1])]
@@ -207,7 +209,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v5-object-experiment",
+        "schema": "genesis-life-benchmark-v6-fauna",
         "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
         "simulated_metabolic_minutes": pair.ticks*METABOLIC_MINUTES_PER_TICK,
         "environment": "single continuous shared habitat; no resets or replenishment",
@@ -236,7 +238,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         "bots": stats,
     }
     (output/"report.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
-    print(f"\nGenesis | Adam & Eva | independent feature Q-learning v5")
+    print(f"\nGenesis | Adam & Eva | independent feature Q-learning v6")
     print(f"Training: {report['actual_total_decisions']:,} decisions / {pair.ticks:,} shared ticks in {elapsed:.3f} s | "
           f"CPU {cpu:.3f} s | {report['training_cpu_percent_one_core']:.1f}% of one core")
     print(f"Rate: {report['training_decisions_per_second']:,.0f} decisions/s")
@@ -255,6 +257,9 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
           f"mutual sight: {contacts['mutual_visible_ticks']} ticks | "
           f"mutual bond: {contacts['bond_agreements']} | "
           f"mutual offspring intention: {contacts['offspring_agreements']}")
+    for animal in contacts.get("animals", []):
+        print(f"{animal['species']}: health {animal['health']:.0%} | hunger {animal['hunger']:.0%} | "
+              f"thirst {animal['thirst']:.0%} | {animal['behavior']} | {animal['counters']}")
     for item, contact in zip(stats, contacts["individuals"]):
         print(f"{item['name']} contacts: sight {contact.get('visible_ticks', 0)} | "
               f"signals emitted {contact.get('signals_emitted', 0)} | "
