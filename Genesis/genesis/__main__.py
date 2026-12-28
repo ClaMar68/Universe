@@ -1,0 +1,29 @@
+import argparse
+from pathlib import Path
+from .physics import PhysicsProfile, fall_from_rest
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Genesis physics diagnostics")
+    parser.add_argument("--profile", default=str(Path(__file__).resolve().parents[1]/"config"/"earth.json"))
+    parser.add_argument("--height", type=float, default=10.)
+    args = parser.parse_args()
+    try:
+        profile = PhysicsProfile.load(args.profile)
+        duration, speed = fall_from_rest(args.height, profile.surface_gravity)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print("Genesis | Classical mechanics | Physics profile v1")
+    print(f"Profile: {profile.name}")
+    print(f"Gravity law: {profile.gravity_law}")
+    print(f"G: {profile.gravity.constant:.8g} m^3/(kg s^2) | {'experimental constant' if profile.modified_constant else 'CODATA 2022'}")
+    print(f"Planet radius: {profile.planet.radius_m:.9g} m")
+    print(f"Planet mass: {profile.planet.mass_kg:.9g} kg")
+    print(f"Surface gravity: {profile.surface_gravity:.9g} m/s^2")
+    print(f"Free fall from {args.height:g} m: {duration:.6f} s | {speed:.6f} m/s")
+    print("Assumptions: uniform near-surface gravity, vacuum, starting at rest; no atmosphere")
+    print(f"Profile SHA-256: {profile.fingerprint}")
+
+
+if __name__ == "__main__":
+    main()
