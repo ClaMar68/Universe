@@ -39,6 +39,7 @@ from universe.navigation.regions import REGION_WAYPOINTS, heliocentric_region
 from universe.navigation.travel import ASTRONOMICAL_UNIT_M, LIGHT_SPEED_M_S, LIGHT_YEAR_M
 from universe.navigation.speed_scale import MAX_WARP_C, drive_speed
 from universe.rendering.cockpit import Cockpit
+from universe.rendering.hud_contrast import CockpitContrast
 from universe.rendering.object_info_panel import ObjectInfoPanel
 from universe.rendering.object_picking import pick_objects
 from universe.physics.relativity import SublightClock, doppler_ratio
@@ -396,6 +397,7 @@ class SolarSystemViewer(ShowBase):
         self.reference_image = None
         self.reference_caption = None
         self._create_scene()
+        self.cockpit_contrast = CockpitContrast(self)
         self._create_hud()
         self._bind_controls()
         self.taskMgr.add(self.update, "universe-realtime")
@@ -533,7 +535,7 @@ class SolarSystemViewer(ShowBase):
         background = CardMaker("navigation-background")
         background.setFrame(-0.37, 0.37, -0.335, 0.31)
         panel = self.nav_map.attachNewNode(background.generate())
-        panel.setColor(0.018, 0.027, 0.044, 0.92)
+        panel.setColor(0.018, 0.027, 0.044, 0.0 if self.cockpit_contrast.available else 0.92)
         panel.setTransparency(TransparencyAttrib.MAlpha)
         panel.setDepthTest(False)
         panel.setDepthWrite(False)
@@ -558,6 +560,14 @@ class SolarSystemViewer(ShowBase):
             text="", parent=self.nav_map, pos=(0,-0.307), scale=0.023,
             fg=(0.68,0.78,0.90,1), sort=3, mayChange=True,
         )
+        for label, color in (
+            (self.nav_map_title, (.80,.90,1,1)),
+            (self.nav_map_scale, (.74,.84,.95,1)),
+            (self.nav_map_status, (.52,.93,1,1)),
+            (self.nav_map_details, (.72,.82,.94,1)),
+            (self.nav_map_legend, (.68,.78,.90,1)),
+        ):
+            self.cockpit_contrast.text(label, color)
         self.nav_map.hide()
         self.crosshair = OnscreenText(
             text="+", parent=self.aspect2d, pos=(0, -0.016), scale=0.06,
@@ -852,6 +862,7 @@ class SolarSystemViewer(ShowBase):
         self.nav_map_geometry.setDepthTest(False)
         self.nav_map_geometry.setDepthWrite(False)
         self.nav_map_geometry.setBin("fixed", 2)
+        self.cockpit_contrast.lines(self.nav_map_geometry)
 
     def _update_sensor_overlay(self, positions):
         if self.sensor_geometry is not None:
@@ -2785,6 +2796,13 @@ class SolarSystemViewer(ShowBase):
                 +f"\nCoordinate spacing: {precision:.3g} m (numeric resolution, not astrometric accuracy)"
                 +f"\nSR clock: {self.sublight_clock.proper_seconds:.2f} s sublight only; excluded: {self.sublight_clock.excluded_seconds:.2f} s")
         return task.cont
+
+
+    def destroy(self):
+        contrast = getattr(self, "cockpit_contrast", None)
+        if contrast is not None:
+            contrast.close()
+        super().destroy()
 
 
 def run_viewer() -> None:

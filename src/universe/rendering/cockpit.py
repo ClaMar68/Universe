@@ -6,7 +6,7 @@ from direct.gui.DirectButton import DirectButton
 from direct.gui.DirectFrame import DirectFrame
 from direct.gui.DirectSlider import DirectSlider
 from direct.gui.OnscreenText import OnscreenText
-from panda3d.core import LineSegs, TextNode
+from panda3d.core import LineSegs, TextNode, TransparencyAttrib
 
 from universe.navigation.manual import motion_speeds, target_solution
 from universe.navigation.flight import approach_duration
@@ -28,6 +28,7 @@ def shorten(value, n):
 class Cockpit:
     def __init__(self, viewer, distance_label, velocity_label, speed_label, duration_label):
         self.viewer = viewer
+        self.contrast = viewer.cockpit_contrast
         self.distance_label = distance_label
         self.velocity_label = velocity_label
         self.speed_label = speed_label
@@ -64,9 +65,11 @@ class Cockpit:
         self.warp_slider = DirectSlider(parent=self.root, pos=(0., 0, .373),
             range=(0, MAX_WARP), value=1, scrollSize=1, pageSize=1,
             frameSize=(-.455, .455, -.026, .026),
-            frameColor=(.095, .15, .17, 1), frameVisibleScale=(1,.4),
+            frameColor=(.095, .15, .17, .15 if self.contrast.available else 1), frameVisibleScale=(1,.4),
             thumb_frameSize=(-.013,.013,-.024,.024), thumb_frameColor=ACCENT,
             relief=DGG.FLAT, suppressKeys=0, sortOrder=5, command=self._warp_changed)
+        self.warp_slider.setTransparency(TransparencyAttrib.MAlpha)
+        self.contrast.lines(self.warp_slider.component("thumb"))
         marks = LineSegs("warp-ticks")
         marks.setColor(*DIM)
         for step in range(MAX_WARP + 1):
@@ -74,11 +77,14 @@ class Cockpit:
             length = .015 if step in (0, 1, 5, 10, 15, 20, 25, 30) else .009
             marks.moveTo(x, 0, .346)
             marks.drawTo(x, 0, .346 - length)
-        self.root.attachNewNode(marks.create()).setBin("fixed", 3)
+        ticks = self.root.attachNewNode(marks.create())
+        ticks.setBin("fixed", 3)
+        self.contrast.lines(ticks)
         for step, title in ((0,"IMP"),(5,"5"),(10,"10"),(15,"15"),(20,"20"),(25,"25"),(30,"30")):
             x = -.442 + .884 * step / MAX_WARP
-            OnscreenText(text=title, parent=self.root, pos=(x, .303), scale=.026,
+            label = OnscreenText(text=title, parent=self.root, pos=(x, .303), scale=.026,
                 fg=DIM, align=TextNode.ACenter, sort=3)
+            self.contrast.text(label, DIM)
         self.button("Targets", -1.30, .179, .46, "shift-t", viewer._open_target_menu)
         self.button("Contacts", -.82, .179, .46, "shift-n", viewer._open_contacts)
         self.button("N  Nearest", -1.30, .107, .46, "n", viewer._select_nearest_minor)
@@ -113,7 +119,24 @@ class Cockpit:
         self.sr_rate = self.label("", .59, .054, .026, DIM, True)
         self.resize()
 
+    def outline(self, x, y, width, bottom, top, color, sort):
+        lines = LineSegs("instrument-outline")
+        lines.setColor(*color)
+        lines.moveTo(x-width/2, 0, y+bottom)
+        lines.drawTo(x+width/2, 0, y+bottom)
+        lines.drawTo(x+width/2, 0, y+top)
+        lines.drawTo(x-width/2, 0, y+top)
+        lines.drawTo(x-width/2, 0, y+bottom)
+        node = self.root.attachNewNode(lines.create())
+        node.setBin("fixed", sort)
+        node.setDepthWrite(False)
+        node.setDepthTest(False)
+        self.contrast.lines(node)
+
     def panel(self, center, width):
+        if self.contrast.available:
+            self.outline(center, 0., width, .002, .802, (.58,.69,.73,.60), -1)
+            return
         frame = DirectFrame(parent=self.root, pos=(center, 0, 0),
                             frameSize=(-width/2, width/2, .002, .802),
                             frameColor=BORDER, relief=DGG.FLAT)
@@ -123,17 +146,30 @@ class Cockpit:
         interior.setBin("fixed",-1)
 
     def label(self, text, x, y, size, color, change=False):
-        return OnscreenText(text=text, parent=self.root, pos=(x, y), scale=size,
+        label = OnscreenText(text=text, parent=self.root, pos=(x, y), scale=size,
                             fg=color, align=TextNode.ALeft, mayChange=change, sort=3)
+        self.contrast.text(label, color)
+        return label
 
     def button(self, text, x, y, width, action, callback, args=(), danger=False):
-        normal = (.23, .115, .105, 1) if danger else (.085, .12, .145, 1)
+        if self.contrast.available:
+            normal = (.55, .15, .12, .12) if danger else (.085, .12, .145, 0.)
+            colors = (normal, (.23, .34, .39, .20), (.14, .22, .27, .12), (.05, .06, .07, .06))
+        else:
+            normal = (.23, .115, .105, 1) if danger else (.085, .12, .145, 1)
+            colors = (normal, (.23, .34, .39, 1), (.14, .22, .27, 1), (.05, .06, .07, 1))
         widget = DirectButton(text=text, parent=self.root, pos=(x, 0, y),
             text_scale=.028, text_pos=(0, -.009), text_fg=TEXT,
             frameSize=(-width/2, width/2, -.028, .028),
-            frameColor=(normal, (.23, .34, .39, 1), (.14, .22, .27, 1), (.05, .06, .07, 1)),
+            frameColor=colors,
             relief=DGG.FLAT, suppressKeys=0, sortOrder=4,
             command=self.viewer._invoke_control, extraArgs=[action, callback, args])
+        widget.setTransparency(TransparencyAttrib.MAlpha)
+        if self.contrast.available:
+            self.outline(x, y, width, -.028, .028, (*((.96,.72,.39) if danger else (.58,.69,.73)),.65), 4)
+            for name in widget.components():
+                if name.startswith("text"):
+                    self.contrast.text(widget.component(name), TEXT)
         self.buttons[action] = widget
         return widget
 

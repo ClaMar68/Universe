@@ -641,6 +641,16 @@ coordinate spacing, not a claim of absolute positional accuracy.
 Shift+H hides the entire cockpit, sensor overlays and object labels
 without altering the ship's motion. Z still controls the optical exposure.
 
+The normal flight deck is transparent. Labels, button captions, instrument
+borders and radar markings adapt to the rendered scene directly behind them:
+light on dark space, black on bright surfaces, even within a single label.
+The contrast is calculated on the GPU, independently of optical exposure and
+without modifying the astronomical scene. Buttons retain their hit areas and
+brief hover/press feedback; the STOP button retains a subtle warning tint.
+Detailed information and selection dialogs retain readable dark backgrounds.
+If the graphics driver cannot allocate the scene colour buffer, the viewer
+reports this and uses the previous dark instrument backgrounds instead.
+
 | Control | Function |
 | --- | --- |
 | MANUAL / F | Enter free flight (F also switches between orbit view and flight) |
