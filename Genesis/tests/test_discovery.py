@@ -130,7 +130,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertLessEqual(env.cat_alert_until, env.ticks)
 
     def test_long_run_and_frozen_evaluation(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=7)
         for _ in range(1600):
             if not pair.tick():
                 break

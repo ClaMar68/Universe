@@ -10,6 +10,7 @@ from .learning import Learner, SharedHabitat, TRIAL_STEPS, METABOLIC_MINUTES_PER
 from .experiment import ExperimentHabitat, ExperimentLearner, G
 from .fauna import FaunaHabitat, FaunaLearner
 from .discovery import DiscoveryHabitat, DiscoveryLearner
+from .planning import PlanningHabitat, PlanningLearner, Session
 
 DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 12
@@ -60,7 +61,8 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G):
     counts = [Counter(), Counter()]
     resources = [Counter(), Counter()]
     experiment_counts = [Counter(), Counter()]
-    habitat_type = (DiscoveryHabitat if isinstance(bots[0], DiscoveryLearner) else
+    habitat_type = (PlanningHabitat if isinstance(bots[0], PlanningLearner) else
+                    DiscoveryHabitat if isinstance(bots[0], DiscoveryLearner) else
                     FaunaHabitat if isinstance(bots[0], FaunaLearner) else
                     ExperimentHabitat if isinstance(bots[0], ExperimentLearner) else SharedHabitat)
     final_needs = [Counter(), Counter()]
@@ -68,10 +70,24 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G):
     rngs = [Random(74915), Random(74916)]
     for index in range(episodes):
         env = habitat_type(900000+index, trial_limit=TRIAL_STEPS, drives=[b.drives for b in bots], **habitat_options)
+        sessions = [Session(), Session()] if isinstance(env, PlanningHabitat) else None
         while not env.finished:
-            actions = [bot.action(env.observe(i), training=False, rng=rngs[i])
-                       if env.bodies[i].alive else None for i, bot in enumerate(bots)]
+            before, actions = [None, None], [None, None]
+            for i, bot in enumerate(bots):
+                if not env.bodies[i].alive:
+                    continue
+                state = env.observe(i)
+                if sessions is not None:
+                    before[i] = env.planning_perception(i, state)
+                    actions[i] = bot.planning_action(state, before[i], session=sessions[i], training=False, rng=rngs[i])
+                else:
+                    actions[i] = bot.action(state, training=False, rng=rngs[i])
             feedback = env.step(actions)
+            if sessions is not None:
+                for i, action in enumerate(actions):
+                    if action is not None:
+                        after = env.planning_perception(i, env.observe(i))
+                        sessions[i].transition(before[i], action, after)
             for i, action in enumerate(actions):
                 if action is not None:
                     counts[i][env.action_names[action]] += 1
@@ -101,7 +117,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G):
 
 
 def untrained_reference(gravity=G):
-    return evaluate_pair([DiscoveryLearner("reference Adam", 123), DiscoveryLearner("reference Eva", 124)], gravity=gravity)
+    return evaluate_pair([PlanningLearner("reference Adam", 123), PlanningLearner("reference Eva", 124)], gravity=gravity)
 
 
 class BenchmarkSubject:
@@ -144,14 +160,16 @@ class BenchmarkSubject:
             result["reproduced_observed_effects"] = sum(self.bot.reproduced_demonstrations.values())
         if isinstance(self.bot, DiscoveryLearner):
             result["discovery"] = self.bot.discovery_stats()
+        if isinstance(self.bot, PlanningLearner):
+            result["planning"] = self.bot.planning_stats()
         return result
 
 
 class BenchmarkPair:
-    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=7):
-        learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner}[version]
+    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=8):
+        learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner, 8: PlanningLearner}[version]
                         if experimental else Learner)
-        habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat}[version]
+        habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat, 8: PlanningHabitat}[version]
                         if experimental else SharedHabitat)
         traits = drives if drives is not None else (None, None)
         self.subjects = [BenchmarkSubject("Adam", 1729, learner_type, traits[0]),
@@ -166,12 +184,17 @@ class BenchmarkPair:
         if self.env.finished:
             return False
         states, actions = [None, None], [None, None]
+        perceptions = [None, None]
         for i, subject in enumerate(self.subjects):
             if not self.env.bodies[i].alive:
                 continue
             start = time.thread_time()
             states[i] = self.env.observe(i)
-            actions[i] = subject.bot.action(states[i])
+            if isinstance(subject.bot, PlanningLearner):
+                perceptions[i] = self.env.planning_perception(i, states[i])
+                actions[i] = subject.bot.planning_action(states[i], perceptions[i])
+            else:
+                actions[i] = subject.bot.action(states[i])
             subject.actions[self.env.action_names[actions[i]]] += 1
             subject.cpu_seconds += time.thread_time()-start
         start = time.thread_time()
@@ -183,6 +206,10 @@ class BenchmarkPair:
             start = time.thread_time()
             next_state = self.env.observe(i) if self.env.bodies[i].alive else states[i]
             terminal = self.env.finished or not self.env.bodies[i].alive
+            if isinstance(subject.bot, PlanningLearner):
+                after = self.env.planning_perception(i, next_state)
+                subject.bot.record_experience(perceptions[i], actions[i], after)
+                subject.bot.session.transition(perceptions[i], actions[i], after)
             if isinstance(self.env, ExperimentHabitat):
                 subject.bot.learn_experiment(states[i], actions[i], rewards[i], next_state, terminal,
                                              self.env.last_reproductive_feedback[i], self.env.last_effects[i])
@@ -215,7 +242,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v7-discovery",
+        "schema": "genesis-life-benchmark-v8-planning",
         "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
         "simulated_metabolic_minutes": pair.ticks*METABOLIC_MINUTES_PER_TICK,
         "environment": "single continuous shared habitat; no resets or replenishment",
@@ -239,12 +266,12 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         "rss_training_end_bytes": rss_after,
         "process_peak_before_bytes": peak_before,
         "process_peak_through_training_bytes": peak_after,
-        "evaluation_policy": "frozen weights; extra exploration disabled; random tie breaking; fresh spatial, social and danger memory per trial; learned outcome statistics frozen",
+        "evaluation_policy": "frozen weights; extra exploration disabled; random tie breaking; fresh spatial, social, danger and route memory per trial; learned outcome statistics frozen; no new goal probes",
         "untrained_evaluation": baseline,
         "bots": stats,
     }
     (output/"report.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
-    print(f"\nGenesis | Adam & Eva | independent feature Q-learning v7")
+    print(f"\nGenesis | Adam & Eva | independent feature Q-learning v8")
     print(f"Training: {report['actual_total_decisions']:,} decisions / {pair.ticks:,} shared ticks in {elapsed:.3f} s | "
           f"CPU {cpu:.3f} s | {report['training_cpu_percent_one_core']:.1f}% of one core")
     print(f"Rate: {report['training_decisions_per_second']:,.0f} decisions/s")
@@ -293,6 +320,11 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
                   f"water {social.get('witnessed_water', 0)} | danger experiences {social.get('danger_experiences', 0)} | "
                   f"reproduced effects {item['reproduced_observed_effects']} | "
                   f"repeated-failure contexts {item['discovery']['contexts_with_repeated_failure']}")
+        if "planning" in item:
+            planning = item["planning"]["counters"]
+            print(f"  Goals selected {planning.get('goals_selected', 0)} | planned moves {planning.get('planned_moves', 0)} | "
+                  f"goals with relief {planning.get('goals_with_relief', 0)} | probes {planning.get('probe_attempts', 0)} | "
+                  f"replans {planning.get('replans', 0)}")
         print(f"  Frozen held-out trials (no learning/exploration): mean {ev['mean_steps_alive']:.1f}/{TRIAL_STEPS} steps alive | "
               f"{ev['survived']}/{EVAL_EPISODES} completed alive | final health {ev['mean_final_health']:.3f}")
     print(f"Results: {output.resolve()}")

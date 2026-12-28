@@ -328,7 +328,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v7 | Adam and Eva | social discovery\n"
+        loadPrcFileData("", "window-title Genesis v8 | Adam and Eva | learned goal planning\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -350,10 +350,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V7 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V8 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V7", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V8", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -366,9 +366,9 @@ class LifeViewer(ShowBase):
                                        scale=.034, align=TextNode.ARight, mayChange=True,
                                        fg=(.96, .88, .70, 1))
         self.person_text = [
-            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .67), scale=.030,
+            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .73), scale=.030,
                          align=TextNode.ALeft, mayChange=True, fg=(.86, .93, 1, 1)),
-            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .67), scale=.030,
+            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .73), scale=.030,
                          align=TextNode.ARight, mayChange=True, fg=(1, .87, .78, 1)),
         ]
         self.help = OnscreenText(text="1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc",
@@ -443,6 +443,10 @@ class LifeViewer(ShowBase):
                     return "-"
                 return KINDS[obj.kind]+(" / open" if obj.fractured else " / high" if obj.height > 1.5 and obj.holder is None else "")
             effects = env.experiments[i]
+            plan = b.session
+            goal = plan.goal
+            goal_text = (f"{goal.cue} {goal.cell} | {'probe' if goal.action < 0 else env.action_names[goal.action]} | "
+                         f"route {len(plan.route)} steps" if goal else "none")
             text.setText(f"{b.name} | {b.decisions:,} decisions | {last}\n"
                          f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | fatigue {e.fatigue:.0%}\n"
                          f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%}\n"
@@ -457,7 +461,8 @@ class LifeViewer(ShowBase):
                          f"cat touches {env.fauna_contacts[i]['cat_touched']} | lion attacks {env.fauna_contacts[i]['lion_attacks']}\n"
                          f"Watch {env.social_contacts[i]['watch_successes']} | witnessed food/water "
                          f"{env.social_contacts[i]['witnessed_food']}/{env.social_contacts[i]['witnessed_water']} | "
-                         f"learned danger sites {len(env.danger_memory[i])}")
+                         f"learned danger sites {len(env.danger_memory[i])}\n"
+                         f"Plan ({plan.last_decision_mode}): {goal_text}")
         labels = []
         for event in list(env.events)[-3:]:
             actor = names[event["actor"]] if event["actor"] is not None else event.get("animal", "Both").capitalize()
@@ -590,7 +595,7 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v7",
+            "schema": "genesis-live-observation-v8",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,
