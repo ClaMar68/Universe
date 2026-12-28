@@ -84,3 +84,14 @@ def test_picking_points_and_diffuse_objects():
               ("nebula",["m42"],[(100,0,0)],[30.],True)]
     assert pick_objects((1,0,0),np.zeros(3),groups,.002)==("catalog-star",42)
     assert pick_objects((1,0,0),np.zeros(3),groups,.0001)==("nebula","m42")
+
+
+@pytest.mark.parametrize("empty_positions", [[], np.empty((0,3))])
+def test_picking_skips_empty_groups_without_losing_visible_objects(empty_positions):
+    eye = np.array([10.,20.,30.])
+    empty_major = ("major",[],empty_positions,[],False)
+    empty_nebula = ("nebula",[],empty_positions,[],True)
+    star = ("catalog-star",[42],[(110.,20.,30.)],[.01],False)
+    assert pick_objects((1,0,0),eye,[empty_major,empty_nebula],.01) is None
+    assert pick_objects((1,0,0),eye,[empty_major,star,empty_nebula],.01)==("catalog-star",42)
+    assert pick_objects((0,1,0),eye,[empty_major,star,empty_nebula],.01) is None

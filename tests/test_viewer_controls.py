@@ -44,6 +44,46 @@ class ViewerControlsTests(TestCase):
         self.messenger.send("arrow_right-up")
         self.assertNotIn("arrow_right", self.viewer.held)
 
+    def test_mouse_click_with_empty_visible_groups(self):
+        import numpy as np
+        from panda3d.core import NodePath, Point2, PerspectiveLens
+        from universe.astronomy.nebulae import NEBULAE
+
+        viewer = self.viewer
+        viewer.galaxy_overview = False
+        viewer.details_open = False
+        viewer.cockpit_hidden = True
+        viewer.mouseWatcherNode = SimpleNamespace(hasMouse=lambda: True, getMouse=lambda: Point2(0,0))
+        viewer.object_info_panel = SimpleNamespace(contains=lambda x,y: False)
+        viewer.getAspectRatio = lambda: 1.6
+        viewer.win = SimpleNamespace(getYSize=lambda: 800)
+        viewer.render = NodePath("test-render")
+        viewer.cam = viewer.render.attachNewNode("test-camera")
+        viewer.camLens = PerspectiveLens()
+        viewer.info_eye_world = np.array([10.,20.,30.])
+        viewer.visible_major = set()
+        viewer.minor_field = SimpleNamespace(visible_points=np.zeros(0,dtype=bool),detailed_indices=set())
+        viewer.minor_positions_m = np.empty((0,3))
+        viewer.minor_population = SimpleNamespace(radius=np.empty(0))
+        viewer.galaxy_field = SimpleNamespace(visible_catalog=np.zeros(0,dtype=bool),visible_model=np.zeros(0,dtype=bool))
+        viewer.star_positions_m = np.empty((0,3))
+        viewer.star_catalog = SimpleNamespace(radii_m=np.empty(0))
+        viewer.galaxy_positions_m = np.empty((0,3))
+        viewer.galaxy_model = SimpleNamespace(radii_m=np.empty(0))
+        viewer.extra_field = SimpleNamespace(visible=np.zeros(0,dtype=bool),resolved=set())
+        viewer.extra_positions_m = np.empty((0,3))
+        viewer.extras = SimpleNamespace(mode=np.empty(0,dtype=str),radius=np.empty(0))
+        viewer.nebula_field = SimpleNamespace(nodes={k:SimpleNamespace(isHidden=lambda: True) for k in NEBULAE})
+        with patch.object(viewer,"_show_object_info") as show:
+            self.messenger.send("mouse1")
+            show.assert_not_called()
+            viewer.star_positions_m = np.array([[10.,120.,30.]])
+            viewer.star_catalog.radii_m = np.array([.01])
+            viewer.galaxy_field.visible_catalog = np.array([True])
+            self.messenger.send("mouse1")
+            show.assert_called_once_with("catalog-star",0)
+        self.assertEqual(viewer.last_control,"MOUSE1")
+
     def test_false_focus_notification_does_not_discard_valid_key_events(self):
         from direct.showbase.ShowBase import ShowBase
         from panda3d.core import WindowProperties

@@ -6,9 +6,10 @@ def pick_objects(ray, eye, groups, tolerance_rad):
     ray /= np.linalg.norm(ray)
     surfaces, points, diffuse = [], [], []
     for kind, keys, positions, radii, extended in groups:
-        offsets = np.asarray(positions,dtype=float)-eye
-        if not len(offsets):
+        positions = np.asarray(positions,dtype=float)
+        if positions.size == 0:
             continue
+        offsets = positions-eye
         distances = np.linalg.norm(offsets,axis=1)
         projection = offsets @ ray
         good = (projection > 0) & (distances > 0)
