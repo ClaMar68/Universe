@@ -287,8 +287,9 @@ class SharedHabitat:
                     self.event("ate", i)
             elif action == 5:
                 self.contacts[i]["drink_attempts"] += 1
-                if self.can_drink(i) and body.thirst >= .05:
-                    body.thirst -= .46
+                relief = self.drink_water(i) if body.thirst >= .05 else 0.
+                if relief > 0.:
+                    body.thirst -= relief
                     self.contacts[i]["water_drunk"] += 1
                     self.event("drank", i)
             elif action == 6:
@@ -402,6 +403,9 @@ class SharedHabitat:
 
     def can_drink(self, index):
         return self.bodies[index].position in self.water
+
+    def drink_water(self, index):
+        return .46 if self.can_drink(index) else 0.
 
     def consume_food(self, index):
         body = self.bodies[index]

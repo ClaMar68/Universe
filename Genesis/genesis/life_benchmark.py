@@ -16,6 +16,7 @@ from .rest_trial import RestHabitat
 from .fear_trial import FearHabitat, FearLearner
 from .community_trial import CommunityHabitat, CommunityLearner, CommunitySession
 from .causal_trial import CausalHabitat, CausalLearner, CausalSession
+from .water_trial import WaterHabitat, WaterLearner, WaterSession
 
 DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 12
@@ -68,7 +69,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
     experiment_counts = [Counter(), Counter()]
     planning_habitat = (RestHabitat if rest_trial else ShelterFoodHabitat) if shelter_food else PlanningHabitat
     if shelter_food and rest_trial and fear_trial and isinstance(bots[0], FearLearner):
-        planning_habitat = CausalHabitat if isinstance(bots[0], CausalLearner) else CommunityHabitat if isinstance(bots[0], CommunityLearner) else FearHabitat
+        planning_habitat = WaterHabitat if isinstance(bots[0], WaterLearner) else CausalHabitat if isinstance(bots[0], CausalLearner) else CommunityHabitat if isinstance(bots[0], CommunityLearner) else FearHabitat
     habitat_type = (planning_habitat if isinstance(bots[0], PlanningLearner) else
                     DiscoveryHabitat if isinstance(bots[0], DiscoveryLearner) else
                     FaunaHabitat if isinstance(bots[0], FaunaLearner) else
@@ -78,7 +79,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
     rngs = [Random(74915), Random(74916)]
     for index in range(episodes):
         env = habitat_type(900000+index, trial_limit=TRIAL_STEPS, drives=[b.drives for b in bots], **habitat_options)
-        sessions = [CausalSession(), CausalSession()] if isinstance(env, CausalHabitat) else [CommunitySession(), CommunitySession()] if isinstance(env, CommunityHabitat) else [Session(), Session()] if isinstance(env, PlanningHabitat) else None
+        sessions = [WaterSession(), WaterSession()] if isinstance(env, WaterHabitat) else [CausalSession(), CausalSession()] if isinstance(env, CausalHabitat) else [CommunitySession(), CommunitySession()] if isinstance(env, CommunityHabitat) else [Session(), Session()] if isinstance(env, PlanningHabitat) else None
         while not env.finished:
             before, actions, before_states = [None, None], [None, None], [None, None]
             for i, bot in enumerate(bots):
@@ -132,6 +133,9 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
             if isinstance(env, CausalHabitat):
                 experiment_counts[i].update(env.causal[i].counters)
                 experiment_counts[i].update({k: v for k, v in sessions[i].stats.items() if k.startswith(("refuge_", "barrier_sound_"))})
+            if isinstance(env, WaterHabitat):
+                experiment_counts[i].update(env.water_individuals[i])
+                experiment_counts[i].update({k: v for k, v in sessions[i].stats.items() if k.startswith("water_plan_")})
     return [{
         "episodes": episodes,
         "trial_steps": TRIAL_STEPS,
@@ -147,7 +151,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
 
 
 def untrained_reference(gravity=G):
-    return evaluate_pair([CausalLearner("reference Adam", 123), CausalLearner("reference Eva", 124)], gravity=gravity)
+    return evaluate_pair([WaterLearner("reference Adam", 123), WaterLearner("reference Eva", 124)], gravity=gravity)
 
 
 class BenchmarkSubject:
@@ -192,6 +196,8 @@ class BenchmarkSubject:
             result["community"] = pair.env.community_stats(index)
         if isinstance(pair.env, CausalHabitat):
             result["causal"] = pair.env.causal_stats(index)
+        if isinstance(pair.env, WaterHabitat):
+            result["water"] = pair.env.water_stats(index)
         if isinstance(pair.env, ExperimentHabitat):
             result["experiment"] = pair.env.experiment_stats(index)
             result["learned_action_effects"] = len(self.bot.experiences)
@@ -205,17 +211,19 @@ class BenchmarkSubject:
 
 
 class BenchmarkPair:
-    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=12, shelter_food=True):
+    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=13, shelter_food=True):
         learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner, 8: PlanningLearner, 9: PlanningLearner,
                          10: FearLearner if shelter_food else PlanningLearner,
                          11: CommunityLearner if shelter_food else PlanningLearner,
-                         12: CausalLearner if shelter_food else PlanningLearner}[version]
+                         12: CausalLearner if shelter_food else PlanningLearner,
+                         13: WaterLearner if shelter_food else PlanningLearner}[version]
                         if experimental else Learner)
         habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat, 8: ShelterFoodHabitat if shelter_food else PlanningHabitat,
                          9: RestHabitat if shelter_food else PlanningHabitat,
                          10: FearHabitat if shelter_food else PlanningHabitat,
                          11: CommunityHabitat if shelter_food else PlanningHabitat,
-                         12: CausalHabitat if shelter_food else PlanningHabitat}[version]
+                         12: CausalHabitat if shelter_food else PlanningHabitat,
+                         13: WaterHabitat if shelter_food else PlanningHabitat}[version]
                         if experimental else SharedHabitat)
         traits = drives if drives is not None else (None, None)
         self.subjects = [BenchmarkSubject("Adam", 1729, learner_type, traits[0]),
@@ -304,11 +312,13 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v12-causal" if isinstance(pair.env, CausalHabitat) else
+        "schema": "genesis-life-benchmark-v13-water" if isinstance(pair.env, WaterHabitat) else
+                  "genesis-life-benchmark-v12-causal" if isinstance(pair.env, CausalHabitat) else
                   "genesis-life-benchmark-v11-community" if isinstance(pair.env, CommunityHabitat) else
                   "genesis-life-benchmark-v10-fear" if isinstance(pair.env, FearHabitat) else
                   "genesis-life-benchmark-v9-rest" if isinstance(pair.env, RestHabitat) else "genesis-life-benchmark-v8-planning",
-        "scenario": "v12-learned-barrier-effects" if isinstance(pair.env, CausalHabitat) else
+        "scenario": "v13-water-transport" if isinstance(pair.env, WaterHabitat) else
+                    "v12-learned-barrier-effects" if isinstance(pair.env, CausalHabitat) else
                     "v11-safety-and-food-stock" if isinstance(pair.env, CommunityHabitat) else
                     "v10-learned-fear" if isinstance(pair.env, FearHabitat) else
                     "v9-energy-sleep" if isinstance(pair.env, RestHabitat) else
@@ -367,6 +377,11 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
     if "rest_trial" in contacts:
         for name, info in zip(("Adam", "Eva"), contacts["rest_trial"]["individuals"]):
             print(f"{name} energy {info['energy']:.0%} | rest: {info['counters']}")
+    if "water_trial" in contacts:
+        trial = contacts["water_trial"]
+        print(f"Water: source {trial['source_ml']} ml | vessels {trial['vessels_ml']} ml | shelter {trial['shelter_ml']} ml (peak {trial['peak_shelter_ml']}) | conserved {trial['conserved']}")
+        for name, info in zip(("Adam", "Eva"), trial["individuals"]):
+            print(f"{name} water: {info['counters']}")
     if "causal_trial" in contacts:
         trial = contacts["causal_trial"]
         print(f"Lion blocked passage attempts: {trial['lion_blocked_passage_attempts']}")

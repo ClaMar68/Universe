@@ -138,7 +138,8 @@ class DiscoveryHabitat(FaunaHabitat):
             if self.contacts[actor]["water_drunk"] > pre_drank[actor]:
                 effect = self.resource_effect(actor, 5, (0, 0, 0, 0, 0), "consumed_water")
                 if can_see:
-                    self.witnessed_resource(observer, actor, "water", effect, body.position)
+                    self.witnessed_resource(observer, actor, "water", effect,
+                                            None if any(e[-1] == "vessel_water_drunk" for e in self.last_effects[actor]) else body.position)
             if self.fauna_contacts[actor]["lion_attacks"] > pre_attacks[actor]:
                 self.remember_danger(actor, body.position, 2)
                 if can_see:

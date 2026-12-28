@@ -41,7 +41,7 @@ class CausalTests(unittest.TestCase):
             self.assertFalse(env.causal[i].refuge)
             view = env.planning_perception(i, env.observe(i))
             self.assertFalse(view.refuges)
-        self.assertIsInstance(BenchmarkPair().env, CausalHabitat)
+        self.assertIsInstance(BenchmarkPair(version=12).env, CausalHabitat)
 
     def test_real_failed_crossing_audible_and_witnessed(self):
         env = self.controlled()
@@ -178,7 +178,7 @@ class CausalTests(unittest.TestCase):
         self.assertEqual(before, [b.snapshot() for b in bots])
 
     def test_food_is_conserved_in_default_run(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=12)
         for _ in range(500):
             if not pair.tick():
                 break

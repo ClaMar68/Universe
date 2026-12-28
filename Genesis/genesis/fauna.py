@@ -321,6 +321,9 @@ class FaunaHabitat(ExperimentHabitat):
     def cat_stays_in_shelter(self, animal):
         return False
 
+    def drink_animal(self, animal):
+        return .46
+
     def tick_animal(self, animal, feedback):
         if not animal.alive:
             return
@@ -352,9 +355,11 @@ class FaunaHabitat(ExperimentHabitat):
         elif animal.thirst >= .55 and animal.memory_water:
             animal.behavior = "seeking_water"
             if self.distance(animal.position, WATER_CELL) <= 1.:
-                animal.thirst = clip(animal.thirst-.46)
-                animal.counters["water_drunk"] += 1
-                animal.behavior = "drinking"
+                relief = self.drink_animal(animal)
+                if relief:
+                    animal.thirst = clip(animal.thirst-relief)
+                    animal.counters["water_drunk"] += 1
+                    animal.behavior = "drinking"
             else:
                 self.move_animal(animal, WATER_CELL)
         elif animal.fatigue >= .68:

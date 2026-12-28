@@ -15,6 +15,7 @@ from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, BED, CHAIR, G, LOO
 from .rest_trial import BED_CELL, CHAIR_CELL, TIRED_ENERGY
 from .humans import HumanMesh
 from .fauna import MEAT, SHELTER
+from .water_trial import VESSEL, Vessel
 from .life_benchmark import (
     BenchmarkPair, DECISIONS_PER_BOT, untrained_reference, finish_benchmark,
     frame_statistics, memory_bytes, mib,
@@ -22,6 +23,40 @@ from .life_benchmark import (
 
 CELL = 2.
 TICK_INTERVAL = .35
+
+
+def shell_mesh():
+    data = GeomVertexData("coconut-shell", GeomVertexFormat.getV3n3(), Geom.UHStatic)
+    v = GeomVertexWriter(data, "vertex")
+    n = GeomVertexWriter(data, "normal")
+    triangles = GeomTriangles(Geom.UHStatic)
+    rings, sides = 8, 24
+    for inner, radius in enumerate((.105, .096)):
+        offset = inner*(rings+1)*(sides+1)
+        for ring in range(rings+1):
+            angle = pi/2*ring/rings
+            for side in range(sides+1):
+                phi = 2*pi*side/sides
+                point = (sin(angle)*cos(phi), sin(angle)*sin(phi), -cos(angle))
+                v.addData3f(radius*point[0], radius*point[1], .105+radius*point[2])
+                n.addData3f(*(p*(-1 if inner else 1) for p in point))
+        for ring in range(rings):
+            for side in range(sides):
+                a = offset+ring*(sides+1)+side
+                b = a+sides+1
+                faces = ((a, a+1, b), (a+1, b+1, b))
+                for face in faces:
+                    triangles.addVertices(*(face[::-1] if inner else face))
+    for side in range(sides):
+        a = rings*(sides+1)+side
+        b = a+(rings+1)*(sides+1)
+        triangles.addVertices(a, b, a+1)
+        triangles.addVertices(a+1, b, b+1)
+    geom = Geom(data)
+    geom.addPrimitive(triangles)
+    node = GeomNode("shell")
+    node.addGeom(geom)
+    return node
 
 
 def sphere_mesh():
@@ -337,6 +372,13 @@ class Arena:
                 angle = n*2*pi/4
                 self.ball(root, (.14*cos(angle), .14*sin(angle), .07),
                           (.115, .085, .07), (.45, .20, .16, 1)).setName(f"meat-{n}")
+        elif obj.kind == VESSEL:
+            shell = root.attachNewNode(shell_mesh())
+            shell.setColor(.39, .23, .12, 1)
+            shell.setTwoSided(True)
+            surface = self.ball(root, (0, 0, .05), (.08, .08, .003), (.26, .51, .65, 1))
+            surface.setName("water-surface")
+            surface.hide()
         elif obj.kind == LOOSE_FOOD:
             self.ball(root, (0, 0, .07), (.12, .10, .07), (.37, .72, .24, 1))
         elif obj.kind == FRUIT:
@@ -381,15 +423,23 @@ class Arena:
                 for n in range(3):
                     node = root.find(f"fruit-{n}")
                     node.show() if n < obj.portions else node.hide()
+            elif obj.kind == VESSEL:
+                surface = root.find("water-surface")
+                fraction = obj.water_ml/obj.capacity_ml
+                radius = .096*max(.15, fraction**.35)
+                surface.setScale(radius, radius, .003)
+                surface.setZ(.009+.093*fraction**.65)
+                surface.show() if obj.water_ml else surface.hide()
+                root.setR(55 if obj.fractured else 0)
             elif obj.kind == STICK:
                 root.setScale(.65 if obj.fractured else 1., 1., 1.)
 
     def update(self, now, animate=False):
         env = self.pair.env
         changed = env is not self.previous_env
+        for cell, node in self.water.items():
+            node.show() if cell in env.water else node.hide()
         if changed:
-            for cell, node in self.water.items():
-                node.show() if cell in env.water else node.hide()
             self.previous_env = env
         for cell, node in self.food.items():
             stock = env.food.get(cell, 0)
@@ -409,7 +459,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v12 | Adam and Eva | learned barrier effects\n"
+        loadPrcFileData("", "window-title Genesis v13 | Adam and Eva | water transport\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -432,10 +482,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V12 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V13 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V12", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V13", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -497,7 +547,8 @@ class LifeViewer(ShowBase):
         high = sum(obj.portions for obj in env.objects.values() if obj.parent is not None)
         self.status.setText(status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
                             f" | food {env.food_remaining()}/{env.initial_food} | sealed {sealed} | attached {high}"
-                            f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock})")
+                            f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock})"
+                            f" | water {env.source_ml/1000:.1f} L | shelter {env.shelter_water()} ml")
         self.animal_text.setText("\n".join(
             f"{animal.species.capitalize()} | {animal.behavior.replace('_', ' ')} | "
             f"health {animal.health:.0%} | hunger {animal.hunger:.0%} | thirst {animal.thirst:.0%}"
@@ -524,7 +575,7 @@ class LifeViewer(ShowBase):
             def label(obj):
                 if obj is None:
                     return "-"
-                return KINDS[obj.kind]+(" / open" if obj.fractured else " / high" if obj.height > 1.5 and obj.holder is None else "")
+                return KINDS[obj.kind]+(f" {obj.water_ml}ml" if isinstance(obj, Vessel) else "")+(" / open" if obj.fractured else " / high" if obj.height > 1.5 and obj.holder is None else "")
             effects = env.experiments[i]
             fear = env.fear_stats(i)
             community = env.community[i]
@@ -552,7 +603,7 @@ class LifeViewer(ShowBase):
                          f"Watch {env.social_contacts[i]['watch_successes']} | witnessed food/water "
                          f"{env.social_contacts[i]['witnessed_food']}/{env.social_contacts[i]['witnessed_water']} | "
                          f"danger sites {sum(p.attacks > 0 for p in community.places.values())} | safe estimates {sum(p.safety >= .35 for p in community.places.values())}\n"
-                         f"Deposited {community.counters['food_portions_deposited']} (shelter {community.counters['food_portions_deposited_in_shelter']}) | alarms sent/heard {community.counters['alarm_calls']}/{community.counters['alarms_heard']}\n"
+                         f"Food deposited {community.counters['food_portions_deposited']} | water filled / stored {env.water_individuals[i]['filled_ml']}/{env.water_individuals[i]['water_deposited_in_shelter_ml']} ml\n"
                          f"Refuge estimates {sum(p.confidence >= .4 for p in causal.refuge.values())} | blocked passages seen/heard {causal.counters['visible_barrier_attempts']}/{causal.counters['audible_barrier_attempts']} | arrivals {plan.stats['refuge_arrivals']}\n"
                          f"Plan ({plan.last_decision_mode}): {goal_text}")
         labels = []
@@ -562,7 +613,8 @@ class LifeViewer(ShowBase):
             object_label = f" ({event['object_kind']} #{event['object_id']})" if "object_kind" in event else ""
             if event.get("animal") and event["actor"] is not None:
                 object_label += f" ({event['animal']})"
-            labels.append(f"{event['tick']:>4}  {actor}: {event['kind'].replace('_', ' ')}{target}{object_label}")
+            volume = f" {event['water_ml']} ml" if "water_ml" in event else ""
+            labels.append(f"{event['tick']:>4}  {actor}: {event['kind'].replace('_', ' ')}{target}{object_label}{volume}")
         self.events.setText("\n".join(labels))
 
     def toggle_live(self):
@@ -687,8 +739,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v12",
-            "scenario": "v12-learned-barrier-effects",
+            "schema": "genesis-live-observation-v13",
+            "scenario": "v13-water-transport",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,
