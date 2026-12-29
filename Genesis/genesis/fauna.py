@@ -265,6 +265,9 @@ class FaunaHabitat(ExperimentHabitat):
                      and clear_line(animal.position, o.cell)]
         return min(available, key=lambda obj: (self.distance(animal.position, obj.cell), obj.id)) if available else None
 
+    def lion_damage(self, prey, index):
+        return .22 if index is not None else .48
+
     def lion_attack(self, prey, index, feedback):
         lion = self.lion
         if lion.cooldown or not prey.alive or prey.position in SHELTER or prey.position != lion.position:
@@ -272,7 +275,7 @@ class FaunaHabitat(ExperimentHabitat):
         if index is not None and self.elevation[index] > 1.5:
             return
         before = prey.health
-        damage = .22 if index is not None else .48
+        damage = self.lion_damage(prey, index)
         prey.health = clip(prey.health-damage)
         lion.cooldown = 10
         lion.behavior = "attacking"

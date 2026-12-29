@@ -138,6 +138,27 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 18 × 18 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### Angeborene Abwehrreaktionen und individuell erlernte Deckung (V16)
+
+Bei tatsächlich wahrgenommener Gefahr stehen den Individuen neben Flucht nun Erstarren, Deckungssuche, erhöhte Aufmerksamkeit und eine defensive Körperhaltung zur Verfügung. Die Veranlagung entsteht nicht erst nach dem ersten Angriff. Wo Schutz möglich ist, müssen sie weiterhin selbst durch Wahrnehmung und Erfahrung erschließen. Beobachtete Wandkanten und die Erinnerung an eigene oder beobachtete Angriffe beeinflussen die Bewertung erreichbarer Orte; weder ein sicherer Zielpunkt noch die Schutzraumkoordinaten werden dem Lernenden vorgegeben. Mehrere ruhige Schritte nach einem Deckungswechsel liefern begrenzte positive Erfahrung, keine Garantie für Sicherheit. Die Erinnerungen bleiben individuell.
+
+Die Annäherung des Löwen erhält zwischen dessen Bewegung und einem möglichen Angriff eine kurze Reaktionsphase: ein waches, ausreichend leistungsfähiges Individuum kann auf wahrgenommene Bewegung oder einen akustischen Hinweis ausweichen. Pro regulärem Simulationsschritt ist insgesamt höchstens ein menschlicher Rasterschritt möglich; Ausweichen kostet Kraft und kann durch Hindernisse oder Erschöpfung scheitern. Ein Schlafender ist weiterhin verwundbar, besonders bei zu später Wahrnehmung. Verharren senkt im Modell die Erkennungsreichweite des Löwen, wenn dieser den Menschen nicht bereits verfolgt; defensives Abstützen reduziert im Modell den Kontaktschaden um 20 %. Diese Werte sind Modellannahmen und keine Messwerte für Mensch oder Löwe. Es wird keine sekundengenaue Kampfphysik simuliert. Reaktive Ortswechsel werden nicht irrtümlich als Erfolg einer anderen gewählten Lernhandlung bewertet. Bei der Auswertung wird der Abschluss eines Schlafs nicht mehr doppelt gezählt.
+
+Die Nahrungserneuerung alle sieben Tage, gesammelte Vorräte, Tiere, Ressourcen und Grundbedürfnisse aus V15 bleiben unverändert. V15 kann weiterhin über `BenchmarkPair(version=15)` verglichen werden. Die V16-Anzeige ergänzt den Abwehrzustand, Deckungsentscheidungen und schnelle Ausweichbewegungen. Die Beobachtungsdatei enthält `defense_trial` mit individuellen Abwehrzählern und Erinnerungen; es werden keine neuen Körperanimationen eingeführt.
+
+Vier deterministische Versuche (5 simulierte Minuten pro Schritt):
+
+| Seed | Schritte bis beide sterben V15 / V16 | Lebensdauer Adam / Eva V16 | Schutzraum-Schritte Adam / Eva V16 | Schnelle Ausweichschritte Adam / Eva V16 |
+| --- | ---: | ---: | ---: | ---: |
+| 10000 | 2851 / 2100 | 1513 / 2100 | 261 / 441 | 12 / 6 |
+| 10001 | 2293 / 3097 | 1830 / 3097 | 95 / 1142 | 11 / 15 |
+| 10002 | 2242 / 2035 | 2035 / 1695 | 675 / 395 | 4 / 4 |
+| 10003 | 2976 / 2130 | 1542 / 2130 | 261 / 572 | 12 / 20 |
+
+Alle acht Individuen sterben weiterhin; sieben der acht Todesfälle sind als Löwentod erfasst. Kein Angriff während des Schlafs wurde in diesen vier Läufen erfasst. In allen vier Versuchen werden Deckungserfahrungen gesammelt und mindestens ein Individuum schläft auf Bett oder Stuhl. Nur ein gemeinsamer Lauf dauert länger als V15. Das belegt keine allgemeine Verbesserung der Lebensdauer und keine biologische Validierung. Die Tests zeigen, dass die neuen Verhaltensweisen unter den Modellbedingungen verfügbar sind. Der native 3D-Viewer wurde in der Testumgebung nicht gerendert.
+
+Fachlicher Hintergrund zur Unterscheidung zwischen angeborener Abwehrreaktion und gelerntem Schutzort: [Vale, Evans & Branco (2017), Studie zu Schutzsuche und räumlichem Lernen bei Mäusen](https://doi.org/10.1016/j.cub.2017.03.031) (Tierexperiment; keine direkten menschlichen Parameter) sowie [LoBue & Adolph (2019), Fear in infancy](https://doi.org/10.1037/dev0000675) (menschliche Entwicklungsforschung). Diese Arbeiten begründen die Modellidee, nicht die numerischen Schwellenwerte oder das konkrete Verhalten der simulierten Individuen.
+
 ### Vorausschauendes Lernen und periodische Nahrungserneuerung (V15)
 
 Die beiden unabhängigen Lernenden behalten die V14-Zustandsrepräsentation. Sie schätzen aus tatsächlich erlebten eigenen, nicht entlastenden Zustandsübergängen die Zunahme von Hunger, Durst und Müdigkeit pro Zeitschritt ein. Nach mindestens sechs geeigneten Beobachtungen wird die Entwicklung für 30 Schritte (150 simulierte Minuten) ohne Entlastung fortgeschrieben. Gelerntes Wissen über die Wirkung und den erreichbaren Ort einer Handlung kann auch vor starkem Bedarf eingesetzt werden. Vorratspläne setzen weiterhin eigene oder beobachtete erfolgreiche Handlungen voraus. Es gibt keinen Wissenszugriff auf die verborgen simulierte Welt.

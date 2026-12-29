@@ -207,7 +207,7 @@ class ForesightTests(unittest.TestCase):
         self.assertTrue(env.food_regrowth_stats()["conserved"])
 
     def test_frozen_evaluation_and_report(self):
-        p = BenchmarkPair()
+        p = BenchmarkPair(version=15)
         self.assertIsInstance(p.env,ForesightHabitat)
         for _ in range(250):
             if not p.tick():

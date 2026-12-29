@@ -459,7 +459,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v15 | Adam and Eva | anticipation and regrowth\n"
+        loadPrcFileData("", "window-title Genesis v16 | Adam and Eva | defense and cover\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -482,10 +482,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V15 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V16 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V15", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V16", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -608,6 +608,7 @@ class LifeViewer(ShowBase):
                          f"Food deposited {community.counters['food_portions_deposited']} | water filled / stored {env.water_individuals[i]['filled_ml']}/{env.water_individuals[i]['water_deposited_in_shelter_ml']} ml\n"
                          f"Refuge estimates {sum(p.confidence >= .4 for p in causal.refuge.values())} | blocked passages seen/heard {causal.counters['visible_barrier_attempts']}/{causal.counters['audible_barrier_attempts']} | arrivals {plan.stats['refuge_arrivals']}\n"
                          f"Forecast H/T/F +150 min: {forecast_text} | sound wakes {env.foresight_counters[i]['sound_wakings']}\n"
+                         f"Defense {env.postures[i]} | cover decisions {plan.stats['seek_cover_decisions']} | quick retreats {env.defense[i].counters['rapid_retreat_steps']}\n"
                          f"Plan ({plan.last_decision_mode}): {goal_text}")
         labels = []
         for event in list(env.events)[-3:]:
@@ -742,8 +743,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v15",
-            "scenario": "v15-anticipated-consequences",
+            "schema": "genesis-live-observation-v16",
+            "scenario": "v16-defense-and-cover",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,
