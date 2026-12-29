@@ -459,7 +459,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v14 | Adam and Eva | object state learning\n"
+        loadPrcFileData("", "window-title Genesis v15 | Adam and Eva | anticipation and regrowth\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -482,10 +482,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V14 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V15 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V14", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V15", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -546,7 +546,7 @@ class LifeViewer(ShowBase):
         sealed = sum(obj.portions for obj in env.objects.values() if obj.sealed)
         high = sum(obj.portions for obj in env.objects.values() if obj.parent is not None)
         self.status.setText(status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
-                            f" | food {env.food_remaining()}/{env.initial_food} | sealed {sealed} | attached {high}"
+                            f" | food {env.food_remaining()}/{env.initial_food+env.regrown_food} (+{env.regrown_food} regrown) | sealed {sealed} | attached {high}"
                             f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock})"
                             f" | water {env.source_ml/1000:.1f} L | shelter {env.shelter_water()} ml")
         self.animal_text.setText("\n".join(
@@ -584,6 +584,8 @@ class LifeViewer(ShowBase):
             goal = plan.goal
             goal_text = (f"{goal.cue} {goal.cell} | {'probe' if goal.action < 0 else env.action_names[goal.action]} | "
                          f"route {len(plan.route)} steps" if goal else "none")
+            prediction = b.forecast((e.hunger, e.thirst, e.fatigue))
+            forecast_text = " / ".join(f"{n:.0%}" if k >= 6 else "?" for n,k in zip(prediction,b.rate_samples))
             text.setText(f"{b.name} | {b.decisions:,} decisions | {last}\n"
                          f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | energy {e.energy:.0%}\n"
                          f"{'DEAD' if not e.alive else 'ASLEEP' if e.sleeping else 'TIRED' if e.energy <= TIRED_ENERGY else 'AWAKE'}"
@@ -605,7 +607,7 @@ class LifeViewer(ShowBase):
                          f"danger sites {sum(p.attacks > 0 for p in community.places.values())} | safe estimates {sum(p.safety >= .35 for p in community.places.values())}\n"
                          f"Food deposited {community.counters['food_portions_deposited']} | water filled / stored {env.water_individuals[i]['filled_ml']}/{env.water_individuals[i]['water_deposited_in_shelter_ml']} ml\n"
                          f"Refuge estimates {sum(p.confidence >= .4 for p in causal.refuge.values())} | blocked passages seen/heard {causal.counters['visible_barrier_attempts']}/{causal.counters['audible_barrier_attempts']} | arrivals {plan.stats['refuge_arrivals']}\n"
-                         f"State changes {env.state_counters[i]['observed_state_changes']} | planned state choices {plan.stats['state_need_decisions']}\n"
+                         f"Forecast H/T/F +150 min: {forecast_text} | sound wakes {env.foresight_counters[i]['sound_wakings']}\n"
                          f"Plan ({plan.last_decision_mode}): {goal_text}")
         labels = []
         for event in list(env.events)[-3:]:
@@ -740,8 +742,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v14",
-            "scenario": "v14-object-state-learning",
+            "schema": "genesis-live-observation-v15",
+            "scenario": "v15-anticipated-consequences",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

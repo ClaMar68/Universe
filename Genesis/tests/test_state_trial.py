@@ -51,7 +51,7 @@ class ObjectStateTests(unittest.TestCase):
         self.assertEqual([o.snapshot() for o in self.env.objects.values()],
                          [o.snapshot() for o in previous.objects.values()])
         self.assertFalse(self.bot.skill_trials)
-        self.assertIsInstance(BenchmarkPair().env, StateHabitat)
+        self.assertIsInstance(BenchmarkPair(version=14).env, StateHabitat)
         state, view = self.view()
         self.bot.session.perceive(view)
         self.assertIsNone(self.bot.choose_goal(state, view, self.bot.session, False))
@@ -161,7 +161,7 @@ class ObjectStateTests(unittest.TestCase):
         self.assertIn("present", object_cue(nut))
 
     def test_frozen_evaluation_and_report(self):
-        p = BenchmarkPair()
+        p = BenchmarkPair(version=14)
         for _ in range(250):
             if not p.tick():
                 break
