@@ -194,7 +194,7 @@ class DefenseHabitat(ForesightHabitat):
         options = []
         for direction in range(4):
             cell = self.neighbor(origin,direction)
-            if cell == origin or cell == self.bodies[1-index].position and self.bodies[1-index].alive:
+            if cell == origin or (not self.shared_human_cells and self.bodies[1-index].alive and cell == self.bodies[1-index].position):
                 continue
             gain = distance(cell,estimated_threat)-before
             new_cover = wall_blocks(estimated_threat,cell,edges) and not wall_blocks(estimated_threat,origin,edges)

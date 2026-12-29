@@ -138,6 +138,16 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### V26.1 – gemeinsame Zellen und Durchgänge
+
+Eine Rasterzelle ist 2 × 2 m groß und kein einzelner Körperplatz. Adam und Eva können dieselbe Zelle betreten, sich dort nah wahrnehmen, die Plätze tauschen und an einer ruhenden oder verstorbenen Person vorbeigehen, auch bei einer schnellen Flucht. Ein besetztes Bett oder ein besetzter Stuhl bietet nur einer Person den entsprechenden Erholungsbonus; die andere kann daneben am Boden ruhen. Felsen, Wasserflächen und die Schutzraumwände bleiben wie bisher Hindernisse. Der Eingang ist in V26.1 auch optisch und für die Sichtlinien auf 1,6 m verbreitert. Separate seitliche Figurenpositionen stellen das Vorbeigehen dar; dies ist keine kontinuierliche Körper-Kollisionssimulation. Die frühere 3D-Prozessentkopplung bleibt erhalten.
+
+`contacts.passage_trial` zählt gemeinsam belegte Zellen und Türzellen, direkte Platzwechsel, Türwechsel und das Betreten der Ausgangszelle des Partners oder einer verstorbenen Person. Die Zähler beziehen sich auf die Zustände vor und nach Simulationsschritten. `simulation_revision` unterscheidet V26.1 vom ursprünglichen V26, während die Experimentnummer und das Berichtsschema unverändert bleiben. Historische Versionen bis V25 behalten ihre ursprüngliche Bewegungsregel. Zwei vollständige kopflose Wiederholungen der V26-Benutzerstarts bestätigten 371 bzw. 37 gemeinsame Zell-Ticks, 7 bzw. 2 direkte Platzwechsel und im ersten Lauf 48 gemeinsam belegte Tür-Ticks einschließlich eines direkten Türwechsels (Master-Seeds 1296347809413460467 und 14521718395413936209). Das belegt die neue Durchgangsfunktion, nicht generell höhere Überlebenschancen.
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --life-test --output output-v26-1
+```
+
 ### V26 – Gemeinsamer Wohnraum und natürliche Materialexperimente
 
 Die vier bisherigen begehbaren Zellen des 4 × 4 m geschützten Raums bleiben erhalten. Darin stehen jetzt zwei Betten, zwei Stühle und ein gemeinsamer Tisch. Die Möbel sind vom Beobachter bewusst vorbereitete Versuchsausstattung, keine Erfindungen der Individuen. Beide Menschen können gleichzeitig auf unterschiedlichen Möbeln ruhen; keine Zuordnung nach Geschlecht. Die vorhandenen Regenerationsraten, Tierregeln, Nahrungsmengen, Wasserquelle und Sieben-Tage-Regeneration bleiben unverändert.

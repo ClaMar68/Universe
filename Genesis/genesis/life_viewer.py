@@ -14,7 +14,7 @@ from panda3d.core import (
 from .learning import METABOLIC_MINUTES_PER_TICK, DIRECTIONS
 from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, BED, CHAIR, G, LOOSE_FOOD, TABLE
 from .rest_trial import BED_CELL, CHAIR_CELL, TIRED_ENERGY
-from .comfort_trial import MaterialObject, SECOND_CHAIR_CELL
+from .comfort_trial import MaterialObject, SECOND_CHAIR_CELL, pedestrian_offset
 from .humans import HumanMesh
 from .fauna import MEAT, SHELTER
 from .water_trial import VESSEL, Vessel
@@ -167,13 +167,22 @@ class PersonVisual:
         self.motion_points = ()
         self.motion_tick = None
 
-    def place(self, body, now, changed_world=False, animate=False, elevation=0., interval=TICK_INTERVAL, micro_path=(), tick=None, bed_cells=(BED_CELL,),chair_cells=(CHAIR_CELL,)):
+    def place(self, body, now, changed_world=False, animate=False, elevation=0., interval=TICK_INTERVAL, micro_path=(), tick=None, bed_cells=(BED_CELL,),chair_cells=(CHAIR_CELL,),lane=None):
         x, y = body.position
         seated = body.alive and body.resting_on == "chair"
         lying = body.alive and (body.resting_on == "bed" or body.sleeping and not seated)
         rest_pose = seated or lying
-        offset = .67 if body.position in bed_cells else .48 if body.position in chair_cells else 0.
-        pos = (x*CELL+(0. if rest_pose else offset), y*CELL, elevation)
+        furnished = body.alive and body.resting_on in ("bed","chair")
+        def position(cell, on_furniture=False):
+            a,b = cell
+            if on_furniture:
+                dx,dy = 0.,0.
+            elif lane is not None:
+                dx,dy = pedestrian_offset(lane,cell,bed_cells,chair_cells)
+            else:
+                dx,dy = (.67 if cell in bed_cells else .48 if cell in chair_cells else 0.),0.
+            return (a*CELL+dx,b*CELL+dy,elevation)
+        pos = position(body.position,furnished)
         new_burst = bool(micro_path) and tick != self.motion_tick and body.alive and not rest_pose
         self.motion_tick = tick
         if changed_world or self.destination is None or self.rest_pose or rest_pose:
@@ -182,7 +191,7 @@ class PersonVisual:
             self.walking = False
             self.actor.setPos(*pos)
         elif new_burst:
-            points = (self.destination,) + tuple((a*CELL,b*CELL,elevation) for a,b in micro_path) + (pos,)
+            points = (self.destination,) + tuple(position(cell) for cell in micro_path) + (pos,)
             self.motion_points = tuple(p for i,p in enumerate(points) if i==0 or p!=points[i-1])
             self.origin,self.destination = self.motion_points[0],pos
             self.walking = len(self.motion_points)>1 and animate
@@ -221,7 +230,7 @@ class PersonVisual:
             self.walking = False
             self.actor.setH(0)
             self.actor.setP(90)
-            self.actor.setPos(x*CELL, y*CELL+self.lying_half_length,
+            self.actor.setPos(pos[0], pos[1]+self.lying_half_length,
                               elevation+self.lying_clearance+(.40 if body.resting_on == "bed" else 0.))
         elif seated:
             self.walking = False
@@ -327,8 +336,9 @@ class Arena:
         panel("north-wall", -1, -1, 4, 0)
         panel("south-wall", -1, 3, 4, 0)
         panel("west-wall", -1, -1, 4, 90)
-        panel("east-wall-a", 3, -1, 2.6, 90)
-        panel("east-wall-b", 3, 2.4, .6, 90)
+        half = self.pair.env.door_half_width_cells*CELL
+        panel("east-wall-a", 3, -1, 3.-half, 90)
+        panel("east-wall-b", 3, 2.+half, 1.-half, 90)
         return root
 
     def make_animal(self, species):
@@ -537,7 +547,8 @@ class Arena:
             self.update_animals(env)
         for i, (person, body) in enumerate(zip(self.people, env.bodies)):
             person.place(body, now, changed, animate, env.elevation[i], tick_interval, env.micro_paths[i], env.ticks,
-                         tuple(obj.cell for obj in env.beds),tuple(obj.cell for obj in env.chairs))
+                         tuple(obj.cell for obj in env.beds),tuple(obj.cell for obj in env.chairs),
+                         lane=i if env.shared_human_cells else None)
 
 
 class LifeViewer(ShowBase):
@@ -546,19 +557,19 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v26 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v26.1 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V26 | preparing world and 3D geometry before opening the window...",flush=True)
+        print("Genesis V26.1 | preparing world and 3D geometry before opening the window...",flush=True)
         pair = BenchmarkPair(gravity=gravity,seeds=seeds)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V26 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V26.1 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V26 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V26.1 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
@@ -583,7 +594,7 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V26 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V26.1 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -802,7 +813,7 @@ class LifeViewer(ShowBase):
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
                         cached_pose_meshes_per_person=11,
                         geometry_preparation_seconds=self.preparation_seconds,
-                        window_creation_seconds=self.window_creation_seconds, viewer_revision="26",
+                        window_creation_seconds=self.window_creation_seconds, viewer_revision="26.1",
                         max_simulation_tick_ms=self.max_simulation_tick_ms,
                         report_execution="separate_process_snapshot")
         self.done = True
@@ -816,7 +827,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V26 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print("Genesis V26.1 | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -828,7 +839,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V26 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V26.1 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -881,7 +892,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V26 | window closed | finishing report in console...",flush=True)
+                print("Genesis V26.1 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()
@@ -901,7 +912,7 @@ def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
         try:
             viewer.output.mkdir(parents=True, exist_ok=True)
             observation = live_observation(viewer.pair, viewer.output.name)
-            observation["viewer"] = {"revision":"26",
+            observation["viewer"] = {"revision":"26.1",
                                      "geometry_preparation_seconds":viewer.preparation_seconds,
                                      "window_creation_seconds":viewer.window_creation_seconds,
                                      "max_simulation_tick_ms":viewer.max_simulation_tick_ms,

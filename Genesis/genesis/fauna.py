@@ -20,7 +20,7 @@ WATER_CELL = (SIZE//2, SIZE//2)
 
 
 @lru_cache(maxsize=SIZE**4)
-def clear_line(origin, destination):
+def clear_line(origin, destination, door_half_width_cells=.2):
     ax, ay = origin
     bx, by = destination
     dx, dy = bx-ax, by-ay
@@ -30,7 +30,7 @@ def clear_line(origin, destination):
             return False
         t = (1.5-ax)/dx
         y = ay+t*dy
-        if 0 < t < 1 and -.5 <= y <= 1.5 and not .8 <= y <= 1.2:
+        if 0 < t < 1 and -.5 <= y <= 1.5 and not 1.-door_half_width_cells <= y <= 1.+door_half_width_cells:
             return False
     if dy:
         t = (-.5-ay)/dy
@@ -143,9 +143,11 @@ class FaunaHabitat(ExperimentHabitat):
                 return position
         return destination
 
-    @staticmethod
-    def line_clear(origin, destination):
-        return clear_line(origin, destination)
+    door_half_width_cells = .2
+
+    @classmethod
+    def line_clear(cls, origin, destination):
+        return clear_line(origin, destination, cls.door_half_width_cells)
 
     def visible_cells(self, position, heading):
         return fauna_visible_cells(position, heading, self.size, self.min_cell)

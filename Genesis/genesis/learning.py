@@ -131,6 +131,7 @@ class SharedHabitat:
     action_names = ACTIONS
     size = SIZE
     min_cell = 0
+    shared_human_cells = False
 
     def cell_range(self):
         return range(self.min_cell, self.min_cell+self.size)
@@ -221,6 +222,9 @@ class SharedHabitat:
         dx, dy = peer.position[0]-body.position[0], peer.position[1]-body.position[1]
         distance = hypot(dx, dy)
         if distance == 0:
+            if self.shared_human_cells:
+                direction = 1 if index == 0 else 3
+                return (direction, 0, direction if peer.signaling else 4)
             return (4, 3, 4)
         hx, hy = DIRECTIONS[body.heading]
         direction = self.bearing(body.position, peer.position)
@@ -284,7 +288,7 @@ class SharedHabitat:
             body.grow_reproductive_needs()
             if action < 4:
                 body.heading = action
-                if not contested and destinations[i] != origins[1-i] and self.can_move(i):
+                if (self.shared_human_cells or not contested and destinations[i] != origins[1-i]) and self.can_move(i):
                     body.position = destinations[i]
                 body.fatigue += .0015
             elif action == 4:

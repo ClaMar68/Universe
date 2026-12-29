@@ -79,6 +79,7 @@ def create_run_directory(output, backend, seeds, gravity):
         "schema": "genesis-life-run-v26",
         "run_id": directory.name,
         "experiment_version": 26,
+        "simulation_revision": "26.1",
         "scenario": "v20-forest-clearing",
         "backend": backend,
         "started_utc": datetime.now(timezone.utc).isoformat(),
@@ -88,7 +89,7 @@ def create_run_directory(output, backend, seeds, gravity):
     }
     (directory/"run.json").write_text(json.dumps(info, indent=2, allow_nan=False), encoding="utf-8")
     (root/"latest-run.txt").write_text(directory.name+"\n", encoding="utf-8")
-    print(f"Genesis V26 | {seeds.mode.upper()} | "
+    print(f"Genesis V26.1 | {seeds.mode.upper()} | "
           f"world {seeds.world} | Adam {seeds.adam} | Eva {seeds.eva}", flush=True)
     if seeds.replay_argument is not None:
         print(f"Repeat this run: --life-test {seeds.replay_argument}", flush=True)

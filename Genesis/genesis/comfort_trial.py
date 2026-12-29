@@ -5,13 +5,21 @@ from random import Random
 
 from .experiment import PhysicalObject, BED, CHAIR, TABLE, STICK, ROCK, LOOSE_FOOD, DROP, TAKE, STRIKE
 from .response_trial import ResponseHabitat, ResponseLearner
-from .fauna import SHELTER
+from .fauna import SHELTER, DOOR_IN, DOOR_OUT
+from .rest_trial import REST
 
 SECOND_BED_CELL = (0,1)
 SECOND_CHAIR_CELL = (1,1)
 TABLE_CELL = (1,0)
 TABLE_HEIGHT = .74
 TABLE_CAPACITY = 6
+
+
+def pedestrian_offset(index, cell, bed_cells=(), chair_cells=()):
+    sign = -1. if index == 0 else 1.
+    if cell in bed_cells or cell in chair_cells:
+        return (.50+.15*sign,.38*sign)
+    return (.38*sign,.38*sign)
 
 
 @dataclass
@@ -38,10 +46,16 @@ class MaterialObject(PhysicalObject):
 
 
 class ComfortHabitat(ResponseHabitat):
+    shared_human_cells = True
+    door_half_width_cells = .4
+    revision = "26.1"
+
     def __init__(self,seed,**kwargs):
         super().__init__(seed,**kwargs)
         self.material_rng = Random(seed ^ 0x260C)
         self.comfort_counters = [Counter(),Counter()]
+        self.passage_counters = Counter()
+        self.rest_reservations = None
         self.beds.append(self.add(BED,SECOND_BED_CELL,24.,.45,portable=False))
         self.chairs.append(self.add(CHAIR,SECOND_CHAIR_CELL,7.,.65,portable=False))
         self.table = self.add(TABLE,TABLE_CELL,20.,.55,portable=False)
@@ -167,13 +181,55 @@ class ComfortHabitat(ResponseHabitat):
                 self.comfort_counters[index]["material_fragments"] += 1
                 self._effect(index,action,"material_fragment_created",fragment)
 
+    def surface(self,index):
+        surface = super().surface(index)
+        if surface == "ground":
+            return surface
+        body,peer = self.bodies[index],self.bodies[1-index]
+        if self.rest_reservations is not None:
+            claimant = self.rest_reservations.get(body.position)
+            return "ground" if claimant is not None and claimant != index else surface
+        if peer.alive and peer.position == body.position and peer.resting_on == surface:
+            return "ground"
+        return surface
+
     def step(self,actions):
         furniture = {o.cell:o for o in (*self.beds,*self.chairs)}
         places = [furniture.get(b.position) if self.elevation[i] == 0. else None
                   for i,b in enumerate(self.bodies)]
         previous = [c.copy() for c in self.rest_counters]
-        result = super().step(actions)
+        origins = tuple(b.position for b in self.bodies)
+        alive = tuple(b.alive for b in self.bodies)
+        if len(actions) == 2:
+            self.rest_reservations = {}
+            for cell,obj in furniture.items():
+                surface = "bed" if obj.kind == BED else "chair"
+                candidates = [i for i,b in enumerate(self.bodies) if b.alive
+                              and places[i] is obj and (actions[i] == REST or self.required_action(i) == REST)]
+                if candidates:
+                    self.rest_reservations[cell] = min(candidates,key=lambda i:(
+                        self.bodies[i].resting_on != surface, (i-self.ticks)%2))
+        try:
+            result = super().step(actions)
+        finally:
+            self.rest_reservations = None
+        destinations = tuple(b.position for b in self.bodies)
+        door = {DOOR_IN,DOOR_OUT}
+        if all(alive) and origins[0] != origins[1] and destinations == origins[::-1]:
+            self.passage_counters["direct_swaps"] += 1
+            if set(origins) == door:
+                self.passage_counters["door_swaps"] += 1
+        if all(b.alive for b in self.bodies) and destinations[0] == destinations[1]:
+            self.passage_counters["shared_cell_ticks"] += 1
+            if destinations[0] in door:
+                self.passage_counters["shared_door_cell_ticks"] += 1
         for i,obj in enumerate(places):
+            if alive[i] and origins[i] != destinations[i]:
+                if destinations[i] == origins[1-i]:
+                    key = "entered_peer_cell" if alive[1-i] else "passed_corpse_cell"
+                    self.passage_counters[key] += 1
+                if {origins[i],destinations[i]} == door:
+                    self.passage_counters["door_crossings"] += 1
             if obj is None:
                 continue
             surface = "bed" if obj.kind == BED else "chair"
@@ -192,6 +248,9 @@ class ComfortHabitat(ResponseHabitat):
 
     def contact_summary(self):
         result = super().contact_summary()
+        result["passage_trial"] = {"revision": self.revision, "shared_human_cells": True,
+                                   "door_opening_m": 2.*2.*self.door_half_width_cells,
+                                   "counters": dict(self.passage_counters)}
         result["rest_trial"].update(bed_cells=[list(o.cell) for o in self.beds],
                                    chair_cells=[list(o.cell) for o in self.chairs])
         materials = [o for o in self.objects.values() if isinstance(o,MaterialObject)]
