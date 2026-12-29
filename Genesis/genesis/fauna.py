@@ -133,12 +133,16 @@ class FaunaHabitat(ExperimentHabitat):
                 return position
         return destination
 
+    @staticmethod
+    def line_clear(origin, destination):
+        return clear_line(origin, destination)
+
     def visible_cells(self, position, heading):
         return fauna_visible_cells(position, heading)
 
     def contact(self, index):
         seen, distance, heard = super().contact(index)
-        if not clear_line(self.bodies[index].position, self.bodies[1-index].position):
+        if not self.line_clear(self.bodies[index].position, self.bodies[1-index].position):
             seen, distance = 4, 3
         return seen, distance, heard
 
@@ -262,7 +266,7 @@ class FaunaHabitat(ExperimentHabitat):
                      and o.holder is None and o.height == 0.
                      and not (animal.species == "lion" and o.cell in SHELTER)
                      and self.distance(animal.position, o.cell) <= 5.
-                     and clear_line(animal.position, o.cell)]
+                     and self.line_clear(animal.position, o.cell)]
         return min(available, key=lambda obj: (self.distance(animal.position, obj.cell), obj.id)) if available else None
 
     def lion_damage(self, prey, index):
@@ -313,13 +317,13 @@ class FaunaHabitat(ExperimentHabitat):
         if self.cat.alive and self.cat.position not in SHELTER:
             candidates.append((self.cat, None))
         visible = [(p, i) for p, i in candidates if self.distance(lion.position, p.position) <= 4.
-                   and clear_line(lion.position, p.position)]
+                   and self.line_clear(lion.position, p.position)]
         return min(visible, key=lambda pi: self.distance(lion.position, pi[0].position)) if visible else None
 
     def cat_perceives_threat(self, animal):
         return (self.lion.alive and animal.position not in SHELTER
                 and self.distance(animal.position, self.lion.position) <= 3.
-                and clear_line(animal.position, self.lion.position))
+                and self.line_clear(animal.position, self.lion.position))
 
     def cat_stays_in_shelter(self, animal):
         return False
@@ -335,12 +339,12 @@ class FaunaHabitat(ExperimentHabitat):
         animal.hunger += .00075 if animal.species == "cat" else .0011
         animal.thirst += .0017
         animal.fatigue += .0014
-        if self.distance(animal.position, WATER_CELL) <= 5. and clear_line(animal.position, WATER_CELL):
+        if self.distance(animal.position, WATER_CELL) <= 5. and self.line_clear(animal.position, WATER_CELL):
             animal.memory_water = True
         meat = self.find_meat(animal) if animal.hunger >= .26 else None
         threat = animal.species == "cat" and self.cat_perceives_threat(animal)
         if animal.species == "cat" and (animal.position in SHELTER or
-                self.distance(animal.position, DOOR_OUT) <= 5. and clear_line(animal.position, DOOR_OUT)):
+                self.distance(animal.position, DOOR_OUT) <= 5. and self.line_clear(animal.position, DOOR_OUT)):
             animal.memory_shelter = True
         if animal.species == "cat" and self.cat_stays_in_shelter(animal):
             animal.behavior = "sheltering"

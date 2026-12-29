@@ -159,19 +159,33 @@ class PersonVisual:
         self.since = 0.
         self.walking = False
         self.rest_pose = False
+        self.motion_points = ()
+        self.motion_tick = None
 
-    def place(self, body, now, changed_world=False, animate=False, elevation=0., interval=TICK_INTERVAL):
+    def place(self, body, now, changed_world=False, animate=False, elevation=0., interval=TICK_INTERVAL, micro_path=(), tick=None):
         x, y = body.position
         seated = body.alive and body.resting_on == "chair"
         lying = body.alive and (body.resting_on == "bed" or body.sleeping and not seated)
         rest_pose = seated or lying
         offset = .67 if body.position == BED_CELL else .48 if body.position == CHAIR_CELL else 0.
         pos = (x*CELL+(0. if rest_pose else offset), y*CELL, elevation)
+        new_burst = bool(micro_path) and tick != self.motion_tick and body.alive and not rest_pose
+        self.motion_tick = tick
         if changed_world or self.destination is None or self.rest_pose or rest_pose:
+            self.motion_points = ()
             self.origin = self.destination = pos
             self.walking = False
             self.actor.setPos(*pos)
+        elif new_burst:
+            points = (self.destination,) + tuple((a*CELL,b*CELL,elevation) for a,b in micro_path) + (pos,)
+            self.motion_points = tuple(p for i,p in enumerate(points) if i==0 or p!=points[i-1])
+            self.origin,self.destination = self.motion_points[0],pos
+            self.walking = len(self.motion_points)>1 and animate
+            self.since = now
+            if not self.walking:
+                self.actor.setPos(*pos)
         elif pos != self.destination:
+            self.motion_points = ()
             current = self.actor.getPos()
             self.origin, self.destination = tuple(current), pos
             self.walking = True
@@ -183,7 +197,13 @@ class PersonVisual:
             self.walking = False
         if animate and self.walking:
             t = min(1., (now-self.since)/max(.001, interval))
-            self.actor.setPos(*(a+(b-a)*t for a, b in zip(self.origin, self.destination)))
+            if len(self.motion_points)>1:
+                part = min(len(self.motion_points)-2,int(t*(len(self.motion_points)-1)))
+                local = t*(len(self.motion_points)-1)-part
+                start,end = self.motion_points[part:part+2]
+                self.actor.setPos(*(a+(b-a)*local for a,b in zip(start,end)))
+            else:
+                self.actor.setPos(*(a+(b-a)*t for a, b in zip(self.origin, self.destination)))
             if t >= 1.:
                 self.walking = False
         self.rest_pose = rest_pose
@@ -355,6 +375,10 @@ class Arena:
             self.ball(root, (0, 0, 2.65), (.82, .76, .66), (.16, .36, .12, 1))
             self.ball(root, (.47, .12, 2.48), (.56, .57, .51), (.21, .43, .14, 1))
             self.ball(root, (-.44, -.15, 2.58), (.58, .54, .55), (.20, .40, .12, 1))
+        elif obj.kind == ROCK and not obj.portable:
+            self.ball(root, (0, 0, 1.10), (1.0, .98, 1.22), (.37, .39, .38, 1)).setH(13)
+            self.ball(root, (-.27, .12, .72), (.68, .80, .72), (.34, .36, .34, 1)).setH(47)
+            self.ball(root, (.20, -.16, 1.57), (.65, .71, .76), (.42, .43, .40, 1)).setH(71)
         elif obj.kind == ROCK:
             stone = self.ball(root, (0, 0, .09), (.13, .11, .09), (.44, .47, .49, 1))
             stone.setH((obj.id*47)%180)
@@ -403,7 +427,7 @@ class Arena:
                 x, y, z = actor.getPos()
                 dx, dy = DIRECTIONS[env.bodies[obj.holder].heading]
                 root.setPos(x+.33*dy+.17*dx, y-.33*dx+.17*dy, z+1.)
-            elif obj.kind in (BED, CHAIR):
+            elif obj.kind in (BED, CHAIR) or obj.kind == ROCK and not obj.portable:
                 root.setPos(obj.cell[0]*CELL, obj.cell[1]*CELL, 0.)
             elif obj.kind == TREE:
                 root.setPos(obj.cell[0]*CELL+.32, obj.cell[1]*CELL+.32, 0.)
@@ -450,7 +474,7 @@ class Arena:
             else:
                 node.hide()
         for i, (person, body) in enumerate(zip(self.people, env.bodies)):
-            person.place(body, now, changed, animate, env.elevation[i], self.viewer.tick_interval)
+            person.place(body, now, changed, animate, env.elevation[i], self.viewer.tick_interval, env.micro_paths[i], env.ticks)
         self.update_objects(env)
         self.update_animals(env)
 
@@ -459,7 +483,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v16 | Adam and Eva | defense and cover\n"
+        loadPrcFileData("", "window-title Genesis v17 | Adam and Eva | survival and cover\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -482,10 +506,10 @@ class LifeViewer(ShowBase):
         self.pair = BenchmarkPair(gravity=gravity)
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V16 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V17 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V16", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V17", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -608,7 +632,7 @@ class LifeViewer(ShowBase):
                          f"Food deposited {community.counters['food_portions_deposited']} | water filled / stored {env.water_individuals[i]['filled_ml']}/{env.water_individuals[i]['water_deposited_in_shelter_ml']} ml\n"
                          f"Refuge estimates {sum(p.confidence >= .4 for p in causal.refuge.values())} | blocked passages seen/heard {causal.counters['visible_barrier_attempts']}/{causal.counters['audible_barrier_attempts']} | arrivals {plan.stats['refuge_arrivals']}\n"
                          f"Forecast H/T/F +150 min: {forecast_text} | sound wakes {env.foresight_counters[i]['sound_wakings']}\n"
-                         f"Defense {env.postures[i]} | cover decisions {plan.stats['seek_cover_decisions']} | quick retreats {env.defense[i].counters['rapid_retreat_steps']}\n"
+                         f"Defense {env.postures[i]} | caution {env.survival[i].alert:.0%} | injury {env.survival[i].injury:.0%} | sprint {env.survival[i].counters['sprint_steps']*CELL:.0f} m\n"
                          f"Plan ({plan.last_decision_mode}): {goal_text}")
         labels = []
         for event in list(env.events)[-3:]:
@@ -743,8 +767,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v16",
-            "scenario": "v16-defense-and-cover",
+            "schema": "genesis-live-observation-v17",
+            "scenario": "v17-survival-and-boulder",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

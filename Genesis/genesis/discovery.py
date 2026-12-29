@@ -26,7 +26,7 @@ class DiscoveryHabitat(FaunaHabitat):
 
     def cat_perceives_threat(self, animal):
         observed = (self.lion.alive and self.distance(animal.position, self.lion.position) <= 3.
-                    and clear_line(animal.position, self.lion.position))
+                    and self.line_clear(animal.position, self.lion.position))
         if observed:
             self.cat_alert_until = self.ticks+CAT_ALERT_TICKS
         return observed and animal.position not in SHELTER
@@ -115,7 +115,7 @@ class DiscoveryHabitat(FaunaHabitat):
             observer = 1-actor
             can_see = ((pre_visible[observer] or (actions[observer] == WATCH_PEER and post_visible[observer]))
                        and self.bodies[observer].alive
-                       and clear_line(self.bodies[observer].position, body.position)
+                       and self.line_clear(self.bodies[observer].position, body.position)
                        and self.distance(self.bodies[observer].position, body.position) <= 3.)
             if not can_see:
                 for effect in self.last_demonstrations[observer]:

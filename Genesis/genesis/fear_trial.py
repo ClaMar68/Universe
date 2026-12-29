@@ -96,7 +96,7 @@ class FearHabitat(RestHabitat):
                 sensed_distance = visible[cell]
             elif (animal.species == "lion" and animal.behavior in ("hunting", "attacking")
                   and distance(body.position, animal.position) <= 3.
-                  and clear_line(body.position, animal.position)):
+                  and self.line_clear(body.position, animal.position)):
                 direction, band = self.animal_cue(index, animal, visible)
                 if direction == 4:
                     continue

@@ -104,7 +104,7 @@ class ForesightHabitat(StateHabitat):
                 continue
             d = hypot(body.position[0]-cell[0], body.position[1]-cell[1])
             level = strength/(1.+.4*d*d)
-            if not clear_line(body.position, cell):
+            if not self.line_clear(body.position, cell):
                 level *= .3
             if level < .4:
                 continue

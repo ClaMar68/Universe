@@ -87,7 +87,7 @@ class DefenseHabitat(ForesightHabitat):
                     if not inside(dest) or self.neighbor(cell,direction) != cell:
                         continue
                     midpoint = ((cell[0]+dest[0])/2,(cell[1]+dest[1])/2)
-                    if clear_line(body.position,midpoint):
+                    if self.line_clear(body.position,midpoint):
                         edges.update(((cell,dest),(dest,cell)))
             self.geometry_cache[key] = frozenset(edges)
         memory = self.defense[index]
@@ -158,7 +158,7 @@ class DefenseHabitat(ForesightHabitat):
         visible = []
         for prey,i in candidates:
             d = distance(lion.position,prey.position)
-            if (d > 4. or not clear_line(lion.position,prey.position)
+            if (d > 4. or not self.line_clear(lion.position,prey.position)
                     or self.ticks < self.lion_avoid_passage_until and prey.position in SHELTER):
                 continue
             tracked = self.lion_tracked is not None and self.lion_tracked[0] == i and self.ticks-self.lion_tracked[1] <= 3
@@ -243,7 +243,7 @@ class DefenseHabitat(ForesightHabitat):
                 if (not body.alive or lead > 2.5 or distance(body.position,animal.position) >= lead):
                     continue
                 visible = not sleepers[i] and origin in dict(self.visible_cells(body.position,body.heading)[0])
-                audible = strength/(1.+.4*lead*lead) * (1. if clear_line(body.position,origin) else .3)
+                audible = strength/(1.+.4*lead*lead) * (1. if self.line_clear(body.position,origin) else .3)
                 if not visible and audible < .4:
                     continue
                 if visible:

@@ -141,7 +141,7 @@ class DefenseTests(unittest.TestCase):
         self.assertEqual(env.defense[0].counters["braced_contacts"],1)
 
     def test_regrowth_and_frozen_models(self):
-        p = BenchmarkPair()
+        p = BenchmarkPair(version=16)
         self.assertIs(type(p.env),DefenseHabitat)
         for _ in range(250):
             if not p.tick():

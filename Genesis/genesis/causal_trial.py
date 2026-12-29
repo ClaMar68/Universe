@@ -94,7 +94,7 @@ class CausalHabitat(CommunityHabitat):
             candidates.append((self.cat, None))
         visible = [(p, i) for p, i in candidates
                    if distance(lion.position, p.position) <= 4.
-                   and clear_line(lion.position, p.position)
+                   and self.line_clear(lion.position, p.position)
                    and not (self.ticks < self.lion_avoid_passage_until and p.position in SHELTER)]
         target = min(visible, key=lambda pi: distance(lion.position, pi[0].position)) if visible else None
         if target is not None:
