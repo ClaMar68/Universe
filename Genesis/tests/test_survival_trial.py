@@ -198,7 +198,7 @@ class SurvivalTests(unittest.TestCase):
         self.assertNotIn((p,end),session.traversed)
 
     def test_version_resources_and_frozen_evaluation(self):
-        p=BenchmarkPair()
+        p=BenchmarkPair(version=17)
         self.assertIs(type(p.env),SurvivalHabitat)
         for _ in range(240):
             if not p.tick():

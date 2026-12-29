@@ -127,7 +127,7 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
-## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 12
+## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 18
 
 Aus dem Verzeichnis `Genesis`:
 
@@ -137,6 +137,25 @@ Aus dem Verzeichnis `Genesis`:
 ```
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 18 × 18 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
+
+### Erfahrungsbasierter Dauerschutz, verletzungsabhängige Wege und Vorräte (V18)
+
+Die Testwelt und ihre Physik bleiben gegenüber V17 unverändert. V18 unterscheidet kurzfristige Sichtdeckung von dauerhaft eingeschätztem Schutz. Ruhige Phasen nach einer Flucht zählen pro Ort nur einmal je getrennter Bedrohungsepisode; viele ruhige Schritte in derselben Episode reichen nicht als viele unabhängige Belege. Ein beobachteter blockierter Durchgang ist stärkerer positiver Beleg. Eigene oder beobachtete Angriffe sowie sichtbarer Zugang des Löwen zu einem zuvor für sicher gehaltenen Ort reduzieren die Einschätzung. Angriffe in benachbarten, durch bekannte Wände getrennten Bereichen werden anders bewertet als Angriffe im gleichen zugänglichen Bereich. Wiederholte ruhige Erfahrungen hinter einem offenen Fels allein können nicht zur Einstufung als dauerhafter Schutz führen. Eine aus beobachteten Wänden und einem erlebten blockierten Zugang erschlossene geschlossene Fläche kann erst dann in die Schutzeinschätzung einbezogen werden, wenn sämtliche Ausgänge aus dieser Fläche bekannt sind; unbekannte Grenzen werden nicht als Wände angenommen. Die genaue Geometrie, das bekannte Raster und die Schutzwerte bleiben individuelle Schätzungen. Weder der Fels, die Höhle noch ein sicherer Zielpunkt werden als Vorwissen mitgeteilt.
+
+Bei der Wegsuche steigt die geschätzte Dauer entsprechend der bereits modellierten individuellen Verletzung, einschließlich längerer Exposition gegenüber erinnerten Gefahren. Für Versorgung und Erholung werden erreichbare, selbst eingeschätzte Schutzorte berücksichtigt. Die durch tatsächliche Stoffwechselübergänge gelernten Bedarfsraten werden über 50 Schritte (250 simulierte Minuten) vorausgeschätzt. Vor längerer Ruhe oder bei Verletzung können die Lernenden mit bereits entdeckten Sammel-, Abstell-, Befüll- und Trinkhandlungen einen Vorrat von drei Nahrungsportionen und ungefähr einem gefüllten Kokosgefäß (450 ml Zielschwelle, 500 ml Kapazität) an einem ausreichend geschützten Ort anlegen. Die bekannten Hin- und Rückwege fließen in die Zeitabschätzung ein; akut hoher Bedarf oder unmittelbar wahrgenommene Gefahr kann die Vorratsplanung unterbrechen. Die Vorratsgrößen, Gewichtungen und Schwellen sind explizite Modellparameter, keine menschlichen Messwerte. Es entstehen keine neuen Vorräte ohne physisches Sammeln, Transportieren und Abstellen. Die ursprünglichen Futterstellen regenerieren weiterhin nach sieben Tagen; die Wassermenge bleibt endlich.
+
+Die Anzeige und `observation.json` enthalten die persönlichen Schutzeinschätzungen, tatsächlich beobachteten Gegenbelege sowie den Planungsmodus und die nachweislich eingelagerten Mengen. `BenchmarkPair(version=17)` bleibt verfügbar; ohne Angabe startet V18. Die Kontrolltests prüfen unter anderem private Evidenz, getrennte Gefahrenerfahrungen, unbekannte Ausgänge, Verletzungswege, tatsächlich eingelagerte Nahrung und Wasser sowie unveränderte Lerngewichte in der eingefrorenen Auswertung.
+
+Vier Langzeitversuche bei unveränderter Testwelt (gleiche Seeds wie V17; Nahrung und Wasser bei jedem Schritt bilanziert):
+
+| Seed | Schritte bis beide sterben V17 / V18 | Lebensdauer Adam / Eva V18 | Schutzraumeintritte Adam / Eva V18 | V18 gezielt eingelagerte Nahrung Adam / Eva |
+| --- | ---: | ---: | ---: | ---: |
+| 10000 | 2191 / 2011 | 2011 / 1686 | 7 / 0 | 3 / 0 |
+| 10001 | 2442 / 2266 | 1590 / 2266 | 10 / 5 | 0 / 0 |
+| 10002 | 2176 / 1948 | 1948 / 1251 | 56 / 11 | 0 / 0 |
+| 10003 | 1675 / 2173 | 2173 / 1247 | 20 / 0 | 1 / 0 |
+
+Alle acht Individuen sterben weiterhin. Der V18-Standardlauf zeigt wiederholte Abbrüche des Wassertransportwegs durch wahrgenommene Löwengefahr im Bereich des Schutzraumzugangs. In keinem der vier freien Versuche entsteht ein Wasserlager im Schutzraum. Der kontrollierte Test mit zuvor erlernten Handlungen bestätigt dagegen die reale Einlagerung von 500 ml; das belegt eine Möglichkeit, keine spontane Entdeckung oder Garantie im freien Experiment. Drei gemeinsame Versuche dauern kürzer, einer länger als V17; eine generelle Verbesserung der Überlebenschance ist nicht nachgewiesen. Die gesamte Genesis-Testsuite umfasst 190 Tests: 188 bestanden, zwei optionale Grafiktests übersprungen (Panda3D nicht verfügbar). Die Windows-3D-Darstellung muss daher noch auf dem Zielgerät geprüft werden. Der kleine Testbereich erzeugt sehr häufige Begegnungen; eine künftige räumliche Erweiterung sollte separat mit Vergleichsläufen geprüft werden.
 
 ### Anhaltende Vorsicht, kurze Fluchtphasen, Verletzungen und Felsdeckung (V17)
 
