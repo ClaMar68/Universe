@@ -123,7 +123,7 @@ class LandscapeTests(unittest.TestCase):
         self.assertEqual(e.water_balance(),SOURCE_ML)
 
     def test_historical_landscape_and_unchanged_learning(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=19)
         self.assertIs(type(pair.env), LandscapeHabitat)
         self.assertIs(type(pair.subjects[0].bot), LandscapeLearner)
         self.assertIs(LandscapeLearner.planning_action, AdaptationLearner.planning_action)

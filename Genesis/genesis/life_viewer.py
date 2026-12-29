@@ -258,10 +258,24 @@ class Arena:
         self.root.attachNewNode(grid.create())
         self.food = {}
         self.water = {}
-        for cell in pair.env.water:
-            x,y = cell
-            self.water[cell] = self.ball(self.root, (x*CELL, y*CELL, .055),
-                                         (1.55, 1.55, .055), (.16, .55, .81, 1))
+        pond = getattr(pair.env,"pond_cells",None)
+        self.pond_node = None
+        if pond:
+            card = CardMaker("pond-surface")
+            card.setFrame((min(x for x,y in pond)-.5)*CELL,(max(x for x,y in pond)+.5)*CELL,
+                          (min(y for x,y in pond)-.5)*CELL,(max(y for x,y in pond)+.5)*CELL)
+            self.pond_node = self.root.attachNewNode(card.generate())
+            self.pond_node.setP(-90)
+            self.pond_node.setZ(.035)
+            self.pond_node.setColor(.13,.34,.40,1)
+            self.pond_node.setTwoSided(True)
+            for x,y in sorted(pair.env.shore):
+                self.ball(self.root,(x*CELL,y*CELL,.025),(.8,.8,.025),(.40,.39,.29,1))
+        else:
+            for cell in pair.env.water:
+                x,y = cell
+                self.water[cell] = self.ball(self.root, (x*CELL, y*CELL, .055),
+                                             (1.55, 1.55, .055), (.16, .55, .81, 1))
         self.people = [PersonVisual(self.root, s.bot.name) for s in pair.subjects]
         self.object_nodes = {oid: self.make_object(obj) for oid, obj in pair.env.objects.items()}
         self.shelter_node = self.build_shelter()
@@ -430,9 +444,11 @@ class Arena:
             elif obj.kind in (BED, CHAIR) or obj.kind == ROCK and not obj.portable:
                 root.setPos(obj.cell[0]*CELL, obj.cell[1]*CELL, 0.)
             elif obj.kind == TREE:
-                root.setPos(obj.cell[0]*CELL+.32, obj.cell[1]*CELL+.32, 0.)
+                offset = 0. if hasattr(env,"tree_cells") else .32
+                root.setPos(obj.cell[0]*CELL+offset, obj.cell[1]*CELL+offset, 0.)
             elif obj.parent is not None:
-                root.setPos(obj.cell[0]*CELL+.77, obj.cell[1]*CELL+.32, obj.height)
+                offset = 0. if hasattr(env,"tree_cells") else .32
+                root.setPos(obj.cell[0]*CELL+.45+offset, obj.cell[1]*CELL+offset, obj.height)
             else:
                 angle = obj.id*2.39996323
                 root.setPos(obj.cell[0]*CELL+.55*cos(angle), obj.cell[1]*CELL+.55*sin(angle), obj.height)
@@ -461,6 +477,8 @@ class Arena:
     def update(self, now, animate=False):
         env = self.pair.env
         changed = env is not self.previous_env
+        if self.pond_node is not None:
+            self.pond_node.show() if env.source_ml else self.pond_node.hide()
         for cell, node in self.water.items():
             node.show() if cell in env.water else node.hide()
         if changed:
@@ -488,7 +506,7 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v19 | Adam and Eva | expanded landscape\n"
+        loadPrcFileData("", "window-title Genesis v20 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -510,10 +528,10 @@ class LifeViewer(ShowBase):
         self.overview_camera()
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V19 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V20 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V19", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V20", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -578,7 +596,7 @@ class LifeViewer(ShowBase):
                             f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock})"
                             f" | water {env.source_ml/1000:.1f} L | shelter {env.shelter_water()} ml")
         self.animal_text.setText("\n".join(
-            f"{animal.species.capitalize()} | {animal.behavior.replace('_', ' ')} | "
+            f"{animal.species.capitalize()} | {'clearing' if animal.position in env.clearing else 'forest'} | {animal.behavior.replace('_', ' ')} | "
             f"health {animal.health:.0%} | hunger {animal.hunger:.0%} | thirst {animal.thirst:.0%}"
             for animal in env.animals))
         names = [s.bot.name for s in self.subjects]
@@ -776,8 +794,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v19",
-            "scenario": "v19-expanded-landscape",
+            "schema": "genesis-live-observation-v20",
+            "scenario": "v20-forest-clearing",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

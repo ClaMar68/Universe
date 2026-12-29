@@ -127,7 +127,7 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
-## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 19
+## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 20
 
 Aus dem Verzeichnis `Genesis`:
 
@@ -137,6 +137,25 @@ Aus dem Verzeichnis `Genesis`:
 ```
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
+
+### Wald und zentrale Lichtung (V20)
+
+Die Fläche von 60 × 60 m und das Raster von 2 × 2 m bleiben erhalten. Die baumfreie Lichtung umfasst 18 × 18 m. Im Wald ringsum stehen 72 kletterbare Bäume, darunter sechs Obstbäume am Waldrand. Die schmalen Baumstämme können Sichtlinien verdecken, blockieren aber nicht die gesamte 2-m-Zelle. Die ursprünglichen 54 Nahrungsportionen bleiben erhalten: sechs lose Futterstellen inklusive derjenigen im Schutzraum liegen auf der Lichtung; die zwölf Fruchtportionen verbleiben an den Obstbäumen. Der erste Fels steht auf der Lichtung, der zweite im Wald. Der Schutzraum mit Bett und Stuhl bleibt in der Lichtung. Natürlich nachwachsende Nahrung erneuert sich weiterhin alle sieben Tage; abgelegte Vorräte vermehren sich nicht automatisch.
+
+Die einzelne Wasserstelle ist jetzt ein zusammenhängender Teich von 4 × 4 m mit vereinfachter mittlerer Tiefe von 0,5 m und anfänglich 8.000 l Wasser. Acht Uferzellen erlauben Trinken und Befüllen der Gefäße, ohne in den Teich zu laufen. Wasserentnahme und Rückgabe verwenden dasselbe endliche Reservoir; der Wasserstand wird noch nicht geometrisch abgesenkt, es gibt keine Schwimmphysik, Niederschläge oder modellierte Teichverdunstung. Die Uferorte werden wie bisher über die normale Sinneswahrnehmung gelernt. Weder Adam noch Eva erhalten eine vollständige Karte.
+
+Der Löwe beginnt im Wald mit Hunger 0,25. Unterhalb der bisherigen Jagdschwelle 0,62 bleibt er bei seiner normalen Bewegung im Wald oder kehrt nach dem Trinken/Fressen zurück. Bei Hunger sucht er nach sichtbarer Beute oder bekannten Nahrungsmöglichkeiten; der Suchkurs zur Lichtung enthält keine heimlichen Zielkoordinaten der Menschen. Durst ist eine notwendige Ausnahme: Der Löwe darf dann zum einzigen Teich laufen (die örtliche Wasserstelle gehört zu seinem angenommenen Revierwissen). Die Katze kann in beiden Zonen frei umherstreifen, flieht bei Gefahr und kann bei Vertrauen weiterhin folgen. Die Schwellen, Patrouillen und Startwerte sind vereinfachte Modellparameter, keine verhaltensbiologischen Messwerte. Die 3D-Anzeige und der Bericht kennzeichnen Wald/Lichtung und Löwenverhalten. Im Bericht `forest_trial` sind Baum-, Teich- und Uferkoordinaten, Aufenthaltszeiten beider Tiere und Eintritte des Löwen nach Hunger/Durst getrennt erfasst (Stichproben an regulären Zeitschritten).
+
+Vier vollständige Vergleichsläufe, unveränderte Lernalgorithmen:
+
+| Seed | Schritte bis beide sterben V19 / V20 | Lebensschritte Adam / Eva V20 | Löwe im Wald | Nahrungserneuerungen |
+| --- | ---: | ---: | ---: | ---: |
+| 10000 | 2076 / 1799 | 1342 / 1799 | 84,7 % | 0 |
+| 10001 | 2177 / 2506 | 2421 / 2506 | 84,2 % | 1 |
+| 10002 | 2323 / 2687 | 1721 / 2687 | 72,5 % | 1 |
+| 10003 | 1786 / 3601 | 3601 / 2056 | 81,6 % | 1 |
+
+Nahrung und Wasser sind in allen vier Läufen bilanziert. Alle registrierten Eintritte des Löwen in die Lichtung erfolgten bei Hunger (21) oder Durst (34), und die Katze bewegte sich in beiden Zonen. Sie starb in einem Lauf. Drei Welten liefen länger als V19, eine kürzer; alle acht Menschen starben weiterhin. Der längste Lauf erreichte den 13. Tag (12 Tage, 12 Stunden, 5 Minuten). Der Vergleich variiert gleichzeitig Waldgeometrie, Raubtierbewegung und Wasservorrat; er erlaubt deshalb keine isolierte Kausalaussage zum Einfluss einzelner Änderungen. V19 bleibt über `BenchmarkPair(version=19)` verfügbar. Die native Windows-3D-Darstellung muss noch auf dem Zielgerät geprüft werden.
 
 ### Vergrößertes Testgelände mit zusätzlichen Bäumen und zweitem Fels (V19)
 

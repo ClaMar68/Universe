@@ -68,6 +68,9 @@ class SurvivalHabitat(DefenseHabitat):
     def boulder_placement_bounds(self, index):
         return self.min_cell, self.size
 
+    def boulder_exclusions(self):
+        return ()
+
     def __init__(self,seed,**kwargs):
         self.boulder = None
         self.boulders = ()
@@ -83,7 +86,7 @@ class SurvivalHabitat(DefenseHabitat):
         self.lion_burst_cells = 0
         self.cat_burst_cells = 0
         super().__init__(seed,**kwargs)
-        occupied = (set(self.food)|set(self.water)|set(SHELTER)|{DOOR_OUT}|{obj.cell for obj in self.objects.values()}
+        occupied = (set(self.food)|set(self.water)|set(self.boulder_exclusions())|set(SHELTER)|{DOOR_OUT}|{obj.cell for obj in self.objects.values()}
                     |{b.position for b in self.bodies}|{a.position for a in self.animals})
         boulders = []
         for i,target in enumerate(self.boulder_targets):

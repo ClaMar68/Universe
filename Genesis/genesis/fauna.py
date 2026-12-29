@@ -94,7 +94,7 @@ class FaunaHabitat(ExperimentHabitat):
         super().__init__(seed, trial_limit=trial_limit, drives=drives, gravity=gravity)
         rng = Random(seed ^ 0x4F6A)
         self.animal_rng = Random(seed ^ 0xC481)
-        self.water = {self.water_cell}
+        self.water = set(self.water_sites())
         self.shelter = SHELTER
         self.shelter_known = [False, False]
         self.fauna_cues = [(4, 4, 4, 4, 4, 4, 0, 0)]*2
@@ -160,8 +160,20 @@ class FaunaHabitat(ExperimentHabitat):
     def distance(a, b):
         return hypot(a[0]-b[0], a[1]-b[1])
 
+    def water_sites(self):
+        return (self.water_cell,)
+
+    def water_reachable_from(self, position):
+        return self.distance(position, self.water_cell) <= 1.
+
+    def water_detected_from(self, position):
+        return self.distance(position, self.water_cell) <= 5. and self.line_clear(position, self.water_cell)
+
+    def animal_water_target(self, animal):
+        return self.water_cell
+
     def can_drink(self, index):
-        return self.elevation[index] == 0. and self.distance(self.bodies[index].position, self.water_cell) <= 1.
+        return self.elevation[index] == 0. and self.water_reachable_from(self.bodies[index].position)
 
     def animal_cue(self, index, animal, visible):
         body = self.bodies[index]
@@ -341,6 +353,18 @@ class FaunaHabitat(ExperimentHabitat):
     def drink_animal(self, animal):
         return .46
 
+    def animal_food_threshold(self, animal):
+        return .26
+
+    def should_wander(self, animal):
+        return self.ticks%5 == 0
+
+    def wander_animal(self, animal):
+        options = list(self.animal_neighbors(animal, animal.position))
+        if options:
+            animal.behavior = "wandering"
+            self.move_animal(animal, self.animal_rng.choice(options)[1])
+
     def tick_animal(self, animal, feedback):
         if not animal.alive:
             return
@@ -349,9 +373,9 @@ class FaunaHabitat(ExperimentHabitat):
         animal.hunger += .00075 if animal.species == "cat" else .0011
         animal.thirst += .0017
         animal.fatigue += .0014
-        if self.distance(animal.position, self.water_cell) <= 5. and self.line_clear(animal.position, self.water_cell):
+        if self.water_detected_from(animal.position):
             animal.memory_water = True
-        meat = self.find_meat(animal) if animal.hunger >= .26 else None
+        meat = self.find_meat(animal) if animal.hunger >= self.animal_food_threshold(animal) else None
         threat = animal.species == "cat" and self.cat_perceives_threat(animal)
         if animal.species == "cat" and (animal.position in SHELTER or
                 self.distance(animal.position, DOOR_OUT) <= 5. and self.line_clear(animal.position, DOOR_OUT)):
@@ -371,14 +395,14 @@ class FaunaHabitat(ExperimentHabitat):
                     self.move_animal(animal, cell)
         elif animal.thirst >= .55 and animal.memory_water:
             animal.behavior = "seeking_water"
-            if self.distance(animal.position, self.water_cell) <= 1.:
+            if self.water_reachable_from(animal.position):
                 relief = self.drink_animal(animal)
                 if relief:
                     animal.thirst = clip(animal.thirst-relief)
                     animal.counters["water_drunk"] += 1
                     animal.behavior = "drinking"
             else:
-                self.move_animal(animal, self.water_cell)
+                self.move_animal(animal, self.animal_water_target(animal))
         elif animal.fatigue >= .68:
             animal.behavior = "resting"
             animal.fatigue = clip(animal.fatigue-.026)
@@ -403,11 +427,8 @@ class FaunaHabitat(ExperimentHabitat):
             animal.behavior = "following"
             if self.ticks%2 == 0:
                 self.move_animal(animal, self.bodies[i].position)
-        elif self.ticks%5 == 0:
-            options = list(self.animal_neighbors(animal, animal.position))
-            if options:
-                animal.behavior = "wandering"
-                self.move_animal(animal, self.animal_rng.choice(options)[1])
+        elif self.should_wander(animal):
+            self.wander_animal(animal)
         else:
             animal.behavior = "resting"
             animal.fatigue = clip(animal.fatigue-.009)

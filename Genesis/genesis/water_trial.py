@@ -84,7 +84,7 @@ class WaterHabitat(CausalHabitat):
         taken = min(amount, self.source_ml)
         self.source_ml -= taken
         if not self.source_ml:
-            self.water.discard(self.water_cell)
+            self.water.clear()
         return taken
 
     def water_effect(self, index, action, label, obj, amount):
@@ -170,7 +170,7 @@ class WaterHabitat(CausalHabitat):
                     amount = held.water_ml
                     held.change_water(-amount)
                     self.source_ml += amount
-                    self.water.add(self.water_cell)
+                    self.water.update(self.water_sites())
                     c["returned_ml"] += amount
                     self.water_effect(index, action, "water_returned", held, amount)
                 else:
