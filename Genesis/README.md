@@ -127,7 +127,7 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
-## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 18
+## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 19
 
 Aus dem Verzeichnis `Genesis`:
 
@@ -136,7 +136,26 @@ Aus dem Verzeichnis `Genesis`:
 ..\.venv\Scripts\python.exe -m genesis --life-test
 ```
 
-Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 18 × 18 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
+Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
+
+### Vergrößertes Testgelände mit zusätzlichen Bäumen und zweitem Fels (V19)
+
+Die begehbare Fläche wächst von 18 × 18 m (324 m²) auf 60 × 60 m (3.600 m²). Die Zellen bleiben 2 × 2 m groß (30 × 30 Zellen, Koordinaten −10 bis 19). Der ursprüngliche 9 × 9 Zellen große Ressourcenkern, die eine zentrale Wasserstelle (120 Liter), der Schutzraum, die Startpositionen der Menschen und Tiere, die ursprünglichen sechs Futterstellen, Bäume, Gegenstände und der erste Fels bleiben für jeden Seed erhalten. Im zusätzlichen Gelände stehen zwei weitere kletterbare Obstbäume mit jeweils zwei Fruchtportionen sowie ein zweiter unbeweglicher Fels. Insgesamt gibt es sechs Bäume, zwei große Felsen und beim Start 54 statt 50 Nahrungsportionen. Die ursprüngliche Nahrungserneuerung nach sieben Tagen gilt weiterhin ausschließlich für die sechs losen Futterstellen. Der zusätzliche Platz ist bewusst nicht mit künstlich vervielfachten Ressourcen gefüllt. Beide Felsen haben die bisherige physische Grundfläche und Höhe, können umlaufen werden und verdecken die Sicht. Die neu zugänglichen Außenwände des Schutzraums werden ebenfalls als Hindernisse berücksichtigt.
+
+Der erste Entwurf mit gleichmäßig über die Gesamtfläche verteilten Ressourcen und weiter entfernt startendem Löwen führte in vier Testläufen zu keiner Begegnung mit dem Löwen, der jeweils an Bedarfsschäden starb. Die endgültige Version behält deshalb bewusst die V18-Startregion bei, statt gleichzeitig die Ausgangsbedingungen für alle Akteure umzustellen. Es werden weder sichere Wege noch neue Positionsinformationen an die KI gegeben. Das Lernen, der Stoffwechsel, die Wahrnehmungsreichweiten, die Verletzungs- und Fluchtregeln sowie der Lernalgorithmus entsprechen V18. Die zusätzlichen Bäume und vier Portionen sind eine vom Nutzer gewollte Änderung des Experiments; die Ergebnisse messen daher nicht ausschließlich den Einfluss der Fläche. Eine gesonderte Auswertung variierender Ressourcenverteilung ist weiterhin sinnvoll.
+
+Die 3D-Übersicht passt sich der realen Feldgröße an. `Home` zeigt das ganze Gelände, `1` und `2` folgen den beiden Personen. Ressourcenmodelle werden nur an tatsächlichen Nahrungs- und Wasserstellen erzeugt, einschließlich späterer Ablagen, nicht an jeder leeren Zelle. Die Beobachtungsdatei enthält `landscape_trial` (Fläche, Koordinatenbereich, Positionen der Bäume, Anfangs- und kleinste am regulären Zeitschritt erfasste Löwendistanz, zurückgelegte Bewegung und Schritte innerhalb von 8 m) sowie gesonderte Deckungszähler pro Fels in `survival_trial`. Die 8-m-Abstandsstatistik ist eine Beobachtergröße und keine Aussage, dass der Löwe tatsächlich gesehen wurde. Die vorherigen Versionen bleiben über `BenchmarkPair(version=18)` bzw. andere Versionsnummern verfügbar.
+
+Vier vollständige Vergleichsläufe mit bilanzierter Nahrung und Wasser:
+
+| Seed | Schritte bis beide sterben V18 / V19 | Lebensdauer Adam / Eva V19 | Löwenangriffe Adam / Eva | Schutzraumeintritte Adam / Eva | Nahrungserneuerungen |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10000 | 2011 / 2076 | 1721 / 2076 | 6 / 4 | 0 / 24 | 1 |
+| 10001 | 2266 / 2177 | 1739 / 2177 | 2 / 6 | 0 / 3 | 1 |
+| 10002 | 1948 / 2323 | 1291 / 2323 | 2 / 5 | 0 / 61 | 1 |
+| 10003 | 2173 / 1786 | 1786 / 1474 | 6 / 6 | 0 / 16 | 0 |
+
+Alle acht Individuen sterben weiterhin. In zwei Läufen überlebt die gemeinsame Welt länger, in zwei kürzer. Eva betritt in allen vier Läufen den Schutzraum, Adam hingegen in keinem; dieser Zusammenhang zeigt keine sichere Verbesserung für jedes Individuum. Die V18-Standardrechnung bleibt mit 2011/1686 Lebensschritten und 6/4 Angriffen reproduzierbar. Die sechs neuen kontrollierten Tests überprüfen Ressourcenerhalt, die neuen Grenzen, beide Fels-Hindernisse für Menschen und Tiere, tatsächlich verfügbare Sicht und private Erinnerung, Wasserbilanz und eingefrorene Lernmodelle. Die Windows-3D-Darstellung muss noch auf dem Zielgerät geprüft werden (Panda3D war in der Testumgebung nicht installiert).
 
 ### Erfahrungsbasierter Dauerschutz, verletzungsabhängige Wege und Vorräte (V18)
 
@@ -144,7 +163,7 @@ Die Testwelt und ihre Physik bleiben gegenüber V17 unverändert. V18 unterschei
 
 Bei der Wegsuche steigt die geschätzte Dauer entsprechend der bereits modellierten individuellen Verletzung, einschließlich längerer Exposition gegenüber erinnerten Gefahren. Für Versorgung und Erholung werden erreichbare, selbst eingeschätzte Schutzorte berücksichtigt. Die durch tatsächliche Stoffwechselübergänge gelernten Bedarfsraten werden über 50 Schritte (250 simulierte Minuten) vorausgeschätzt. Vor längerer Ruhe oder bei Verletzung können die Lernenden mit bereits entdeckten Sammel-, Abstell-, Befüll- und Trinkhandlungen einen Vorrat von drei Nahrungsportionen und ungefähr einem gefüllten Kokosgefäß (450 ml Zielschwelle, 500 ml Kapazität) an einem ausreichend geschützten Ort anlegen. Die bekannten Hin- und Rückwege fließen in die Zeitabschätzung ein; akut hoher Bedarf oder unmittelbar wahrgenommene Gefahr kann die Vorratsplanung unterbrechen. Die Vorratsgrößen, Gewichtungen und Schwellen sind explizite Modellparameter, keine menschlichen Messwerte. Es entstehen keine neuen Vorräte ohne physisches Sammeln, Transportieren und Abstellen. Die ursprünglichen Futterstellen regenerieren weiterhin nach sieben Tagen; die Wassermenge bleibt endlich.
 
-Die Anzeige und `observation.json` enthalten die persönlichen Schutzeinschätzungen, tatsächlich beobachteten Gegenbelege sowie den Planungsmodus und die nachweislich eingelagerten Mengen. `BenchmarkPair(version=17)` bleibt verfügbar; ohne Angabe startet V18. Die Kontrolltests prüfen unter anderem private Evidenz, getrennte Gefahrenerfahrungen, unbekannte Ausgänge, Verletzungswege, tatsächlich eingelagerte Nahrung und Wasser sowie unveränderte Lerngewichte in der eingefrorenen Auswertung.
+Die Anzeige und `observation.json` enthalten die persönlichen Schutzeinschätzungen, tatsächlich beobachteten Gegenbelege sowie den Planungsmodus und die nachweislich eingelagerten Mengen. `BenchmarkPair(version=17)` und `BenchmarkPair(version=18)` bleiben verfügbar. Die Kontrolltests prüfen unter anderem private Evidenz, getrennte Gefahrenerfahrungen, unbekannte Ausgänge, Verletzungswege, tatsächlich eingelagerte Nahrung und Wasser sowie unveränderte Lerngewichte in der eingefrorenen Auswertung.
 
 Vier Langzeitversuche bei unveränderter Testwelt (gleiche Seeds wie V17; Nahrung und Wasser bei jedem Schritt bilanziert):
 

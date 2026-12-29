@@ -17,8 +17,8 @@ REACTION_MOVE_COST = .0015
 BRACE_COST = .004
 
 
-def inside(cell):
-    return all(0 <= v < SIZE for v in cell)
+def inside(cell, size=SIZE):
+    return all(0 <= v < size for v in cell)
 
 
 def wall_blocks(origin, target, edges):
@@ -84,7 +84,7 @@ class DefenseHabitat(ForesightHabitat):
             for cell,_ in self.visible_cells(*key)[0]:
                 for direction in range(4):
                     dest = neighbor(cell,direction)
-                    if not inside(dest) or self.neighbor(cell,direction) != cell:
+                    if not self.inside(dest) or self.neighbor(cell,direction) != cell:
                         continue
                     midpoint = ((cell[0]+dest[0])/2,(cell[1]+dest[1])/2)
                     if self.line_clear(body.position,midpoint):

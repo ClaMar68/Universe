@@ -10,7 +10,7 @@ from panda3d.core import (
     GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter,
     LineSegs, TextNode, loadPrcFileData,
 )
-from .learning import SIZE, METABOLIC_MINUTES_PER_TICK, DIRECTIONS
+from .learning import METABOLIC_MINUTES_PER_TICK, DIRECTIONS
 from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, BED, CHAIR, G, LOOSE_FOOD
 from .rest_trial import BED_CELL, CHAIR_CELL, TIRED_ENERGY
 from .humans import HumanMesh
@@ -238,30 +238,30 @@ class Arena:
         self.viewer = viewer
         self.pair = pair
         self.root = viewer.render.attachNewNode("shared-habitat")
+        size = pair.env.size
+        origin = pair.env.min_cell
+        low, high = (origin-.5)*CELL, (origin+size-.5)*CELL
         card = CardMaker("ground")
-        card.setFrame(-CELL/2, (SIZE-.5)*CELL, -CELL/2, (SIZE-.5)*CELL)
+        card.setFrame(low, high, low, high)
         ground = self.root.attachNewNode(card.generate())
         ground.setP(-90)
         ground.setColor(.30, .40, .25, 1)
         ground.setTwoSided(True)
         grid = LineSegs("cell-grid")
         grid.setColor(.37, .48, .32, 1)
-        for i in range(SIZE+1):
-            p = (i-.5)*CELL
-            grid.moveTo(p, -CELL/2, .015)
-            grid.drawTo(p, (SIZE-.5)*CELL, .015)
-            grid.moveTo(-CELL/2, p, .015)
-            grid.drawTo((SIZE-.5)*CELL, p, .015)
+        for i in range(size+1):
+            p = (origin+i-.5)*CELL
+            grid.moveTo(p, low, .015)
+            grid.drawTo(p, high, .015)
+            grid.moveTo(low, p, .015)
+            grid.drawTo(high, p, .015)
         self.root.attachNewNode(grid.create())
         self.food = {}
         self.water = {}
-        for y in range(SIZE):
-            for x in range(SIZE):
-                p = (x, y)
-                self.food[p] = self.ball(self.root, (x*CELL-.42, y*CELL, .24),
-                                         (.42, .42, .24), (.37, .72, .24, 1))
-                self.water[p] = self.ball(self.root, (x*CELL, y*CELL, .055),
-                                          (1.55, 1.55, .055), (.16, .55, .81, 1))
+        for cell in pair.env.water:
+            x,y = cell
+            self.water[cell] = self.ball(self.root, (x*CELL, y*CELL, .055),
+                                         (1.55, 1.55, .055), (.16, .55, .81, 1))
         self.people = [PersonVisual(self.root, s.bot.name) for s in pair.subjects]
         self.object_nodes = {oid: self.make_object(obj) for oid, obj in pair.env.objects.items()}
         self.shelter_node = self.build_shelter()
@@ -465,6 +465,11 @@ class Arena:
             node.show() if cell in env.water else node.hide()
         if changed:
             self.previous_env = env
+        for cell, stock in env.food.items():
+            if stock and cell not in self.food:
+                x,y = cell
+                self.food[cell] = self.ball(self.root, (x*CELL-.42, y*CELL, .24),
+                                            (.42, .42, .24), (.37, .72, .24, 1))
         for cell, node in self.food.items():
             stock = env.food.get(cell, 0)
             if stock:
@@ -483,16 +488,14 @@ class LifeViewer(ShowBase):
     def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v18 | Adam and Eva | adaptive protection\n"
+        loadPrcFileData("", "window-title Genesis v19 | Adam and Eva | expanded landscape\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
         self.disableMouse()
         self.setBackgroundColor(.12, .16, .20, 1)
         self.camLens.setFov(62)
-        self.camLens.setNearFar(.1, 160)
-        self.camera.setPos(8, -15, 17)
-        self.camera.lookAt(8, 8, 0)
+        self.camLens.setNearFar(.1, 400)
         light = AmbientLight("ambient")
         light.setColor((.55, .55, .55, 1))
         self.render.setLight(self.render.attachNewNode(light))
@@ -504,12 +507,13 @@ class LifeViewer(ShowBase):
         self.sphere = sphere_mesh()
         self.cube = box_mesh()
         self.pair = BenchmarkPair(gravity=gravity)
+        self.overview_camera()
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V18 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V19 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V18", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V19", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -570,7 +574,7 @@ class LifeViewer(ShowBase):
         sealed = sum(obj.portions for obj in env.objects.values() if obj.sealed)
         high = sum(obj.portions for obj in env.objects.values() if obj.parent is not None)
         self.status.setText(status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
-                            f" | food {env.food_remaining()}/{env.initial_food+env.regrown_food} (+{env.regrown_food} regrown) | sealed {sealed} | attached {high}"
+                            f" | {env.size*CELL:g} x {env.size*CELL:g} m | food {env.food_remaining()}/{env.initial_food+env.regrown_food} (+{env.regrown_food} regrown) | sealed {sealed} | attached {high}"
                             f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock})"
                             f" | water {env.source_ml/1000:.1f} L | shelter {env.shelter_water()} ml")
         self.animal_text.setText("\n".join(
@@ -668,13 +672,18 @@ class LifeViewer(ShowBase):
         mode = f"{self.tick_interval:.2f} s/tick" if self.tick_interval else "one tick per frame"
         self.help.setText(f"F speed: {mode} | 1 Adam | 2 Eva | Home overview | Space pause | Esc")
 
+    def overview_camera(self):
+        center = (self.pair.env.min_cell+(self.pair.env.size-1)/2)*CELL
+        scale = self.pair.env.size/9.
+        self.camera.setPos(center, center-23*scale, 17*scale)
+        self.camera.lookAt(center, center, 0)
+
     def select_person(self, index):
         self.follow = index
         self.view_distance = 2.8
         self.orbit = 0.
         if index is None:
-            self.camera.setPos(8, -15, 17)
-            self.camera.lookAt(8, 8, 0)
+            self.overview_camera()
         else:
             self.update_camera()
 
@@ -767,8 +776,8 @@ def run_graphical_benchmark(output, memory_before, gravity=G):
         viewer.output.mkdir(parents=True, exist_ok=True)
         env = viewer.pair.env
         observation = {
-            "schema": "genesis-live-observation-v18",
-            "scenario": "v18-adaptive-refuge-and-reserves",
+            "schema": "genesis-live-observation-v19",
+            "scenario": "v19-expanded-landscape",
             "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
             "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
             "world_ticks": env.ticks,

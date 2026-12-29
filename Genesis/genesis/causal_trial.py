@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from .community_trial import CommunityHabitat, CommunityLearner, CommunityPerception, CommunitySession
 from .fauna import DOOR_IN, DOOR_OUT, SHELTER, clear_line
 from .fear_trial import CAUTION_THRESHOLD, distance
-from .learning import SIZE, TURN_LEFT, TURN_RIGHT
+from .learning import TURN_LEFT, TURN_RIGHT
 from .planning import Goal, neighbor
 from .rest_trial import REST
 
@@ -165,9 +165,8 @@ class CausalHabitat(CommunityHabitat):
             memory.walls.add(edge)
             memory.walls.add(edge[::-1])
 
-    @staticmethod
-    def has_local_barrier(frame):
-        return any(all(0 <= v < SIZE for v in end) for _, end in frame.walls)
+    def has_local_barrier(self, frame):
+        return any(self.inside(end) for _, end in frame.walls)
 
     def credit(self, index, cell, kind, tick):
         memory = self.causal[index]

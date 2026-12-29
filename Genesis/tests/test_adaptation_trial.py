@@ -156,7 +156,7 @@ class AdaptationTests(unittest.TestCase):
         self.assertIsNone(self.bot.reserve_choice(state, replace(v, needs=(.9,.8,.4)), self.bot.session))
 
     def test_default_and_frozen_evaluation(self):
-        pair = BenchmarkPair()
+        pair = BenchmarkPair(version=18)
         self.assertIs(type(pair.env), AdaptationHabitat)
         for _ in range(240):
             if not pair.tick():

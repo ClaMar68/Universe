@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from .causal_trial import CausalHabitat, CausalLearner, CausalPerception, CausalSession
 from .community_trial import COMMUNITY_ACTIONS
 from .experiment import PhysicalObject, KINDS, DROP, TAKE, FOCUS, THROW, PUSH, INSPECT
-from .fauna import WATER_CELL
 from .fear_trial import CAUTION_THRESHOLD
 from .planning import Goal
 
@@ -60,7 +59,7 @@ class WaterHabitat(CausalHabitat):
         self.vessel_memory = [{}, {}]
         self.fill_origins = [{}, {}]
         self.peak_shelter_water_ml = 0
-        x, y = WATER_CELL
+        x, y = self.water_cell
         for cell in ((x, y), (x, y), (x-1, y), (x+1, y), (x, y-1), (x, y+1)):
             obj = Vessel(self._next_id, VESSEL, cell, DRY_MASS, .45, fracture_energy=2.7)
             self.objects[obj.id] = obj
@@ -85,7 +84,7 @@ class WaterHabitat(CausalHabitat):
         taken = min(amount, self.source_ml)
         self.source_ml -= taken
         if not self.source_ml:
-            self.water.discard(WATER_CELL)
+            self.water.discard(self.water_cell)
         return taken
 
     def water_effect(self, index, action, label, obj, amount):
@@ -171,7 +170,7 @@ class WaterHabitat(CausalHabitat):
                     amount = held.water_ml
                     held.change_water(-amount)
                     self.source_ml += amount
-                    self.water.add(WATER_CELL)
+                    self.water.add(self.water_cell)
                     c["returned_ml"] += amount
                     self.water_effect(index, action, "water_returned", held, amount)
                 else:

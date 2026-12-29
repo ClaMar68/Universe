@@ -23,6 +23,7 @@ from .defense_trial import DefenseHabitat, DefenseLearner, DefenseSession
 from .survival_trial import SurvivalHabitat, SurvivalLearner, SurvivalSession
 
 from .adaptation_trial import AdaptationHabitat, AdaptationLearner, AdaptationSession
+from .landscape_trial import LandscapeHabitat, LandscapeLearner
 
 DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 12
@@ -75,7 +76,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
     experiment_counts = [Counter(), Counter()]
     planning_habitat = (RestHabitat if rest_trial else ShelterFoodHabitat) if shelter_food else PlanningHabitat
     if shelter_food and rest_trial and fear_trial and isinstance(bots[0], FearLearner):
-        planning_habitat = AdaptationHabitat if isinstance(bots[0], AdaptationLearner) else SurvivalHabitat if isinstance(bots[0], SurvivalLearner) else DefenseHabitat if isinstance(bots[0], DefenseLearner) else ForesightHabitat if isinstance(bots[0], ForesightLearner) else StateHabitat if isinstance(bots[0], StateLearner) else WaterHabitat if isinstance(bots[0], WaterLearner) else CausalHabitat if isinstance(bots[0], CausalLearner) else CommunityHabitat if isinstance(bots[0], CommunityLearner) else FearHabitat
+        planning_habitat = LandscapeHabitat if isinstance(bots[0], LandscapeLearner) else AdaptationHabitat if isinstance(bots[0], AdaptationLearner) else SurvivalHabitat if isinstance(bots[0], SurvivalLearner) else DefenseHabitat if isinstance(bots[0], DefenseLearner) else ForesightHabitat if isinstance(bots[0], ForesightLearner) else StateHabitat if isinstance(bots[0], StateLearner) else WaterHabitat if isinstance(bots[0], WaterLearner) else CausalHabitat if isinstance(bots[0], CausalLearner) else CommunityHabitat if isinstance(bots[0], CommunityLearner) else FearHabitat
     habitat_type = (planning_habitat if isinstance(bots[0], PlanningLearner) else
                     DiscoveryHabitat if isinstance(bots[0], DiscoveryLearner) else
                     FaunaHabitat if isinstance(bots[0], FaunaLearner) else
@@ -145,6 +146,8 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
             if isinstance(env, SurvivalHabitat):
                 experiment_counts[i].update(env.survival[i].counters)
                 experiment_counts[i].update({k: v for k,v in sessions[i].stats.items() if k.startswith(("caution_", "injury_"))})
+            if isinstance(env, LandscapeHabitat):
+                experiment_counts[i].update(env.landscape_counters[i])
             if isinstance(env, AdaptationHabitat):
                 experiment_counts[i].update({k: v for k,v in env.adaptation[i].counters.items() if k not in env.causal[i].counters})
                 experiment_counts[i].update({k: v for k,v in sessions[i].stats.items() if k.startswith(("reserve_", "protected_", "adaptive_", "learned_protection_"))})
@@ -173,7 +176,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
 
 
 def untrained_reference(gravity=G):
-    return evaluate_pair([AdaptationLearner("reference Adam", 123), AdaptationLearner("reference Eva", 124)], gravity=gravity)
+    return evaluate_pair([LandscapeLearner("reference Adam", 123), LandscapeLearner("reference Eva", 124)], gravity=gravity)
 
 
 class BenchmarkSubject:
@@ -243,7 +246,7 @@ class BenchmarkSubject:
 
 
 class BenchmarkPair:
-    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=18, shelter_food=True):
+    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=19, shelter_food=True):
         learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner, 8: PlanningLearner, 9: PlanningLearner,
                          10: FearLearner if shelter_food else PlanningLearner,
                          11: CommunityLearner if shelter_food else PlanningLearner,
@@ -253,7 +256,8 @@ class BenchmarkPair:
                          15: ForesightLearner if shelter_food else PlanningLearner,
                          16: DefenseLearner if shelter_food else PlanningLearner,
                          17: SurvivalLearner if shelter_food else PlanningLearner,
-                         18: AdaptationLearner if shelter_food else PlanningLearner}[version]
+                         18: AdaptationLearner if shelter_food else PlanningLearner,
+                         19: LandscapeLearner if shelter_food else PlanningLearner}[version]
                         if experimental else Learner)
         habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat, 8: ShelterFoodHabitat if shelter_food else PlanningHabitat,
                          9: RestHabitat if shelter_food else PlanningHabitat,
@@ -265,7 +269,8 @@ class BenchmarkPair:
                          15: ForesightHabitat if shelter_food else PlanningHabitat,
                          16: DefenseHabitat if shelter_food else PlanningHabitat,
                          17: SurvivalHabitat if shelter_food else PlanningHabitat,
-                         18: AdaptationHabitat if shelter_food else PlanningHabitat}[version]
+                         18: AdaptationHabitat if shelter_food else PlanningHabitat,
+                         19: LandscapeHabitat if shelter_food else PlanningHabitat}[version]
                         if experimental else SharedHabitat)
         traits = drives if drives is not None else (None, None)
         self.subjects = [BenchmarkSubject("Adam", 1729, learner_type, traits[0]),
@@ -365,7 +370,8 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v18-adaptation" if isinstance(pair.env, AdaptationHabitat) else
+        "schema": "genesis-life-benchmark-v19-landscape" if isinstance(pair.env, LandscapeHabitat) else
+                  "genesis-life-benchmark-v18-adaptation" if isinstance(pair.env, AdaptationHabitat) else
                   "genesis-life-benchmark-v17-survival" if isinstance(pair.env, SurvivalHabitat) else
                   "genesis-life-benchmark-v16-defense" if isinstance(pair.env, DefenseHabitat) else
                   "genesis-life-benchmark-v15-foresight" if isinstance(pair.env, ForesightHabitat) else
@@ -375,7 +381,8 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
                   "genesis-life-benchmark-v11-community" if isinstance(pair.env, CommunityHabitat) else
                   "genesis-life-benchmark-v10-fear" if isinstance(pair.env, FearHabitat) else
                   "genesis-life-benchmark-v9-rest" if isinstance(pair.env, RestHabitat) else "genesis-life-benchmark-v8-planning",
-        "scenario": "v18-adaptive-refuge-and-reserves" if isinstance(pair.env, AdaptationHabitat) else
+        "scenario": "v19-expanded-landscape" if isinstance(pair.env, LandscapeHabitat) else
+                    "v18-adaptive-refuge-and-reserves" if isinstance(pair.env, AdaptationHabitat) else
                     "v17-survival-and-boulder" if isinstance(pair.env, SurvivalHabitat) else
                     "v16-defense-and-cover" if isinstance(pair.env, DefenseHabitat) else
                     "v15-anticipated-consequences" if isinstance(pair.env, ForesightHabitat) else
@@ -447,6 +454,9 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
     if "survival_trial" in contacts:
         for name, info in zip(("Adam","Eva"),contacts["survival_trial"]["individuals"]):
             print(f"{name} caution {info['caution']:.0%} | injury {info['injury']:.0%} | sprint {info['sprint_distance_m']:.0f} m | {info['counters']}")
+    if "landscape_trial" in contacts:
+        terrain = contacts["landscape_trial"]
+        print(f"Landscape: {terrain['dimensions_m'][0]:g} x {terrain['dimensions_m'][1]:g} m | {len(terrain['trees'])} trees | {len(contacts['survival_trial']['boulders'])} boulders")
     if "adaptation_trial" in contacts:
         for name, info in zip(("Adam","Eva"),contacts["adaptation_trial"]["individuals"]):
             print(f"{name} adaptive protection: {info['counters']} | assessed sites {len(info['assessments'])}")

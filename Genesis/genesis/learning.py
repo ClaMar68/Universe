@@ -24,13 +24,14 @@ def urgency(value):
     return .25*value + .75*value*value
 
 
-@lru_cache(maxsize=SIZE*SIZE*4)
-def local_cells(position, heading):
+@lru_cache(maxsize=4096)
+def local_cells(position, heading, size=SIZE, min_cell=0):
     x, y = position
     hx, hy = DIRECTIONS[heading]
     visible, smell = [], []
-    for cy in range(SIZE):
-        for cx in range(SIZE):
+    radius = int(max(SIGHT_RANGE, SMELL_RANGE))
+    for cy in range(max(min_cell, y-radius), min(min_cell+size, y+radius+1)):
+        for cx in range(max(min_cell, x-radius), min(min_cell+size, x+radius+1)):
             dx, dy = cx-x, cy-y
             distance = hypot(dx, dy)
             if distance == 0 or distance <= SIGHT_RANGE and (dx*hx+dy*hy) >= .5*distance:
@@ -128,10 +129,18 @@ class Body:
 
 class SharedHabitat:
     action_names = ACTIONS
+    size = SIZE
+    min_cell = 0
+
+    def cell_range(self):
+        return range(self.min_cell, self.min_cell+self.size)
+
+    def inside(self, cell):
+        return all(self.min_cell <= v < self.min_cell+self.size for v in cell)
 
     def __init__(self, seed, trial_limit=None, drives=None):
         rng = Random(seed)
-        cells = [(x, y) for y in range(SIZE) for x in range(SIZE)]
+        cells = [(x, y) for y in self.cell_range() for x in self.cell_range()]
         self.food = {cell: 7 for cell in rng.sample(cells, 18)}
         self.initial_food = sum(self.food.values())
         self.water = set(rng.sample(cells, 14))
@@ -154,11 +163,10 @@ class SharedHabitat:
         self.bond_agreements = 0
         self.offspring_agreements = 0
 
-    @staticmethod
-    def neighbor(position, direction):
+    def neighbor(self, position, direction):
         dx, dy = DIRECTIONS[direction]
         x, y = position
-        return (max(0, min(SIZE-1, x+dx)), max(0, min(SIZE-1, y+dy)))
+        return (max(self.min_cell, min(self.min_cell+self.size-1, x+dx)), max(self.min_cell, min(self.min_cell+self.size-1, y+dy)))
 
     @staticmethod
     def bearing(origin, target):
@@ -170,7 +178,7 @@ class SharedHabitat:
         return 2 if dy > 0 else 0
 
     def visible_cells(self, position, heading):
-        return local_cells(position, heading)
+        return local_cells(position, heading, self.size, self.min_cell)
 
     def sense_resources(self, index):
         body = self.bodies[index]

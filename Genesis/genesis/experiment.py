@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from math import hypot, sqrt, isfinite
 from random import Random
 
-from .learning import ACTIONS, SIZE, SharedHabitat, Learner, local_cells
+from .learning import ACTIONS, SharedHabitat, Learner, local_cells
 
 EXPERIMENT_ACTIONS = ACTIONS + (
     "focus_next", "inspect", "take", "drop", "push", "strike", "throw", "climb", "descend",
@@ -62,7 +62,7 @@ class ExperimentHabitat(SharedHabitat):
         rng = Random(seed ^ 0x17AB)
         food_cells = list(self.food)
         self.food = {cell: 7 for cell in food_cells[:12]}
-        cells = [(x, y) for y in range(SIZE) for x in range(SIZE)]
+        cells = [(x, y) for y in self.cell_range() for x in self.cell_range()]
         self.objects = {}
         self.hands = [None, None]
         self.focus = [None, None]

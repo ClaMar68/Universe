@@ -4,9 +4,9 @@ from dataclasses import dataclass, field, replace
 from .causal_trial import CausalHabitat
 from .defense_trial import DefenseHabitat, DefenseLearner, DefensePerception, DefenseSession, VIGILANCE, wall_blocks
 from .experiment import ROCK
-from .fauna import SHELTER, DOOR_IN, DOOR_OUT, WATER_CELL
+from .fauna import SHELTER, DOOR_IN, DOOR_OUT
 from .fear_trial import CAUTION_THRESHOLD, distance
-from .learning import SIZE, TURN_LEFT, TURN_RIGHT, clip, local_cells
+from .learning import TURN_LEFT, TURN_RIGHT, clip, local_cells
 from .planning import neighbor
 from .rest_trial import REST
 
@@ -49,6 +49,7 @@ class SurvivalMemory:
     injury: float = 0.
     walk_credit: float = 0.
     counters: Counter = field(default_factory=Counter)
+    boulder_counters: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -56,13 +57,21 @@ class SurvivalPerception(DefensePerception):
     caution: float
     injury: float
     known_boulder: tuple | None
+    known_boulders: tuple
     micro_path: tuple
     movement_limited: bool
 
 
 class SurvivalHabitat(DefenseHabitat):
+    boulder_targets = ((5,5),)
+
+    def boulder_placement_bounds(self, index):
+        return self.min_cell, self.size
+
     def __init__(self,seed,**kwargs):
         self.boulder = None
+        self.boulders = ()
+        self.boulder_cells = frozenset()
         self.survival = [SurvivalMemory(),SurvivalMemory()]
         self.survival_views = {}
         self.survival_lines = {}
@@ -76,50 +85,64 @@ class SurvivalHabitat(DefenseHabitat):
         super().__init__(seed,**kwargs)
         occupied = (set(self.food)|set(self.water)|set(SHELTER)|{DOOR_OUT}|{obj.cell for obj in self.objects.values()}
                     |{b.position for b in self.bodies}|{a.position for a in self.animals})
-        candidates = [(x,y) for x in range(1,SIZE-1) for y in range(1,SIZE-1)
-                      if (x,y) not in occupied and distance((x,y),WATER_CELL)>1. and distance((x,y),DOOR_OUT)>1.]
-        if not candidates:
-            candidates = [(x,y) for x in range(SIZE) for y in range(SIZE)
-                          if (x,y) not in occupied and distance((x,y),WATER_CELL)>1. and distance((x,y),DOOR_OUT)>1.]
-        if not candidates:
-            raise RuntimeError("No unobstructed cell for the boulder")
-        cell = min(candidates,key=lambda c:(distance(c,(5,5)),c))
-        self.boulder = self.add(ROCK,cell,BOULDER_MASS,.96,portable=False)
+        boulders = []
+        for i,target in enumerate(self.boulder_targets):
+            base, size = self.boulder_placement_bounds(i)
+            candidates = [(x,y) for x in range(base+1,base+size-1) for y in range(base+1,base+size-1)
+                          if (x,y) not in occupied and distance((x,y),self.water_cell)>1. and distance((x,y),DOOR_OUT)>1.]
+            if not candidates:
+                candidates = [(x,y) for x in range(base,base+size) for y in range(base,base+size)
+                              if (x,y) not in occupied and distance((x,y),self.water_cell)>1. and distance((x,y),DOOR_OUT)>1.]
+            if not candidates:
+                raise RuntimeError("No unobstructed cell for the boulder")
+            cell = min(candidates,key=lambda c:(distance(c,target),c))
+            boulders.append(self.add(ROCK,cell,BOULDER_MASS,.96,portable=False))
+            occupied.add(cell)
+        self.boulders = tuple(boulders)
+        self.boulder = self.boulders[0]
+        self.boulder_cells = frozenset(rock.cell for rock in self.boulders)
         self.survival_views.clear()
         self.survival_lines.clear()
         self.geometry_cache.clear()
 
     def neighbor(self,position,direction):
         dest = super().neighbor(position,direction)
-        return position if self.boulder is not None and dest == self.boulder.cell else dest
+        return position if dest in self.boulder_cells else dest
 
     def line_clear(self,origin,destination):
         key = origin,destination
         if key not in self.survival_lines:
             self.survival_lines[key] = (super().line_clear(origin,destination)
-                and (self.boulder is None or not crosses_boulder(origin,destination,self.boulder.cell)))
+                and not any(crosses_boulder(origin,destination,rock.cell) for rock in self.boulders))
         return self.survival_lines[key]
 
     def visible_cells(self,position,heading):
         key = position,heading
         if key not in self.survival_views:
-            visible,smell = local_cells(position,heading)
+            visible,smell = local_cells(position,heading,self.size,self.min_cell)
+            def visible_rock(cell):
+                return (cell in self.boulder_cells
+                        and super(SurvivalHabitat,self).line_clear(position,cell)
+                        and not any(rock.cell != cell and crosses_boulder(position,cell,rock.cell)
+                                    for rock in self.boulders))
             entries = tuple((cell,d) for cell,d in visible
-                            if self.line_clear(position,cell) or (self.boulder is not None
-                                and cell == self.boulder.cell and super(SurvivalHabitat,self).line_clear(position,cell)))
+                            if self.line_clear(position,cell) or visible_rock(cell))
             self.survival_views[key] = entries,smell
         return self.survival_views[key]
 
     def remember_cover(self,index):
         super().remember_cover(index)
         b = self.bodies[index]
-        if self.boulder is None or not b.alive or b.sleeping:
+        if not b.alive or b.sleeping:
             return
-        if self.boulder.cell not in dict(self.visible_cells(b.position,b.heading)[0]):
-            return
+        visible = dict(self.visible_cells(b.position,b.heading)[0])
         memory = self.defense[index]
-        adjacent = [neighbor(self.boulder.cell,direction) for direction in range(4)]
-        edges = {(a,self.boulder.cell) for a in adjacent if all(0<=v<SIZE for v in a)}
+        edges = set()
+        for rock in self.boulders:
+            if rock.cell not in visible:
+                continue
+            adjacent = [neighbor(rock.cell,direction) for direction in range(4)]
+            edges.update((a,rock.cell) for a in adjacent if self.inside(a))
         edges |= {e[::-1] for e in edges}
         new = edges-memory.edges
         if new:
@@ -155,7 +178,8 @@ class SurvivalHabitat(DefenseHabitat):
         v = super().planning_perception(index,state)
         m = self.survival[index]
         rock = self.boulder.cell if self.boulder.id in self.known[index] else None
-        cells = v.cells-{rock} if rock is not None else v.cells
+        rocks = tuple(r.cell for r in self.boulders if r.id in self.known[index])
+        cells = v.cells-set(rocks)
         risks = dict(v.regional_risk)
         dangers = dict(v.dangers)
         if m.last_danger is not None and m.alert>.05:
@@ -165,8 +189,8 @@ class SurvivalHabitat(DefenseHabitat):
                 dangers[cell] = max(dangers.get(cell,0.),r)
         values = vars(v)|{"cells":frozenset(cells),"dangers":tuple(sorted(dangers.items())),
                          "regional_risk":tuple(sorted(risks.items())),
-                         "cover_scores":tuple((cell,s) for cell,s in v.cover_scores if cell != rock)}
-        return SurvivalPerception(**values,caution=m.alert,injury=m.injury,known_boulder=rock,
+                         "cover_scores":tuple((cell,s) for cell,s in v.cover_scores if cell not in rocks)}
+        return SurvivalPerception(**values,caution=m.alert,injury=m.injury,known_boulder=rock,known_boulders=rocks,
                                   micro_path=tuple(self.micro_paths[index]),movement_limited=self.movement_limited[index])
 
     def apply_object_action(self,index,action):
@@ -367,12 +391,25 @@ class SurvivalHabitat(DefenseHabitat):
                 healed=min(rate,m.injury)
                 m.injury-=healed
                 m.counters["recovery_ticks"]+=1
-            if self.boulder is not None and distance(b.position,self.boulder.cell)<=1.5:
-                m.counters["near_boulder_ticks"]+=1
-                if self.lion.alive and distance(b.position,self.lion.position)<=4. and crosses_boulder(self.lion.position,b.position,self.boulder.cell):
-                    m.counters["boulder_occluded_lion_ticks"]+=1
+            near_any, occluded_any, hiding_any = False, False, False
+            for rock in self.boulders:
+                if distance(b.position,rock.cell)>1.5:
+                    continue
+                counters = m.boulder_counters.setdefault(rock.id, Counter())
+                counters["near_ticks"] += 1
+                near_any = True
+                if self.lion.alive and distance(b.position,self.lion.position)<=4. and crosses_boulder(self.lion.position,b.position,rock.cell):
+                    counters["occluded_lion_ticks"] += 1
+                    occluded_any = True
                     if self.postures[i] == "hide":
-                        m.counters["boulder_hiding_ticks"]+=1
+                        counters["hiding_ticks"] += 1
+                        hiding_any = True
+            if near_any:
+                m.counters["near_boulder_ticks"] += 1
+            if occluded_any:
+                m.counters["boulder_occluded_lion_ticks"] += 1
+            if hiding_any:
+                m.counters["boulder_hiding_ticks"] += 1
         return result
 
     def survival_stats(self,index):
@@ -381,7 +418,8 @@ class SurvivalHabitat(DefenseHabitat):
                 "last_danger_cell":list(m.last_danger) if m.last_danger is not None else None,
                 "last_danger_tick":m.last_danger_tick,"counters":dict(m.counters),
                 "sprint_distance_m":m.counters["sprint_steps"]*CELL_METRES,
-                "last_micro_path":[list(p) for p in self.micro_paths[index]]}
+                "last_micro_path":[list(p) for p in self.micro_paths[index]],
+                "boulder_usage":[{"id":r.id,"cell":list(r.cell),"counters":dict(m.boulder_counters.get(r.id,{}))} for r in self.boulders]}
 
     def contact_summary(self):
         data=super().contact_summary()
@@ -392,6 +430,8 @@ class SurvivalHabitat(DefenseHabitat):
             "substeps":self.encounter_substeps,"lion_burst_cells":self.lion_burst_cells,"cat_burst_cells":self.cat_burst_cells,
             "max_sprint_m_s":HUMAN_SPEED,"max_lion_burst_m_s":LION_SPEED,"caution_retention_per_tick":CAUTION_DECAY,
             "individuals":[self.survival_stats(i) for i in range(2)]}
+        data["survival_trial"]["boulders"] = [{"id":r.id,"cell":list(r.cell),"height_m":BOULDER_HEIGHT,
+                "footprint_m":[CELL_METRES,CELL_METRES],"mass_kg":BOULDER_MASS} for r in self.boulders]
         return data
 
 
@@ -404,6 +444,7 @@ class SurvivalSession(DefenseSession):
     def perceive(self,view):
         super().perceive(view)
         if isinstance(view,SurvivalPerception):
+            self.cells.difference_update(view.known_boulders)
             if view.known_boulder is not None:
                 self.cells.discard(view.known_boulder)
             self.checked = {edge:until for edge,until in self.checked.items() if until>=view.tick}

@@ -25,11 +25,17 @@ def clear_line(origin, destination):
     bx, by = destination
     dx, dy = bx-ax, by-ay
     if dx:
+        t = (-.5-ax)/dx
+        if 0 < t < 1 and -.5 <= ay+t*dy <= 1.5:
+            return False
         t = (1.5-ax)/dx
         y = ay+t*dy
         if 0 < t < 1 and -.5 <= y <= 1.5 and not .8 <= y <= 1.2:
             return False
     if dy:
+        t = (-.5-ay)/dy
+        if 0 < t < 1 and -.5 <= ax+t*dx <= 1.5:
+            return False
         t = (1.5-ay)/dy
         x = ax+t*dx
         if 0 < t < 1 and -.5 <= x <= 1.5:
@@ -37,9 +43,9 @@ def clear_line(origin, destination):
     return True
 
 
-@lru_cache(maxsize=SIZE*SIZE*4)
-def fauna_visible_cells(position, heading):
-    visible, smell = local_cells(position, heading)
+@lru_cache(maxsize=4096)
+def fauna_visible_cells(position, heading, size=SIZE, min_cell=0):
+    visible, smell = local_cells(position, heading, size, min_cell)
     return tuple(entry for entry in visible if clear_line(position, entry[0])), smell
 
 
@@ -78,12 +84,17 @@ class Animal:
 
 class FaunaHabitat(ExperimentHabitat):
     action_names = FAUNA_ACTIONS
+    water_cell = WATER_CELL
+    tree_count = 4
+
+    def placement_range(self):
+        return self.cell_range()
 
     def __init__(self, seed, trial_limit=None, drives=None, gravity=G):
         super().__init__(seed, trial_limit=trial_limit, drives=drives, gravity=gravity)
         rng = Random(seed ^ 0x4F6A)
         self.animal_rng = Random(seed ^ 0xC481)
-        self.water = {WATER_CELL}
+        self.water = {self.water_cell}
         self.shelter = SHELTER
         self.shelter_known = [False, False]
         self.fauna_cues = [(4, 4, 4, 4, 4, 4, 0, 0)]*2
@@ -91,14 +102,14 @@ class FaunaHabitat(ExperimentHabitat):
         self.animal_rations_eaten = 0
         self.objects.clear()
         self._next_id = 1
-        cells = [(x, y) for y in range(SIZE) for x in range(SIZE)
-                 if (x, y) not in SHELTER and (x, y) != WATER_CELL]
+        cells = [(x, y) for y in self.placement_range() for x in self.placement_range()
+                 if (x, y) not in SHELTER and (x, y) != self.water_cell]
         self.food = {cell: 4 for cell in rng.sample(cells, 6)}
         for cell in rng.sample(cells, 5):
             for _ in range(2):
                 self.add(NUT, cell, .055, .65, fracture_energy=rng.uniform(3.2, 4.8),
                          portions=1, sealed=True)
-        for cell in rng.sample(cells, 4):
+        for cell in rng.sample(cells, self.tree_count):
             trunk = self.add(TREE, cell, 35., .60, portable=False, climbable=True)
             self.add(FRUIT, cell, .35, .15, portions=2, height=TREE_HEIGHT,
                      parent=trunk.id, attachment_energy=1.2)
@@ -109,10 +120,10 @@ class FaunaHabitat(ExperimentHabitat):
         for cell in rng.sample(cells, 12):
             self.add(STICK, cell, rng.uniform(.17, .30), .45, fracture_energy=2.7)
         self.initial_food = self.food_remaining()
-        approach = [(WATER_CELL[0]+dx, WATER_CELL[1]+dy) for dx, dy in DIRECTIONS]
+        approach = [(self.water_cell[0]+dx, self.water_cell[1]+dy) for dx, dy in DIRECTIONS]
         for body, position in zip(self.bodies, rng.sample(approach, 2)):
             body.position = position
-            body.heading = self.bearing(position, WATER_CELL)
+            body.heading = self.bearing(position, self.water_cell)
         first = self.bodies[0].position
         lion_cell = max(cells, key=lambda cell: min(hypot(cell[0]-b.position[0], cell[1]-b.position[1])
                                                     for b in self.bodies))
@@ -125,9 +136,8 @@ class FaunaHabitat(ExperimentHabitat):
     def depleted(obj):
         return obj.kind in (NUT, FRUIT, MEAT) and obj.portions == 0
 
-    @staticmethod
-    def neighbor(position, direction):
-        destination = ExperimentHabitat.neighbor(position, direction)
+    def neighbor(self, position, direction):
+        destination = super().neighbor(position, direction)
         if (position in SHELTER) != (destination in SHELTER):
             if (position, destination) not in ((DOOR_IN, DOOR_OUT), (DOOR_OUT, DOOR_IN)):
                 return position
@@ -138,7 +148,7 @@ class FaunaHabitat(ExperimentHabitat):
         return clear_line(origin, destination)
 
     def visible_cells(self, position, heading):
-        return fauna_visible_cells(position, heading)
+        return fauna_visible_cells(position, heading, self.size, self.min_cell)
 
     def contact(self, index):
         seen, distance, heard = super().contact(index)
@@ -151,7 +161,7 @@ class FaunaHabitat(ExperimentHabitat):
         return hypot(a[0]-b[0], a[1]-b[1])
 
     def can_drink(self, index):
-        return self.elevation[index] == 0. and self.distance(self.bodies[index].position, WATER_CELL) <= 1.
+        return self.elevation[index] == 0. and self.distance(self.bodies[index].position, self.water_cell) <= 1.
 
     def animal_cue(self, index, animal, visible):
         body = self.bodies[index]
@@ -339,7 +349,7 @@ class FaunaHabitat(ExperimentHabitat):
         animal.hunger += .00075 if animal.species == "cat" else .0011
         animal.thirst += .0017
         animal.fatigue += .0014
-        if self.distance(animal.position, WATER_CELL) <= 5. and self.line_clear(animal.position, WATER_CELL):
+        if self.distance(animal.position, self.water_cell) <= 5. and self.line_clear(animal.position, self.water_cell):
             animal.memory_water = True
         meat = self.find_meat(animal) if animal.hunger >= .26 else None
         threat = animal.species == "cat" and self.cat_perceives_threat(animal)
@@ -361,14 +371,14 @@ class FaunaHabitat(ExperimentHabitat):
                     self.move_animal(animal, cell)
         elif animal.thirst >= .55 and animal.memory_water:
             animal.behavior = "seeking_water"
-            if self.distance(animal.position, WATER_CELL) <= 1.:
+            if self.distance(animal.position, self.water_cell) <= 1.:
                 relief = self.drink_animal(animal)
                 if relief:
                     animal.thirst = clip(animal.thirst-relief)
                     animal.counters["water_drunk"] += 1
                     animal.behavior = "drinking"
             else:
-                self.move_animal(animal, WATER_CELL)
+                self.move_animal(animal, self.water_cell)
         elif animal.fatigue >= .68:
             animal.behavior = "resting"
             animal.fatigue = clip(animal.fatigue-.026)
