@@ -247,6 +247,9 @@ class SurvivalHabitat(DefenseHabitat):
             return neighbor(b.position,direction) if direction<4 else b.position
         return None
 
+    def can_enter_sprint_cell(self,index,cell):
+        return True
+
     def sprint_step(self,index,threat,phase):
         b = self.bodies[index]
         m = self.survival[index]
@@ -268,6 +271,8 @@ class SurvivalHabitat(DefenseHabitat):
             m.counters["sprint_blocked"] += 1
             return False
         _,direction,cell = max(best)
+        if not self.can_enter_sprint_cell(index,cell):
+            return False
         if not self.micro_paths[index]:
             self.micro_paths[index].append(origin)
             m.counters["sprint_bursts"] += 1
@@ -378,6 +383,10 @@ class SurvivalHabitat(DefenseHabitat):
             if reached:
                 break
 
+    def injury_recovery(self,index):
+        b = self.bodies[index]
+        return .0006 if b.sleeping or b.resting_on else .00015
+
     def step(self,actions):
         self.micro_paths = [[],[]]
         self.movement_limited = [False,False]
@@ -390,10 +399,11 @@ class SurvivalHabitat(DefenseHabitat):
             if m.alert>=CAUTION_THRESHOLD:
                 m.counters["cautious_ticks"]+=1
             if m.injury>0. and max(b.hunger,b.thirst)<.65 and not self.micro_paths[i]:
-                rate = .0006 if b.sleeping or b.resting_on else .00015
+                rate = self.injury_recovery(i)
                 healed=min(rate,m.injury)
                 m.injury-=healed
-                m.counters["recovery_ticks"]+=1
+                if healed:
+                    m.counters["recovery_ticks"]+=1
             near_any, occluded_any, hiding_any = False, False, False
             for rock in self.boulders:
                 if distance(b.position,rock.cell)>1.5:

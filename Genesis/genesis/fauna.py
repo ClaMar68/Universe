@@ -259,6 +259,9 @@ class FaunaHabitat(ExperimentHabitat):
             if cell != position and not (animal.species == "lion" and cell in SHELTER):
                 yield direction, cell
 
+    def can_enter_animal_cell(self, animal, cell):
+        return True
+
     def move_animal(self, animal, target):
         if target == animal.position:
             return
@@ -270,6 +273,8 @@ class FaunaHabitat(ExperimentHabitat):
             pos, first = queue.popleft()
             if pos == target and first is not None:
                 direction, cell = first
+                if not self.can_enter_animal_cell(animal, cell):
+                    return
                 previous = animal.position
                 animal.position, animal.heading = cell, direction
                 animal.fatigue += .0015

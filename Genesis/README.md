@@ -138,6 +138,30 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### V25 – Gegenwehr, körperliche Erholung und reaktionsfähiger Beobachter
+
+Adam und Eva bleiben zwei unabhängig lernende Individuen in einer gemeinsamen 60 × 60 m großen Umgebung. Die Weltgeometrie, Ressourcen, Sieben-Tage-Regeneration und zentralen Bedürfnisse bleiben erhalten. V24 ist weiter über `BenchmarkPair(version=24)` verfügbar.
+
+- Natürliche Erholung nach Verletzungen: 2 Prozentpunkte Gesundheit und Verletzungsabbau pro simulierter Stunde im Wachzustand, 5 Prozentpunkte im Schlaf (ein Tick entspricht fünf Minuten). Die Werte sind bewusst beschleunigte Versuchsparameter, keine realistischen medizinischen Heilungszeiten. Erholung findet nicht während eines Angriffs, direkter Gegenwehr oder eines Sprints statt und setzt Hunger und Durst unter 65 % voraus. Gesundheit bleibt bei maximal 100 %, Verletzungen sinken nicht unter null; Tote werden nicht wiederbelebt. Die Summen `health_recovered` und `injury_recovered` erfassen die kumulierte Erholung und können durch wiederholte Verletzung und Erholung mehr als 100 % betragen.
+- Die bisherige Flucht bleibt erhalten. Bei tatsächlich wahrgenommener unmittelbarer Gefahr können die Agenten freiwillig ihre Abwehrhaltung wählen; sie vergleichen eigene Erfahrungen mit Flucht und Gegenwehr. Ohne tatsächlichen Kontakt gibt es keinen erfolgreichen Gegenangriff. Energie, Verletzung, Eigenschaften eines gehaltenen Gegenstands und die gleichzeitige Abwehr eines erreichbaren zweiten Individuums beeinflussen das Ergebnis. Die Gegenwehr kann scheitern, das Tier kann Schaden erleiden und zurückweichen. Es gibt keinen garantierten Sieg, keine vorgegebene Waffenherstellung und keine versteckten Kenntnisse über die Position des Tieres.
+- Mehrere frei auf dem Boden liegende, tragbare nicht essbare Gegenstände können die Fortbewegung von Mensch und Tier modellhaft verzögern. Nur tatsächlich sichtbare Bewegungshemmnisse werden als beobachtete Erfahrung erfasst. Nach Beobachtung eines Hemmnisses kann ein Individuum selbst eine weitere Ablage an diesem Ort ausprobieren. Dies ist eine Grundlage für das Entdecken von Hindernissen, noch keine vollständige Simulation von Fallenbau. Es sind keine Fangrezepte hinterlegt. Wahrscheinlichkeiten, Bewegungswiderstand und die Abwehrwirkung sind Modellannahmen und nicht zoologisch kalibriert.
+- Die umfangreiche unabhängige Referenzauswertung beim Start und die Auswertung vor Freigabe von F laufen in einem Hintergrund-Thread. Das Panda3D-Fenster und die Kamerasteuerung bleiben im Hauptthread. Während der Auswertung steht die gemeinsame Welt still; das Modell wird nicht parallel verändert. Nach Fertigstellung setzt sich der gleiche Versuch fort. Beim Schließen wird eine ausstehende Berechnung kooperativ abgebrochen, bevor die letzte Beobachtung gespeichert wird. `graphics.max_simulation_tick_ms` erfasst die längste Dauer eines gemessenen Simulationsschritts (ohne dessen Rendering). Ein Test auf realer Windows-Hardware bleibt erforderlich.
+- In `observation.json` und `report.json` stehen die tatsächlichen Abwehrversuche und Erfolge, erholte Gesundheit und Verletzung, beobachtete Hindernisse sowie individuelle Taktikerfahrungen. Die Referenzauswertung verändert die persistenten Lernmodelle nicht.
+
+Vergleich mit den drei zuletzt übermittelten V24-Beobachtungsdateien bei denselben Master-Seeds, ohne 3D-Ausgabe (ein Tag = 288 Ticks):
+
+| Master-Seed | V24 Adam / Eva (Ticks) | V25 Adam / Eva (Ticks) |
+|---|---:|---:|
+| 955535527323156405 | 1322 / 2378 | 1311 / 2886 |
+| 5072458263849297 | 1231 / 969 | 2126 / 1281 |
+| 4522963487916878927 | 2114 / 2772 | 1630 / 2506 |
+
+In V25 starben alle sechs Individuen; es gab keine Hunger- oder Durstschäden mehr, die Nahrungs- und Wasserbilanzen waren in allen drei Läufen erhalten. Der längste Lauf einer Person betrug 2886 Ticks bzw. 10,02 Tage. Nur ein tatsächlicher Gegenangriff (mit Gegenstand) wurde versucht, er scheiterte. Vier Löwenbewegungen wurden durch Bodenhindernisse verzögert; ein gezielt gebautes Hindernis wurde in diesen Läufen nicht nachgewiesen. Die Testläufe zeigen keine gesicherte Verbesserung der allgemeinen Überlebenswahrscheinlichkeit.
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --life-test --output output-v25
+```
+
 ### V24 – Bedürfnisbezogene Suche statt Wiederholung bekannter Handlungen
 
 Die beiden V23-Beobachtungsberichte vom 29.12.2026 zeigen ein konkretes Entscheidungsproblem: Im Lauf mit Master-Seed 17042989133323433218 aßen beide Menschen keine einzige Portion, obwohl sie bereits mehrere Nahrungsorte wahrgenommen hatten. Beide unternahmen jeweils nur vier Essversuche, dagegen 96 bzw. 93 Trinkversuche. Die alte Auswahl konnte eine bereits bekannte Handlung für ein weniger akutes Bedürfnis gegenüber der unerlernten Lösung eines dringenden anderen Bedürfnisses bevorzugen.

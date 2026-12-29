@@ -2,6 +2,8 @@ import os
 import sys
 import tempfile
 import unittest
+import time
+from unittest.mock import patch
 from importlib.util import find_spec
 
 
@@ -10,17 +12,22 @@ from importlib.util import find_spec
 class LifeViewerTests(unittest.TestCase):
     def test_graphical_benchmark(self):
         from panda3d.core import PNMImage, loadPrcFileData
+        from genesis import life_benchmark
         from genesis.life_benchmark import memory_bytes
         from genesis.life_seeds import LifeSeeds
         from genesis.life_viewer import LifeViewer
         loadPrcFileData("", "load-display p3headlessgl\nwindow-type offscreen\naudio-library-name null")
-        with tempfile.TemporaryDirectory() as output:
+        evaluate = life_benchmark.evaluate_pair
+        def quick(bots, **kwargs):
+            return evaluate(bots, episodes=1, **kwargs)
+        with tempfile.TemporaryDirectory() as output, patch.object(life_benchmark, 'evaluate_pair', quick):
             viewer = LifeViewer(output, memory_bytes(), decisions=75, tick_interval=0., seeds=LifeSeeds.fixed())
             try:
-                for _ in range(120):
+                deadline = time.monotonic()+120
+                while not viewer.done and time.monotonic() < deadline:
                     viewer.taskMgr.step()
-                    if viewer.done:
-                        break
+                    if viewer.baseline is None or viewer.report_future is not None:
+                        time.sleep(.005)
                 self.assertTrue(viewer.done)
                 self.assertEqual(viewer.report["mode"], "3d")
                 self.assertEqual(viewer.report["graphics"]["frames"], 75)

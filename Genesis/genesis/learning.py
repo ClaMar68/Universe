@@ -334,7 +334,7 @@ class SharedHabitat:
             }
             body.cumulative_damage.update(damage_by_need)
             damage = sum(damage_by_need.values())
-            recovery = .0006 if max(body.hunger, body.thirst, body.fatigue) < .6 else 0.
+            recovery = self.health_recovery(i)
             body.health = clip(body.health - damage + recovery)
             body.ticks += 1
             if not body.alive:
@@ -399,6 +399,10 @@ class SharedHabitat:
 
     def metabolic_rates(self, index):
         return .0012, .0022, .004
+
+    def health_recovery(self, index):
+        body = self.bodies[index]
+        return .0006 if max(body.hunger, body.thirst, body.fatigue) < .6 else 0.
 
     def rest_recovery(self, index):
         return .024

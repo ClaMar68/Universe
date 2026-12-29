@@ -16,6 +16,7 @@ from .humans import HumanMesh
 from .fauna import MEAT, SHELTER
 from .water_trial import VESSEL, Vessel
 from .anticipation_trial import injury_band
+from .background_jobs import BackgroundJobs
 from .life_seeds import select_life_seeds, create_run_directory
 from .life_benchmark import (
     BenchmarkPair, DECISIONS_PER_BOT, untrained_reference, finish_benchmark,
@@ -509,7 +510,7 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v24 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v25 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -532,10 +533,11 @@ class LifeViewer(ShowBase):
         self.overview_camera()
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V24 | evaluating independent reference layouts...", flush=True)
-        self.baseline = untrained_reference(gravity)
+        self.baseline = None
+        self.report_future = None
+        self.max_simulation_tick_ms = 0.
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V24 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V25 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -585,7 +587,10 @@ class LifeViewer(ShowBase):
         self.accept("arrow_left", self.rotate, [-.25])
         self.accept("arrow_right", self.rotate, [.25])
         self.taskMgr.add(self.update, "life-benchmark", sort=0)
-        self.refresh("Warm-up / shared habitat and human meshes")
+        self.jobs = BackgroundJobs()
+        self.baseline_future = self.jobs.submit(untrained_reference, gravity)
+        print("Genesis V25 | evaluating reference layouts in background...", flush=True)
+        self.refresh("Reference evaluation | world waiting")
 
     def refresh(self, status):
         env = self.pair.env
@@ -625,6 +630,7 @@ class LifeViewer(ShowBase):
                 if obj is None:
                     return "-"
                 return KINDS[obj.kind]+(f" {obj.water_ml}ml" if isinstance(obj, Vessel) else "")+(" / broken" if obj.fractured else " / sealed" if obj.sealed else " / high" if obj.height > 1.5 and obj.holder is None else "")
+            response = env.response_counters[i]
             effects = env.experiments[i]
             fear = env.fear_stats(i)
             community = env.community[i]
@@ -664,6 +670,7 @@ class LifeViewer(ShowBase):
                          f"Defense {env.postures[i]} | caution {env.survival[i].alert:.0%} | injury {env.survival[i].injury:.0%} | sprint {env.survival[i].counters['sprint_steps']*CELL:.0f} m\n"
                          f"Reserve food/water {plan.stats['reserve_food_deposits']}/{plan.stats['reserve_water_deposits_ml']} ml | Plan ({plan.last_decision_mode}): {goal_text}\n"
                          f"Learned risk regions {len(plan.encounters)} | time patterns {recurring} | walk estimate {walk} ({attempts} samples)\n"
+                         f"Counter {response['counter_successes']}/{response['counter_attempts']} | recovery HP {response['health_recovered']:.0%} / injury {response['injury_recovered']:.0%}\n"
                          f"Chain plans {plan.stats['sequence_multistep_plans']} | outcomes {plan.stats['sequence_successful_outcomes']} | cycles {plan.stats['sequence_reversible_cycles']} | need trials {plan.stats['need_probe_attempts']} / {plan.stats['need_probe_relief']} relief")
         labels = []
         for event in list(env.events)[-3:]:
@@ -679,7 +686,7 @@ class LifeViewer(ShowBase):
     def toggle_live(self):
         if self.pair.env.finished:
             return
-        if not self.done and self.start is not None and self.live:
+        if not self.done and self.report_future is None and self.start is not None and self.live:
             now = time.perf_counter()
             self.frames.append(max(1e-9, now-self.last))
             self.finish(now, reason="paused_by_observer")
@@ -687,7 +694,9 @@ class LifeViewer(ShowBase):
         else:
             self.live = not self.live
         self.next_tick = None
-        self.refresh("Observation paused" if not self.live else "Live observation | no reset")
+        self.refresh("Reference evaluation | world waiting" if self.baseline is None else
+                     "Report evaluation | world paused" if self.report_future is not None else
+                     "Observation paused" if not self.live else "Live observation | no reset")
 
     def change_speed(self):
         if not self.done:
@@ -734,6 +743,8 @@ class LifeViewer(ShowBase):
         self.camera.lookAt(x, y, z+height)
 
     def finish(self, now, reason="measurement_complete"):
+        if self.report_future is not None or self.done:
+            return
         cpu = time.process_time()-self.cpu_start
         rss_after, peak_after = memory_bytes()
         graphics = frame_statistics(self.frames)
@@ -746,17 +757,33 @@ class LifeViewer(ShowBase):
                         measurement_end_reason=reason, sync_video_requested=False,
                         human_triangles=[p.mesh.triangle_count for p in self.arena.people],
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
-                        cached_pose_meshes_per_person=10)
-        self.report = finish_benchmark(
+                        cached_pose_meshes_per_person=10,
+                        max_simulation_tick_ms=self.max_simulation_tick_ms)
+        self.report_future = self.jobs.submit(finish_benchmark,
             self.output, self.pair, self.decisions, self.baseline,
             now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
             peak_after, graphics)
-        self.done = True
-        self.refresh(f"Measured {graphics['mean_fps']:.1f} FPS | RAM {mib(rss_after)} | world continues")
-        self.help.setText("Results saved | F speed | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc")
+        self.refresh("Report evaluation | world paused")
 
     def update(self, task):
         now = time.perf_counter()
+        if self.baseline is None:
+            if not self.baseline_future.done():
+                self.update_camera()
+                return task.cont
+            self.baseline = self.baseline_future.result()
+            self.refresh("Warm-up / shared habitat and human meshes")
+        if self.report_future is not None:
+            if not self.report_future.done():
+                self.update_camera()
+                return task.cont
+            self.report = self.report_future.result()
+            self.report_future = None
+            self.done = True
+            self.refresh("Results saved | world preserved")
+            self.help.setText("Results saved | F speed | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc")
+            self.next_tick = None
+            return task.cont
         if self.warmup > 0:
             self.warmup -= 1
             return task.cont
@@ -781,8 +808,10 @@ class LifeViewer(ShowBase):
             self.refresh("Both individuals died - world preserved; no automatic restart")
         else:
             if self.next_tick is None or now >= self.next_tick:
+                tick_started = time.perf_counter()
                 if self.pair.tick():
                     self.steps += 1
+                self.max_simulation_tick_ms = max(self.max_simulation_tick_ms, (time.perf_counter()-tick_started)*1000.)
                 self.next_tick = now+self.tick_interval
                 if self.done:
                     self.refresh("Live observation | no reset")
@@ -795,11 +824,22 @@ class LifeViewer(ShowBase):
         return task.cont
 
 
+    def close_background(self):
+        if getattr(self, "jobs", None) is not None:
+            self.jobs.close()
+            self.jobs = None
+
+    def destroy(self):
+        self.close_background()
+        super().destroy()
+
+
 def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
     viewer = LifeViewer(output, memory_before, gravity=gravity, seeds=seeds)
     try:
         viewer.run()
     finally:
+        viewer.close_background()
         viewer.output.mkdir(parents=True, exist_ok=True)
         observation = live_observation(viewer.pair, viewer.output.name)
         (viewer.output/"observation.json").write_text(json.dumps(observation, indent=2), encoding="utf-8")
