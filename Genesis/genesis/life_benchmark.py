@@ -185,8 +185,8 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
     } for i in range(2)]
 
 
-def untrained_reference(gravity=G, cancel_event=None):
-    return evaluate_pair([ResponseLearner("reference Adam", 123), ResponseLearner("reference Eva", 124)], gravity=gravity, cancel_event=cancel_event)
+def untrained_reference(gravity=G, cancel_event=None, episodes=None):
+    return evaluate_pair([ResponseLearner("reference Adam", 123), ResponseLearner("reference Eva", 124)], gravity=gravity, cancel_event=cancel_event, **({"episodes":episodes} if episodes is not None else {}))
 
 
 class BenchmarkSubject:
@@ -397,14 +397,15 @@ def live_observation(pair, run_id):
 
 def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
                      rss_before, peak_before, rss_start, rss_after, peak_after,
-                     graphics=None, cancel_event=None):
+                     graphics=None, cancel_event=None, episodes=None):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     stats = []
     evaluation = evaluate_pair([subject.bot for subject in pair.subjects], gravity=getattr(pair.env, "gravity", G),
                                shelter_food=isinstance(pair.env, ShelterFoodHabitat),
                                rest_trial=isinstance(pair.env, RestHabitat),
-                               fear_trial=isinstance(pair.env, FearHabitat), **({"cancel_event":cancel_event} if cancel_event is not None else {}))
+                               fear_trial=isinstance(pair.env, FearHabitat), **({"cancel_event":cancel_event} if cancel_event is not None else {}),
+                               **({"episodes":episodes} if episodes is not None else {}))
     if cancel_event is not None and cancel_event.is_set():
         raise InterruptedError("Benchmark report cancelled")
     for i, subject in enumerate(pair.subjects):
@@ -480,7 +481,9 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         "untrained_evaluation": baseline,
         "bots": stats,
     }
-    (output/"report.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    temporary_report = output/"report.json.tmp"
+    temporary_report.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    temporary_report.replace(output/"report.json")
     print(f"\nGenesis | Adam & Eva | independent feature Q-learning | {report['scenario']}")
     print(f"Training: {report['actual_total_decisions']:,} decisions / {pair.ticks:,} shared ticks in {elapsed:.3f} s | "
           f"CPU {cpu:.3f} s | {report['training_cpu_percent_one_core']:.1f}% of one core")
@@ -493,7 +496,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
           f"end: {mib(rss_after)} | peak through training: {mib(peak_after)}")
     if rss_start is not None and rss_after is not None:
         print(f"Process resident RAM change during training: {(rss_after-rss_start)/1048576:+.2f} MiB")
-    print(f"Untrained shared reference: Adam {baseline[0]['survived']}/{EVAL_EPISODES}, Eva {baseline[1]['survived']}/{EVAL_EPISODES} trials completed alive")
+    print(f"Untrained shared reference: Adam {baseline[0]['survived']}/{baseline[0]['episodes']}, Eva {baseline[1]['survived']}/{baseline[1]['episodes']} trials completed alive")
     print(f"Shared world main-thread CPU: {pair.world_cpu_seconds:.3f} s")
     contacts = report["contacts"]
     print(f"Food: {contacts['initial_food']} -> {contacts['remaining_food']} portions | "
@@ -582,9 +585,18 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
                   f"goals with relief {planning.get('goals_with_relief', 0)} | probes {planning.get('probe_attempts', 0)} | "
                   f"replans {planning.get('replans', 0)}")
         print(f"  Frozen-model held-out trials (separate local memory): mean {ev['mean_steps_alive']:.1f}/{TRIAL_STEPS} steps alive | "
-              f"{ev['survived']}/{EVAL_EPISODES} completed alive | final health {ev['mean_final_health']:.3f}")
+              f"{ev['survived']}/{ev['episodes']} completed alive | final health {ev['mean_final_health']:.3f}")
     print(f"Results: {output.resolve()}")
     return report
+
+
+def finish_graphical_report(output, pair, decisions, elapsed, cpu,
+                            rss_before, peak_before, rss_start, rss_after, peak_after,
+                            graphics, episodes=None):
+    baseline = untrained_reference(getattr(pair.env,"gravity",G),episodes=episodes)
+    return finish_benchmark(output,pair,decisions,baseline,elapsed,cpu,
+                            rss_before,peak_before,rss_start,rss_after,peak_after,
+                            graphics,episodes=episodes)
 
 
 def run_benchmark(output, decisions=DECISIONS_PER_BOT, *, progress=True, gravity=G, seeds=None):

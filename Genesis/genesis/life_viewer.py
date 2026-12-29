@@ -1,5 +1,7 @@
 from math import cos, sin, pi, radians, hypot
 import json
+from copy import deepcopy
+import traceback
 import time
 
 from direct.showbase.ShowBase import ShowBase
@@ -7,7 +9,7 @@ from direct.gui.OnscreenText import OnscreenText
 from panda3d.core import (
     AmbientLight, CardMaker, DirectionalLight, Geom, GeomNode,
     GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter,
-    LineSegs, TextNode, loadPrcFileData,
+    LineSegs, NodePath, TextNode, loadPrcFileData,
 )
 from .learning import METABOLIC_MINUTES_PER_TICK, DIRECTIONS
 from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, BED, CHAIR, G, LOOSE_FOOD
@@ -16,11 +18,11 @@ from .humans import HumanMesh
 from .fauna import MEAT, SHELTER
 from .water_trial import VESSEL, Vessel
 from .anticipation_trial import injury_band
-from .background_jobs import BackgroundJobs
+from .background_jobs import ReportWorker
 from .life_seeds import select_life_seeds, create_run_directory
 from .life_benchmark import (
-    BenchmarkPair, DECISIONS_PER_BOT, untrained_reference, finish_benchmark,
-    frame_statistics, memory_bytes, mib, live_observation,
+    BenchmarkPair, DECISIONS_PER_BOT, finish_graphical_report,
+    frame_statistics, memory_bytes, live_observation,
 )
 
 CELL = 2.
@@ -236,10 +238,10 @@ class PersonVisual:
 
 
 class Arena:
-    def __init__(self, viewer, pair):
-        self.viewer = viewer
+    def __init__(self, pair, sphere, cube):
         self.pair = pair
-        self.root = viewer.render.attachNewNode("shared-habitat")
+        self.sphere, self.cube = sphere, cube
+        self.root = NodePath("shared-habitat")
         size = pair.env.size
         origin = pair.env.min_cell
         low, high = (origin-.5)*CELL, (origin+size-.5)*CELL
@@ -284,11 +286,12 @@ class Arena:
         self.animal_nodes = {animal.species: self.make_animal(animal.species)
                              for animal in pair.env.animals}
         self.previous_env = None
+        self.previous_tick = None
         self.update(time.perf_counter())
 
     def ball(self, parent, pos, scale, color):
         node = parent.attachNewNode("resource")
-        node.attachNewNode(self.viewer.sphere)
+        node.attachNewNode(self.sphere)
         node.setPos(*pos)
         node.setScale(*scale)
         node.setColor(*color)
@@ -297,7 +300,7 @@ class Arena:
 
     def box(self, parent, pos, scale, color):
         node = parent.attachNewNode("furniture-part")
-        node.attachNewNode(self.viewer.cube)
+        node.attachNewNode(self.cube)
         node.setPos(*pos)
         node.setScale(*scale)
         node.setColor(*color)
@@ -476,32 +479,34 @@ class Arena:
             elif obj.kind == STICK:
                 root.setScale(.65 if obj.fractured else 1., 1., 1.)
 
-    def update(self, now, animate=False):
+    def update(self, now, animate=False, tick_interval=TICK_INTERVAL):
         env = self.pair.env
         changed = env is not self.previous_env
-        if self.pond_node is not None:
-            self.pond_node.show() if env.source_ml else self.pond_node.hide()
-        for cell, node in self.water.items():
-            node.show() if cell in env.water else node.hide()
-        if changed:
+        world_changed = changed or env.ticks != self.previous_tick
+        if world_changed:
+            if self.pond_node is not None:
+                self.pond_node.show() if env.source_ml else self.pond_node.hide()
+            for cell, node in self.water.items():
+                node.show() if cell in env.water else node.hide()
             self.previous_env = env
-        for cell, stock in env.food.items():
-            if stock and cell not in self.food:
-                x,y = cell
-                self.food[cell] = self.ball(self.root, (x*CELL-.42, y*CELL, .24),
-                                            (.42, .42, .24), (.37, .72, .24, 1))
-        for cell, node in self.food.items():
-            stock = env.food.get(cell, 0)
-            if stock:
-                scale = .42*(stock/7)**.35
-                node.setScale(scale, scale, .24*(stock/7)**.35)
-                node.show()
-            else:
-                node.hide()
+            self.previous_tick = env.ticks
+            for cell, stock in env.food.items():
+                if stock and cell not in self.food:
+                    x,y = cell
+                    self.food[cell] = self.ball(self.root, (x*CELL-.42, y*CELL, .24),
+                                                (.42, .42, .24), (.37, .72, .24, 1))
+            for cell, node in self.food.items():
+                stock = env.food.get(cell, 0)
+                if stock:
+                    scale = .42*(stock/7)**.35
+                    node.setScale(scale, scale, .24*(stock/7)**.35)
+                    node.show()
+                else:
+                    node.hide()
+            self.update_objects(env)
+            self.update_animals(env)
         for i, (person, body) in enumerate(zip(self.people, env.bodies)):
-            person.place(body, now, changed, animate, env.elevation[i], self.viewer.tick_interval, env.micro_paths[i], env.ticks)
-        self.update_objects(env)
-        self.update_animals(env)
+            person.place(body, now, changed, animate, env.elevation[i], tick_interval, env.micro_paths[i], env.ticks)
 
 
 class LifeViewer(ShowBase):
@@ -510,11 +515,21 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v25 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v25.1 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
+        preparation_started = time.perf_counter()
+        print("Genesis V25.1 | preparing world and 3D geometry before opening the window...",flush=True)
+        pair = BenchmarkPair(gravity=gravity,seeds=seeds)
+        arena = Arena(pair,sphere_mesh(),box_mesh())
+        preparation_seconds = time.perf_counter()-preparation_started
+        print(f"Genesis V25.1 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        window_started = time.perf_counter()
         super().__init__()
+        self.window_creation_seconds = time.perf_counter()-window_started
+        print(f"Genesis V25.1 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
+        self.preparation_seconds = preparation_seconds
         self.disableMouse()
         self.setBackgroundColor(.12, .16, .20, 1)
         self.camLens.setFov(62)
@@ -527,17 +542,17 @@ class LifeViewer(ShowBase):
         node = self.render.attachNewNode(sun)
         node.setHpr(-35, -55, 0)
         self.render.setLight(node)
-        self.sphere = sphere_mesh()
-        self.cube = box_mesh()
-        self.pair = BenchmarkPair(gravity=gravity, seeds=seeds)
+        self.pair = pair
         self.overview_camera()
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        self.baseline = None
         self.report_future = None
+        self.report_error = None
+        self.report_started = None
         self.max_simulation_tick_ms = 0.
-        self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V25 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.arena = arena
+        self.arena.root.reparentTo(self.render)
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V25.1 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -587,10 +602,8 @@ class LifeViewer(ShowBase):
         self.accept("arrow_left", self.rotate, [-.25])
         self.accept("arrow_right", self.rotate, [.25])
         self.taskMgr.add(self.update, "life-benchmark", sort=0)
-        self.jobs = BackgroundJobs()
-        self.baseline_future = self.jobs.submit(untrained_reference, gravity)
-        print("Genesis V25 | evaluating reference layouts in background...", flush=True)
-        self.refresh("Reference evaluation | world waiting")
+        self.jobs = None
+        self.refresh("Warm-up / shared habitat and human meshes")
 
     def refresh(self, status):
         env = self.pair.env
@@ -599,7 +612,8 @@ class LifeViewer(ShowBase):
         hour, minute = divmod(minute, 60)
         sealed = sum(obj.portions for obj in env.objects.values() if obj.sealed)
         high = sum(obj.portions for obj in env.objects.values() if obj.parent is not None)
-        self.status.setText(status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
+        report_status = " | report pending" if self.report_future is not None else " | report failed (see console)" if self.report_error else ""
+        self.status.setText(status+report_status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
                             f" | {env.size*CELL:g} x {env.size*CELL:g} m | food {env.food_remaining()}/{env.initial_food+env.regrown_food} (+{env.regrown_food} regrown) | sealed {sealed} | attached {high}"
                             f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock})"
                             f" | water {env.source_ml/1000:.1f} L | shelter {env.shelter_water()} ml")
@@ -686,7 +700,7 @@ class LifeViewer(ShowBase):
     def toggle_live(self):
         if self.pair.env.finished:
             return
-        if not self.done and self.report_future is None and self.start is not None and self.live:
+        if not self.done and self.start is not None and self.live:
             now = time.perf_counter()
             self.frames.append(max(1e-9, now-self.last))
             self.finish(now, reason="paused_by_observer")
@@ -694,9 +708,7 @@ class LifeViewer(ShowBase):
         else:
             self.live = not self.live
         self.next_tick = None
-        self.refresh("Reference evaluation | world waiting" if self.baseline is None else
-                     "Report evaluation | world paused" if self.report_future is not None else
-                     "Observation paused" if not self.live else "Live observation | no reset")
+        self.refresh("Observation paused" if not self.live else "Live observation | no reset")
 
     def change_speed(self):
         if not self.done:
@@ -757,33 +769,44 @@ class LifeViewer(ShowBase):
                         measurement_end_reason=reason, sync_video_requested=False,
                         human_triangles=[p.mesh.triangle_count for p in self.arena.people],
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
-                        cached_pose_meshes_per_person=10,
-                        max_simulation_tick_ms=self.max_simulation_tick_ms)
-        self.report_future = self.jobs.submit(finish_benchmark,
-            self.output, self.pair, self.decisions, self.baseline,
-            now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
-            peak_after, graphics)
-        self.refresh("Report evaluation | world paused")
+                        cached_pose_meshes_per_person=11,
+                        geometry_preparation_seconds=self.preparation_seconds,
+                        window_creation_seconds=self.window_creation_seconds, viewer_revision="25.1",
+                        max_simulation_tick_ms=self.max_simulation_tick_ms,
+                        report_execution="separate_process_snapshot")
+        self.done = True
+        self.next_tick = None
+        self.help.setText("F speed | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc")
+        try:
+            captured = deepcopy(self.pair)
+            self.jobs = ReportWorker()
+            self.report_started = time.perf_counter()
+            self.report_future = self.jobs.submit(finish_graphical_report,
+                self.output, captured, self.decisions,
+                now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
+                peak_after, graphics)
+            print("Genesis V25.1 | measurement captured | F available | report evaluating in separate process",flush=True)
+        except Exception as error:
+            self.report_error = str(error)
+            traceback.print_exc()
+        self.refresh("Measurement complete | live observation")
+
+    def poll_report(self):
+        if self.report_future is None or not self.report_future.done():
+            return False
+        future, self.report_future = self.report_future, None
+        try:
+            self.report = future.result()
+            print(f"Genesis V25.1 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+        except Exception as error:
+            self.report_error = str(error)
+            traceback.print_exc()
+        return True
 
     def update(self, task):
         now = time.perf_counter()
-        if self.baseline is None:
-            if not self.baseline_future.done():
-                self.update_camera()
-                return task.cont
-            self.baseline = self.baseline_future.result()
-            self.refresh("Warm-up / shared habitat and human meshes")
-        if self.report_future is not None:
-            if not self.report_future.done():
-                self.update_camera()
-                return task.cont
-            self.report = self.report_future.result()
-            self.report_future = None
-            self.done = True
-            self.refresh("Results saved | world preserved")
-            self.help.setText("Results saved | F speed | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc")
-            self.next_tick = None
-            return task.cont
+        if self.poll_report():
+            self.refresh("Live observation | no reset" if self.live else "Observation paused")
         if self.warmup > 0:
             self.warmup -= 1
             return task.cont
@@ -804,7 +827,7 @@ class LifeViewer(ShowBase):
                     return task.cont
         if self.pair.env.finished:
             self.live = False
-            self.arena.update(now, animate=True)
+            self.arena.update(now, animate=True, tick_interval=self.tick_interval)
             self.refresh("Both individuals died - world preserved; no automatic restart")
         else:
             if self.next_tick is None or now >= self.next_tick:
@@ -819,19 +842,24 @@ class LifeViewer(ShowBase):
                     elapsed = max(.001, now-self.start)
                     self.refresh(f"3D measurement | {self.steps:,}/{self.decisions:,} ticks | "
                                  f"{len(self.frames)/elapsed:.0f} FPS")
-            self.arena.update(now, animate=True)
+            self.arena.update(now, animate=True, tick_interval=self.tick_interval)
         self.update_camera()
         return task.cont
 
 
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
+            if self.report_future is not None and not self.report_future.done():
+                print("Genesis V25.1 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
+            self.poll_report()
 
     def destroy(self):
-        self.close_background()
-        super().destroy()
+        try:
+            super().destroy()
+        finally:
+            self.close_background()
 
 
 def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
@@ -839,15 +867,22 @@ def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
     try:
         viewer.run()
     finally:
-        viewer.close_background()
-        viewer.output.mkdir(parents=True, exist_ok=True)
-        observation = live_observation(viewer.pair, viewer.output.name)
-        (viewer.output/"observation.json").write_text(json.dumps(observation, indent=2), encoding="utf-8")
-        for subject in viewer.subjects:
-            name = subject.bot.name.lower()
-            (viewer.output/(name+"-live-model.json")).write_text(
-                json.dumps(subject.bot.snapshot(), separators=(",", ":"), allow_nan=False), encoding="utf-8")
-        print(f"Final observation: {viewer.output.joinpath('observation.json').resolve()}", flush=True)
-        viewer.destroy()
-    if not viewer.done:
-        print("3D benchmark interrupted; no new complete 3D report was written.", flush=True)
+        try:
+            viewer.output.mkdir(parents=True, exist_ok=True)
+            observation = live_observation(viewer.pair, viewer.output.name)
+            observation["viewer"] = {"revision":"25.1",
+                                     "geometry_preparation_seconds":viewer.preparation_seconds,
+                                     "window_creation_seconds":viewer.window_creation_seconds,
+                                     "max_simulation_tick_ms":viewer.max_simulation_tick_ms,
+                                     "report_at_close":"pending" if viewer.report_future is not None else
+                                     "complete" if viewer.report is not None else "failed" if viewer.report_error else "not-started"}
+            (viewer.output/"observation.json").write_text(json.dumps(observation, indent=2), encoding="utf-8")
+            for subject in viewer.subjects:
+                name = subject.bot.name.lower()
+                (viewer.output/(name+"-live-model.json")).write_text(
+                    json.dumps(subject.bot.snapshot(), separators=(",", ":"), allow_nan=False), encoding="utf-8")
+            print(f"Final observation: {viewer.output.joinpath('observation.json').resolve()}", flush=True)
+        finally:
+            viewer.destroy()
+    if viewer.report is None:
+        print("3D benchmark interrupted or report failed; no new complete 3D report was written.", flush=True)

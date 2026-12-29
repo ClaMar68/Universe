@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import time
 from unittest.mock import patch
+from functools import partial
 from importlib.util import find_spec
 
 
@@ -12,26 +13,36 @@ from importlib.util import find_spec
 class LifeViewerTests(unittest.TestCase):
     def test_graphical_benchmark(self):
         from panda3d.core import PNMImage, loadPrcFileData
-        from genesis import life_benchmark
-        from genesis.life_benchmark import memory_bytes
+        from genesis.life_benchmark import memory_bytes, finish_graphical_report
         from genesis.life_seeds import LifeSeeds
         from genesis.life_viewer import LifeViewer
         loadPrcFileData("", "load-display p3headlessgl\nwindow-type offscreen\naudio-library-name null")
-        evaluate = life_benchmark.evaluate_pair
-        def quick(bots, **kwargs):
-            return evaluate(bots, episodes=1, **kwargs)
-        with tempfile.TemporaryDirectory() as output, patch.object(life_benchmark, 'evaluate_pair', quick):
+        quick = partial(finish_graphical_report,episodes=1)
+        with tempfile.TemporaryDirectory() as output, patch('genesis.life_viewer.finish_graphical_report',quick):
             viewer = LifeViewer(output, memory_bytes(), decisions=75, tick_interval=0., seeds=LifeSeeds.fixed())
             try:
                 deadline = time.monotonic()+120
                 while not viewer.done and time.monotonic() < deadline:
                     viewer.taskMgr.step()
-                    if viewer.baseline is None or viewer.report_future is not None:
-                        time.sleep(.005)
                 self.assertTrue(viewer.done)
+                self.assertEqual(viewer.pair.ticks,75)
+                self.assertIsNotNone(viewer.report_future)
+                viewer.change_speed()
+                self.assertEqual(viewer.tick_interval,.35)
+                viewer.tick_interval = 0.
+                for _ in range(5):
+                    viewer.taskMgr.step()
+                self.assertEqual(viewer.pair.ticks,80)
+                viewer.toggle_live()
+                while viewer.report is None and not viewer.report_error and time.monotonic() < deadline:
+                    viewer.taskMgr.step()
+                    time.sleep(.005)
+                self.assertIsNotNone(viewer.report)
                 self.assertEqual(viewer.report["mode"], "3d")
-                self.assertEqual(viewer.report["graphics"]["frames"], 75)
-                self.assertEqual(viewer.pair.ticks, 75)
+                self.assertEqual(viewer.report["graphics"]["frames"],75)
+                self.assertEqual(viewer.report["training_world_ticks"],75)
+                self.assertEqual(viewer.pair.ticks,80)
+                viewer.toggle_live()
                 self.assertEqual(len(viewer.arena.people), 2)
                 self.assertEqual(set(viewer.arena.animal_nodes), {"cat", "lion"})
                 self.assertFalse(viewer.arena.shelter_node.isEmpty())
@@ -40,7 +51,7 @@ class LifeViewerTests(unittest.TestCase):
                 self.assertTrue(all(n > 20000 for n in viewer.report["graphics"]["human_triangles"]))
                 for subject in viewer.subjects:
                     self.assertGreater(subject.bot.decisions, 0)
-                    self.assertLessEqual(subject.bot.decisions, 75)
+                    self.assertLessEqual(subject.bot.decisions, 80)
                 viewer.select_person(0)
                 viewer.update_camera()
                 self.assertEqual(viewer.follow, 0)
