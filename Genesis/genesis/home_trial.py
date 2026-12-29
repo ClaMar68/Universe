@@ -7,6 +7,7 @@ from .forest_trial import ForestHabitat
 
 class HomeHabitat(ComfortHabitat):
     revision = "27"
+    regrow_table_supply = True
     shelter = frozenset((x,y) for x in range(1,4) for y in range(2,5))
     shelter_bounds = (.5,3.5,1.5,4.5)
     door_in, door_out = (3,2),(4,2)
@@ -98,7 +99,7 @@ class HomeHabitat(ComfortHabitat):
     def regrow_food(self):
         before = self.regrowth_cycles
         super().regrow_food()
-        if self.regrowth_cycles > before:
+        if self.regrow_table_supply and self.regrowth_cycles > before:
             added = self.table_supply_capacity-self.table_supply.portions
             self.table_supply.portions += added
             self.table_supply_regrown += added

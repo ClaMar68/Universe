@@ -587,19 +587,19 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v29 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v30 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V29 | preparing world and 3D geometry before opening the window...",flush=True)
+        print("Genesis V30 | preparing world and 3D geometry before opening the window...",flush=True)
         pair = BenchmarkPair(gravity=gravity,seeds=seeds)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V29 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V30 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V29 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V30 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
@@ -624,7 +624,7 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V29 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V30 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -735,7 +735,8 @@ class LifeViewer(ShowBase):
                          f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | energy {e.energy:.0%}\n"
                          f"{'DEAD' if not e.alive else 'ASLEEP' if e.sleeping else 'TIRED' if e.energy <= TIRED_ENERGY else 'AWAKE'}"
                          f" | {e.resting_on or 'active'} | sleep {env.rest_counters[i]['sleep_ticks']*METABOLIC_MINUTES_PER_TICK} min\n"
-                         f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%} | fear {fear['level']:.0%}\n"
+                         f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%} | acute fear {fear['level']:.0%}\n"
+                         f"Expected fear {plan.anticipated:.0%} | felt safety {plan.safety:.0%} | relief {plan.relief:.0%}\n"
                          f"Threat: {fear['threat_species'] or '-'} ({fear['source']}) | " 
                          f"learned {', '.join(fear['learned_associations']) or 'none'} | flight decisions {plan.stats['flight_decisions']}\n"
                          f"Intimacy {e.intimacy_need:.0%} | offspring {e.offspring_need:.0%} | attachment {e.attachment_need:.0%}\n"
@@ -754,7 +755,7 @@ class LifeViewer(ShowBase):
                          f"Refuge estimates {sum(s >= .4 for _,s,_,_,_ in env.adaptation[i].assessments)} | blocked passages seen/heard {causal.counters['visible_barrier_attempts']}/{causal.counters['audible_barrier_attempts']} | access failures {env.adaptation[i].counters['observed_access_failures']}\n"
                          f"Forecast H/T/F +150 min: {forecast_text} | sound wakes {env.foresight_counters[i]['sound_wakings']}\n"
                          f"Defense {env.postures[i]} | caution {env.survival[i].alert:.0%} | injury {env.survival[i].injury:.0%} | sprint {env.survival[i].counters['sprint_steps']*CELL:.0f} m\n"
-                         f"Reserve food/water {plan.stats['reserve_food_deposits']}/{plan.stats['reserve_water_deposits_ml']} ml | Plan ({plan.last_decision_mode}): {goal_text}\n"
+                         f"Reserve food/water {plan.stats['reserve_food_deposits']+plan.stats['affect_food_portions_confirmed']}/{plan.stats['reserve_water_deposits_ml']} ml | Plan ({plan.last_decision_mode}): {goal_text}\n"
                          f"Learned risk regions {len(plan.encounters)} | time patterns {recurring} | walk estimate {walk} ({attempts} samples)\n"
                          f"Counter {response['counter_successes']}/{response['counter_attempts']} | recovery HP {response['health_recovered']:.0%} / injury {response['injury_recovered']:.0%}\n"
                          f"Chain plans {plan.stats['sequence_multistep_plans']} | outcomes {plan.stats['sequence_successful_outcomes']} | cycles {plan.stats['sequence_reversible_cycles']} | need trials {plan.stats['need_probe_attempts']} / {plan.stats['need_probe_relief']} relief")
@@ -843,7 +844,7 @@ class LifeViewer(ShowBase):
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
                         cached_pose_meshes_per_person=11,
                         geometry_preparation_seconds=self.preparation_seconds,
-                        window_creation_seconds=self.window_creation_seconds, viewer_revision="29",
+                        window_creation_seconds=self.window_creation_seconds, viewer_revision="30",
                         max_simulation_tick_ms=self.max_simulation_tick_ms,
                         report_execution="separate_process_snapshot")
         self.done = True
@@ -857,7 +858,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V29 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print("Genesis V30 | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -869,7 +870,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V29 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V30 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -922,7 +923,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V29 | window closed | finishing report in console...",flush=True)
+                print("Genesis V30 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()
@@ -942,7 +943,7 @@ def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
         try:
             viewer.output.mkdir(parents=True, exist_ok=True)
             observation = live_observation(viewer.pair, viewer.output.name)
-            observation["viewer"] = {"revision":"29",
+            observation["viewer"] = {"revision":"30",
                                      "geometry_preparation_seconds":viewer.preparation_seconds,
                                      "window_creation_seconds":viewer.window_creation_seconds,
                                      "max_simulation_tick_ms":viewer.max_simulation_tick_ms,
