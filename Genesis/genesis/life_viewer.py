@@ -15,6 +15,7 @@ from .rest_trial import BED_CELL, CHAIR_CELL, TIRED_ENERGY
 from .humans import HumanMesh
 from .fauna import MEAT, SHELTER
 from .water_trial import VESSEL, Vessel
+from .anticipation_trial import injury_band
 from .life_seeds import select_life_seeds, create_run_directory
 from .life_benchmark import (
     BenchmarkPair, DECISIONS_PER_BOT, untrained_reference, finish_benchmark,
@@ -508,7 +509,7 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v21 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v22 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -531,10 +532,10 @@ class LifeViewer(ShowBase):
         self.overview_camera()
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V21 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V22 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V21 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V22 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -630,6 +631,10 @@ class LifeViewer(ShowBase):
             causal = env.causal[i]
             plan = b.session
             goal = plan.goal
+            band = injury_band(env.survival[i].injury)
+            attempts = plan.mobility_attempts[band]
+            walk = f"{(plan.mobility_successes[band]+2)/(attempts+2):.0%}" if attempts else "?"
+            recurring = sum(len(days) >= 2 for days in plan.phase_days.values())
             goal_text = (f"{goal.cue} {goal.cell} | {'probe' if goal.action < 0 else env.action_names[goal.action]} | "
                          f"route {len(plan.route)} steps" if goal else "none")
             prediction = b.forecast((e.hunger, e.thirst, e.fatigue))
@@ -657,7 +662,8 @@ class LifeViewer(ShowBase):
                          f"Refuge estimates {sum(s >= .4 for _,s,_,_,_ in env.adaptation[i].assessments)} | blocked passages seen/heard {causal.counters['visible_barrier_attempts']}/{causal.counters['audible_barrier_attempts']} | access failures {env.adaptation[i].counters['observed_access_failures']}\n"
                          f"Forecast H/T/F +150 min: {forecast_text} | sound wakes {env.foresight_counters[i]['sound_wakings']}\n"
                          f"Defense {env.postures[i]} | caution {env.survival[i].alert:.0%} | injury {env.survival[i].injury:.0%} | sprint {env.survival[i].counters['sprint_steps']*CELL:.0f} m\n"
-                         f"Reserve food/water {plan.stats['reserve_food_deposits']}/{plan.stats['reserve_water_deposits_ml']} ml | Plan ({plan.last_decision_mode}): {goal_text}")
+                         f"Reserve food/water {plan.stats['reserve_food_deposits']}/{plan.stats['reserve_water_deposits_ml']} ml | Plan ({plan.last_decision_mode}): {goal_text}\n"
+                         f"Learned risk regions {len(plan.encounters)} | repeated time patterns {recurring} | walk estimate {walk} ({attempts} samples)")
         labels = []
         for event in list(env.events)[-3:]:
             actor = names[event["actor"]] if event["actor"] is not None else event.get("animal", "Both").capitalize()

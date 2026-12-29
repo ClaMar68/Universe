@@ -138,6 +138,32 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### V22 – Gelernte Gefahrenvorhersage und eigene Bewegungsfähigkeit
+
+Es leben weiterhin genau zwei unabhängige Agenten, Adam und Eva, im unveränderten V20-Waldszenario. Die V21-Start-Seeds und getrennten Laufordner bleiben erhalten; mit einem alten Master-Seed beginnt dieselbe Welt erneut, aber der neue Lernalgorithmus kann einen anderen Verlauf erzeugen.
+
+- Gefahrenerfahrungen werden individuell in Regionen von 3 × 3 Rasterzellen gespeichert. Eine anhaltende Begegnung wird nicht in jedem Tick als neuer Vorfall gezählt. Zeitliche Muster werden erst nach voneinander getrennten Begegnungen in derselben Vierstundenphase an mindestens zwei simulierten Tagen berücksichtigt. Fehlende Beobachtungen gelten nicht als Sicherheit. Der Risikowert ist ein qualitativer Planungswert, keine kalibrierte Wahrscheinlichkeit.
+- Nur direkt aufeinanderfolgende Sichtbeobachtungen werden als beobachtete Bewegungen zwischen Regionen gewertet. Wiederholte Übergänge erhöhen kurzfristig die Vorsicht in der betreffenden Region; daraus entsteht keine Kenntnis des aktuellen, verdeckten Tierstandorts. Das Tier erhält keinen neuen Tagesablauf.
+- Die eigene Bewegungsfähigkeit wird aus erfolgreichen Schritten und verletzungsbedingt verzögerten Bewegungsversuchen in vier Verletzungsklassen geschätzt. Bekannte Wände, Kollisionen und Reflexbewegungen werden nicht als verlangsamte Schritte behandelt. Ohne eigene Stichprobe startet jede Klasse mit der neutralen Annahme eines Schrittes pro Tick. Die physische Bewegung selbst bleibt unverändert.
+- Gelernte Gefahren erhöhen die Kosten bekannter Wege, berücksichtigt wird die geschätzte Ankunftszeit pro Wegschritt. Bei Spielraum für Vorsicht können die Agenten sich umsehen oder einen bereits selbst erlernten Schutzort bevorzugen. Akute Bedürfnisse und unmittelbar wahrgenommene Bedrohung werden nicht durch diese zusätzliche Vorsicht verdrängt. Die Routensuche approximiert die zeitabhängigen Kosten; sie ist keine vollständige zeitexpandierte Suche.
+- `observation.json` und Modellberichte enthalten pro Agent unter `planning.anticipation` die Begegnungen, Zeitassoziationen samt Beobachtungstagen, beobachtete Übergänge und Bewegungsschätzungen. Diese Daten werden nicht zwischen Adam und Eva geteilt. Das Überleben ist nicht garantiert; die Änderung dient der überprüfbaren Entwicklung eigener Erfahrungen.
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --life-test --output output-v22
+..\.venv\Scripts\python.exe -m genesis --life-test --reference --output output-v22
+..\.venv\Scripts\python.exe -m genesis --life-test --seed 4339729739956013284 --output output-v22
+```
+
+Vergleich ohne 3D-Rendering (Lebensschritte, je 5 simulierte Minuten; beide Personen starben in jedem Lauf):
+
+| Startwerte | V21 Adam / Eva | V22 Adam / Eva |
+|---|---:|---:|
+| Feste Referenz | 1342 / 1799 | 1822 / 1228 |
+| Master 4339729739956013284 | 1841 / 1322 | 1988 / 1326 |
+| Master 16950166116984333840 | 2288 / 1803 | 2107 / 2605 |
+
+Nahrungs- und Wasserbilanz blieben in allen drei V22-Läufen erhalten. Erlernte Zeitassoziationen nach mindestens zwei Tagen: Referenz Adam 2, Eva 0; erster Master Adam 2, Eva 0; zweiter Master Adam 1, Eva 2. Die letzten beiden Zahlenpaare aus V21 stammen aus den jeweiligen lokalen Beobachtungsberichten. Die Ergebnisse sind kein statistischer Beleg für bessere Überlebenschancen.
+
 ### Reproduzierbare Referenz und unabhängige Entwicklungsläufe (V21)
 
 V21 ändert die Start- und Protokollierungsmethode, nicht den Lernalgorithmus, die Körpermodelle, die Tierregeln oder Naturgesetze von V20. Der normale Programmstart `--life-test` erzeugt einen neuen aus dem Betriebssystem bezogenen 64-Bit-Master-Seed. Aus diesem werden über voneinander getrennte SHA-256-Ableitungen die Welt-, Adam- und Eva-Seeds bestimmt. Damit variieren die konkrete Anordnung der Welt innerhalb des gleichen 60 × 60 m Waldszenarios sowie beide Entscheidungsfolgen. Die Anzahl und Arten der Ressourcen bleiben gleich. Die beiden Agenten erhalten nach wie vor getrennte Lernmodelle und beginnen einen neuen Versuch ohne Wissen aus früheren Läufen; dies ist keine Fortsetzung eines gespeicherten Weltzustands.

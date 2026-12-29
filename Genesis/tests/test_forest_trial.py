@@ -101,7 +101,7 @@ class ForestTests(unittest.TestCase):
         self.assertTrue(found)
 
     def test_default_preserves_learning_and_private_discovery(self):
-        p=BenchmarkPair()
+        p=BenchmarkPair(version=21)
         self.assertIs(type(p.env),ForestHabitat)
         self.assertIs(type(p.subjects[0].bot),ForestLearner)
         self.assertIs(ForestLearner.planning_action,LandscapeLearner.planning_action)

@@ -17,8 +17,8 @@ def main():
     parser.add_argument("--output", default=str(Path(__file__).resolve().parents[1]/"output"))
     parser.add_argument("--no-open", action="store_true")
     seed_mode = parser.add_mutually_exclusive_group()
-    seed_mode.add_argument("--reference", action="store_true", help="Repeat the original fixed life-test run")
-    seed_mode.add_argument("--seed", type=int, help="Repeat a recorded V21 master seed")
+    seed_mode.add_argument("--reference", action="store_true", help="Use the original fixed world and agent seeds")
+    seed_mode.add_argument("--seed", type=int, help="Repeat a recorded master seed")
     args = parser.parse_args()
     if not args.life_test and (args.reference or args.seed is not None):
         parser.error("--reference and --seed require --life-test")

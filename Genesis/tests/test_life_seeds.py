@@ -22,7 +22,7 @@ def scientific_result(pair):
 class LifeSeedTests(unittest.TestCase):
     def test_reference_preserves_original_seeds(self):
         plan = select_life_seeds(reference=True)
-        pair = BenchmarkPair(seeds=plan)
+        pair = BenchmarkPair(seeds=plan, version=21)
         old = BenchmarkPair(version=20)
         self.assertEqual((plan.world,plan.adam,plan.eva),(10000,1729,2718))
         self.assertEqual(plan.replay_argument,"--reference")
@@ -55,7 +55,7 @@ class LifeSeedTests(unittest.TestCase):
         self.assertTrue(all(x.env.food_regrowth_stats()["conserved"] for x in (pa,pb,pr)))
         self.assertTrue(all(x.env.water_balance()==8000000 for x in (pa,pb,pr)))
         obs=live_observation(pa,"example")
-        self.assertEqual(obs["schema"],"genesis-live-observation-v21")
+        self.assertEqual(obs["schema"],"genesis-live-observation-v22")
         self.assertEqual(obs["seeds"],a.snapshot())
         self.assertEqual(obs["run_id"],"example")
 
