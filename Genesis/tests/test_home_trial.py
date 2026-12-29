@@ -14,7 +14,7 @@ from genesis.rest_trial import REST
 
 class HomeTrialTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair(seeds=LifeSeeds.fixed())
+        self.pair = BenchmarkPair(version=27,seeds=LifeSeeds.fixed())
         self.env = self.pair.env
         self.env.cat.health = self.env.lion.health = 0.
         for b in self.env.bodies:

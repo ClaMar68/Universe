@@ -138,6 +138,33 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### V28 – individuelles Selbstmodell und überprüfbare Erwartungen
+
+Adam und Eva besitzen jeweils ein eigenes, aus Handlungen und wahrgenommenen Rückmeldungen aufgebautes Modell ihres Körpers und seiner Handlungsmöglichkeiten. Es enthält keine vorausgesetzte Selbsterkenntnis im philosophischen Sinn und keine fremden Körperzustände aus dem Simulator. Nur der letzte eigene nicht erzwungene Handlungsschritt und die wahrnehmbare Anwesenheit des Partners werden in der Selbstbeschreibung festgehalten. Unwillkürliche Fluchtschritte und erzwungene Schlafschritte werden nicht als eigene Entscheidungen bewertet.
+
+- Vorhersagen für wiederkehrende beobachtbare Handlungskontexte werden mit den folgenden Rückmeldungen verglichen. Das Modell speichert beobachtete Änderungen, ausbleibende Änderungen, vorzeichenbehaftete Änderungen von Hunger, Durst, Müdigkeit, Energie und Gesundheit, Stichprobenumfang, Streuung und bisherige Vorhersagefehler. Verletzungen während eines Schritts und reflexartige Bewegungen werden vom neuen Wirkungsmodell getrennt; die bisherigen Lernverfahren bleiben erhalten.
+- Unterschiede zwischen vergleichbaren Beobachtungskontexten werden als **Hypothesen über Zusammenhänge**, nicht als bewiesene Ursachen protokolliert. Eine geringe oder fehlende Stichprobe ist kein Wissen. Wiederholte ergebnislose freiwillige Experimente können bei niedriger Bedürfnisdringlichkeit durch weniger gut untersuchte Alternativen ersetzt werden. Ess-, Trink-, Abwehr- und Fluchtentscheidungen werden dadurch nicht unterdrückt.
+- Wenn ein Individuum bereits Ruhe beabsichtigt, kann es bekannte Erholungsorte vergleichen. Beobachtete Energieerholung, Unsicherheit der Schätzung, Weglänge, eigene Bewegungserfahrung, erwartete Bedürfnisse, Gefahr und wahrnehmbare Möbelbelegung beeinflussen die Bewertung. Bei fehlender Schlafbeobachtung dient die erlernte wache Erholung als vorläufige Näherung. Ein Bett hat keinen fest zugewiesenen Entscheidungsvorrang; auch der Boden kann im Vergleich sinnvoller sein. Die bestehende Schlafphysiologie bleibt unverändert. Zielwerte und Bewertungskosten sind vereinfachte Modellparameter, keine erlernten Naturgesetze.
+- Wasserziele werden ausschließlich aus den tatsächlich erinnerten zugänglichen Uferzellen gebildet. Keine künstliche Erweiterung auf benachbarte Zellen durch Hauswände. Ein gemerkter, derzeit nicht sichtbarer Uferplatz bleibt ein mögliches Ziel, sofern ein bekannter Weg dorthin besteht.
+- `individuals[].reflection` im Beobachtungs- und Abschlussbericht enthält Selbstzustand (letzte auswertbare Handlung), Vorhersageprüfung, Stichproben, Kontext-Hypothesen, Erholungserfahrungen und letzte explizite Abwägung; die Modell-Dateien enthalten zusätzlich die einzelnen Kontext-Handlungs-Lernwerte. Modell und Versuchsauswertung bleiben getrennt. V27 ist weiterhin über die ältere interne Versuchsversion reproduzierbar.
+
+Dies ist ein voll berechenbares, begrenztes Selbstmodell mit vorläufigen Wirkungsannahmen. Es stellt keinen Nachweis von Bewusstsein, menschlichem Verstehen oder allgemeinem kausalem Schlussfolgern dar. Die neuen Auswahlregeln sind bewusst sparsam gehalten; längeres Überleben oder eine bestimmte Nutzung des Betts wird nicht erzwungen.
+
+Kopflose Wiederholung der drei gemeldeten Master-Seeds mit unveränderter Welt und identischen Ausgangs-Zufallsströmen (288 Schritte je simuliertem Tag; V27 erster Lauf vom Beobachter abgebrochen, Adam noch am Leben):
+
+| Master-Seed | V27 Lebensschritte Adam / Eva | V28 Lebensschritte Adam / Eva |
+|---|---:|---:|
+| 1701272563944029751 | mindestens 9315 / 2042 | 1753 / 2813 |
+| 99865821908440081 | 1780 / 1709 | 3346 / 2066 |
+| 15731774374361644472 | 2105 / 2139 | 2092 / 2491 |
+
+Alle V28-Läufe endeten mit dem Tod beider Personen. Die ersten Vergleichsexperimente zeigen keine allgemeine Verbesserung der Überlebenschance; Adam überlebte in Lauf 1 deutlich kürzer und in Lauf 2 länger. In drei V28-Läufen wurden sechs Bett- und sieben Stuhl-Schlafstarts sowie 51 Boden-Schlafstarts protokolliert. Die Lernfunktion wird zusätzlich in gezielten Tests geprüft, einschließlich des umgekehrten Falls, in dem der beobachtete Boden die bessere Erholungswahl ist. Die wiederholten freiwilligen Experimente wurden im Funktionstest nachweislich neu bewertet, aber nicht in diesen drei freien Läufen beobachtet. 3D unter Windows ist am Zielsystem zu prüfen.
+
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --life-test --output output-v28
+```
+
 ### V27 – größerer Schutzraum näher am See, Nahrung auf dem Tisch
 
 Der Schutzraum umfasst nun 3 × 3 statt 2 × 2 Rasterzellen, also 6 × 6 m (36 m²) statt 4 × 4 m (16 m²). Er liegt in den Zellen x=1..3, y=2..4; der Abstand seines Mittelpunktes zur Mitte der unveränderten Wasserfläche sinkt von 11,31 auf 5,83 m (48,46 %). Der Eingang (3,2) ↔ (4,2) bleibt 1,6 m breit, frei von Möbeln; von außen liegt eine Uferzelle einen Rasterschritt entfernt. Eine durch die neue Wand abgeschirmte alte Uferzelle ist kein zugänglicher Trinkplatz mehr. Alle Raumwände, Sichtlinien, Tierbarrieren, Versteck- und Schutzprüfungen, Abstände und Statusanzeigen beziehen sich auf dieselbe neue Geometrie. Die anderen älteren Experimentversionen behalten ihren bisherigen Raum.
