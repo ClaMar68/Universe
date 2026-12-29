@@ -12,7 +12,7 @@ from genesis.life_benchmark import BenchmarkPair, evaluate_pair, live_observatio
 
 class AnticipationTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair()
+        self.pair = BenchmarkPair(version=22)
         self.env = self.pair.env
         self.view = self.env.planning_perception(0, self.env.observe(0))
         self.session = AnticipationSession()

@@ -509,7 +509,7 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v22 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v23 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
@@ -532,10 +532,10 @@ class LifeViewer(ShowBase):
         self.overview_camera()
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V22 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V23 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V22 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V23 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -663,7 +663,8 @@ class LifeViewer(ShowBase):
                          f"Forecast H/T/F +150 min: {forecast_text} | sound wakes {env.foresight_counters[i]['sound_wakings']}\n"
                          f"Defense {env.postures[i]} | caution {env.survival[i].alert:.0%} | injury {env.survival[i].injury:.0%} | sprint {env.survival[i].counters['sprint_steps']*CELL:.0f} m\n"
                          f"Reserve food/water {plan.stats['reserve_food_deposits']}/{plan.stats['reserve_water_deposits_ml']} ml | Plan ({plan.last_decision_mode}): {goal_text}\n"
-                         f"Learned risk regions {len(plan.encounters)} | repeated time patterns {recurring} | walk estimate {walk} ({attempts} samples)")
+                         f"Learned risk regions {len(plan.encounters)} | time patterns {recurring} | walk estimate {walk} ({attempts} samples)\n"
+                         f"Chain plans {plan.stats['sequence_multistep_plans']} | outcomes {plan.stats['sequence_successful_outcomes']} | cycles {plan.stats['sequence_reversible_cycles']} | rechecks {plan.stats['sequence_disconfirmed_plans']}")
         labels = []
         for event in list(env.events)[-3:]:
             actor = names[event["actor"]] if event["actor"] is not None else event.get("animal", "Both").capitalize()

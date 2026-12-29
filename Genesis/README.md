@@ -138,6 +138,33 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### V23 – Lernen aus Handlungsfolgen, Fehlschlägen und beobachteten Erfolgen
+
+Adam und Eva bleiben die einzigen beiden Menschen in derselben unveränderten V20-Testwelt. V23 erweitert V22 ausschließlich um individuelles, erfahrungsbasiertes Handlungslernen und dessen Protokollierung. Startwerte, Nahrung, Tierverhalten, Schutzgeometrie und Physik bleiben unverändert.
+
+- Das persönliche Gedächtnis lernt lokale Zustandsübergänge aus der eigenen Wahrnehmung vor und nach einer tatsächlich ausgeführten Handlung: Handinhalt, gewähltes Objekt, sichtbare Ressourcen am Aufenthaltsort, Höhe und Oberfläche. Es speichert Versuche, Folgezustände und selbst erfahrene Hunger- oder Dursterleichterung. Unwillkürliche Reflexbewegungen, neue Verletzungen und unterbrochene Wahrnehmung sind keine normalen Handlungsexperimente.
+- Drei erfolglose Versuche im gleichen Kontext bewirken eine zeitweilige Zurückstellung dieser Handlung (12 Ticks, entsprechend einer simulierten Stunde). Geänderte wahrgenommene Zustände können neue Versuche erlauben. Wiederholtes Aufnehmen und Ablegen desselben unveränderten Gegenstands am selben Ort ohne Nutzen führt nach zwei solchen Zyklen zur vorübergehenden Vermeidung genau dieser Objekt-Ort-Kombination. Die Wartezeit kann bei weiteren Wiederholungen bis auf 96 Ticks steigen. Transport an einen anderen Ort oder Änderungen des Gegenstands werden nicht als dieser Leerlauf gewertet.
+- Aus beobachteten Übergängen können bis zu drei lokale Schritte verbunden werden. Nur erwartete Bedürfnislinderung begründet eine solche Handlungskette, nicht die bloße Bewegung eines Gegenstands. Jeder Folgeschritt wird anhand des tatsächlich wahrgenommenen Zwischenergebnisses erneut geprüft. Wiederholt widerlegte Ketten oder solche ohne die erwartete Bedürfnislinderung werden im jeweiligen Startkontext vorübergehend zurückgestellt. Der Agent kann es später oder unter anderen Umständen erneut versuchen.
+- Beim Lernen am anderen Agenten werden nur physisch beobachtbare Handlungen mit sichtbaren Auswirkungen verarbeitet, wenn der Beobachter den Akteur vor und nach der Handlung detailliert sehen kann und wach ist. Der Beobachter erhält keinen Zugriff auf die Gedanken, Bedürfniswerte oder Lerngewichte des anderen. Sichtbar erfolgreiche Nahrungs- oder Wasseraufnahme zählt als schwache Hypothese: halbes Beobachtungsgewicht und eine angenommene, nicht gemessene Erleichterung von 0,15. Die eigene Erfahrung kann diese Hypothese bestätigen oder widerlegen. Die allgemeinere beobachtbare Situation (ohne privaten Fokus) ist mehrdeutig; ein Versuch kann deshalb scheitern.
+- Bei stärkeren Verletzungen kann ein Agent aus einem bereits selbst erlernten Schutzort heraus einen riskanten Weg anhand seiner persönlichen Gehschätzung, bekannter Gefahren, erwartetem Nutzen und prognostizierten Bedürfnissen nochmals abwägen. Die qualitative Kosten-Nutzen-Bewertung ist kein physikalischer Risikowert. Bei akuten Bedürfnissen oder direkt wahrgenommener Bedrohung greift weiterhin die bisherige Überlebensplanung.
+- Unter `planning.sequence_learning` stehen die getrennten persönlichen und beobachtbaren Übergangsmodelle, Fehlversuche, wiederholt widerlegte Ketten und reversible Zyklen. Die neuen Zähler erfassen auch tatsächlich erreichte Bedürfnislinderung, Fortsetzungen und verworfene Ketten. Die Summe aller Wasserablagen ist weiterhin ein Bruttotransportwert, kein zusätzlich erzeugter Vorrat. `contacts.water_trial.shelter_ml` und `peak_shelter_ml` geben den tatsächlich vorhandenen bzw. höchsten gemessenen Wasservorrat im Schutzraum an.
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --life-test --output output-v23
+..\.venv\Scripts\python.exe -m genesis --life-test --seed 4291988004084191932 --output output-v23
+..\.venv\Scripts\python.exe -m genesis --life-test --seed 6629643109680656535 --output output-v23
+```
+
+Vergleich mit unveränderten Start-Seeds, jeweils Lebensschritte (5 simulierte Minuten):
+
+| Startwerte | V22 Adam / Eva | V23 Adam / Eva |
+|---|---:|---:|
+| Feste Referenz | 1822 / 1228 | 1205 / 2559 |
+| Master 4291988004084191932 | 1755 / 2066 | 2061 / 2923 |
+| Master 6629643109680656535 | 3335 / 2073 | 2125 / 1716 |
+
+In allen drei V23-Läufen starben beide Menschen; Nahrung und Wasser blieben bilanziert. Adam aus dem ersten Master-Lauf aß 13 Portionen statt 0 und hatte 44 statt 94 erfolglose Objekt-Essversuche. Eva plante sechs mehrstufige Ketten; fünf erwartete Zwischenzustände wurden widerlegt, eine Kette wurde fortgesetzt. Die unterschiedlichen Überlebenszeiten zeigen keine statistisch belegte Verbesserung. In keinem dieser drei V23-Läufe wurde Wasser im Schutzraum bevorratet. Die V22-Master-Werte stammen aus den jeweiligen lokalen Beobachtungsberichten.
+
 ### V22 – Gelernte Gefahrenvorhersage und eigene Bewegungsfähigkeit
 
 Es leben weiterhin genau zwei unabhängige Agenten, Adam und Eva, im unveränderten V20-Waldszenario. Die V21-Start-Seeds und getrennten Laufordner bleiben erhalten; mit einem alten Master-Seed beginnt dieselbe Welt erneut, aber der neue Lernalgorithmus kann einen anderen Verlauf erzeugen.
