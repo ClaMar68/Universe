@@ -11,10 +11,11 @@ class LifeViewerTests(unittest.TestCase):
     def test_graphical_benchmark(self):
         from panda3d.core import PNMImage, loadPrcFileData
         from genesis.life_benchmark import memory_bytes
+        from genesis.life_seeds import LifeSeeds
         from genesis.life_viewer import LifeViewer
         loadPrcFileData("", "load-display p3headlessgl\nwindow-type offscreen\naudio-library-name null")
         with tempfile.TemporaryDirectory() as output:
-            viewer = LifeViewer(output, memory_bytes(), decisions=75, tick_interval=0.)
+            viewer = LifeViewer(output, memory_bytes(), decisions=75, tick_interval=0., seeds=LifeSeeds.fixed())
             try:
                 for _ in range(120):
                     viewer.taskMgr.step()

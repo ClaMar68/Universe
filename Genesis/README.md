@@ -127,7 +127,7 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
-## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 20
+## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 21
 
 Aus dem Verzeichnis `Genesis`:
 
@@ -137,6 +137,22 @@ Aus dem Verzeichnis `Genesis`:
 ```
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
+
+### Reproduzierbare Referenz und unabhängige Entwicklungsläufe (V21)
+
+V21 ändert die Start- und Protokollierungsmethode, nicht den Lernalgorithmus, die Körpermodelle, die Tierregeln oder Naturgesetze von V20. Der normale Programmstart `--life-test` erzeugt einen neuen aus dem Betriebssystem bezogenen 64-Bit-Master-Seed. Aus diesem werden über voneinander getrennte SHA-256-Ableitungen die Welt-, Adam- und Eva-Seeds bestimmt. Damit variieren die konkrete Anordnung der Welt innerhalb des gleichen 60 × 60 m Waldszenarios sowie beide Entscheidungsfolgen. Die Anzahl und Arten der Ressourcen bleiben gleich. Die beiden Agenten erhalten nach wie vor getrennte Lernmodelle und beginnen einen neuen Versuch ohne Wissen aus früheren Läufen; dies ist keine Fortsetzung eines gespeicherten Weltzustands.
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --life-test --output output-v21
+..\.venv\Scripts\python.exe -m genesis --life-test --reference --output output-v21
+..\.venv\Scripts\python.exe -m genesis --life-test --seed 20261229 --output output-v21
+```
+
+Der erste Aufruf startet einen neuen Entwicklungslauf. `--reference` bewahrt exakt die ursprünglichen festen Seeds (Welt 10000, Adam 1729, Eva 2718). `--seed` reproduziert einen vorherigen Entwicklungslauf mit dessen Master-Seed. Der dritte Aufruf verwendet einen Beispiel-Seed. Die Optionen gelten ebenso für `--no-open` (Headless-Leistungsmessung). `--seed` und `--reference` schließen sich gegenseitig aus. Bei identischem Code, Python-Verhalten, Physikprofil und gleicher Anzahl simulierter Schritte können die Weltzustände und Lernmodelle wiederholt werden; CPU- und Bildratenwerte sind davon unabhängig. Die eingefrorenen Referenz-Auswertungen während des Benchmarks behalten dieselben Vergleichs-Seeds.
+
+Jeder Aufruf erzeugt ein eigenes Verzeichnis unter `output-v21/life-test/3d/` bzw. `output-v21/life-test/headless/`. UTC-Zeit und eindeutiger Zusatz verhindern Überschreiben, auch bei erneutem Start desselben Seeds. `latest-run.txt` nennt den zuletzt gestarteten Ordner des jeweiligen Modus. Noch vor der aufwendigen Vergleichsmessung wird der exakte Pfad in der Konsole ausgegeben und `run.json` mit Startwerten angelegt. `report.json` und das beim Schließen des 3D-Fensters erzeugte `observation.json` enthalten ebenfalls die Master- und Einzel-Seeds, den Laufmodus sowie das Wiederholungsargument. Die Seeds werden als Dezimalzeichenfolgen gespeichert, damit auch 64-Bit-Werte beim Lesen in anderen Programmen nicht gerundet werden. In der 3D-Anzeige ist der Modus erkennbar. Für bestehende programmatische Vergleichstests bleibt `BenchmarkPair()` deterministisch; neue Entwicklungsläufe erhalten ausdrücklich einen neuen Seed-Plan.
+
+Validierung: 128 unterschiedliche abgeleitete Welt-Seeds wurden auf Baumzahl, Nahrungsbilanz und Wasservorrat geprüft. Der vollständige Referenzlauf reproduzierte 1.342 Lebensschritte für Adam und 1.799 für Eva, mit fünf bzw. sieben Löwenangriffen. Der Master-Seed 20261229 ergab 1.851/1.271 Lebensschritte für Adam/Eva; die Wiederholung hatte einen identischen SHA-256-Hash aus Kontaktbericht und Lernmodellen. Der Master-Seed 20261230 ergab dagegen 1.659/3.195 Lebensschritte. Alle vier Läufe endeten mit dem Tod beider Personen; in allen blieben Nahrung und Wasser bilanziert.
 
 ### Wald und zentrale Lichtung (V20)
 
@@ -525,7 +541,7 @@ Der historische V5-Standardlauf (Seed 10000, Neugier 0,5) ergab nach 8.000 Schri
 
 Messgrößen: Prozess-CPU-Zeit, reale Laufzeit, tatsächliche Entscheidungen pro Sekunde, CPU-Zeit im Hauptthread während der einzelnen Bot-Schritte und separat während der gemeinsamen Weltaktualisierung, Prozess-RAM (Windows Working Set bzw. Linux RSS), Prozess-RAM-Spitzenwert, Anzahl beobachteter Zustände, erprobter Zustands-Aktions-Paare und erlernter Merkmalsgewichte, Größe der gespeicherten Modelle. Der 3D-Test erfasst zusätzlich Bildrate, Frame-Zeiten (einschließlich 95. Perzentil), Fensterauflösung, Treiberbezeichnung und die Modell-Dreieckszahlen. Die Bildrate ist die gemessene Rate der Render-Schleife; sie ist keine direkte Messung der GPU-Auslastung oder des VRAM. Die Grafikinitialisierung wird beim RAM-Anfangswert berücksichtigt, liegt aber außerhalb der zeitlich gemessenen Trainingsphase. Es wird kein künstliches FPS-Limit angefordert; Treiber oder Fensterverwaltung können trotzdem begrenzen. Unter Windows können GPU-Auslastung und dedizierter/gemeinsamer GPU-Speicher zusätzlich im Task-Manager verfolgt werden.
 
-Die jeweils letzten abgeschlossenen Messungen schreiben separate Dateien in `output/life-test/headless/` und `output/life-test/3d/`: `report.json`, `adam-model.json`, `eva-model.json`. Beim Verlassen des Viewers werden zusätzlich der letzte beobachtete Zustand und die Kontaktstatistik in `output/life-test/3d/observation.json` gespeichert. Die Modell-Dateien enthalten die Gewichte am Ende der anfänglichen Messung; der Live-Beobachtungsbericht erfasst den späteren Körper- und Gedächtnisstand beim Schließen. Dabei werden zusätzlich `adam-live-model.json` und `eva-live-model.json` mit dem letzten Lernstand gespeichert. Der Körperbericht enthält auch die kumulierten ungekappten Gesundheitsschäden nach Hunger, Durst und Ermüdung (nicht notwendigerweise die alleinige Todesursache). Diese Dateien sind Diagnose-Snapshots, noch keine wiederladbaren Weltstände. Die native Kontinentansicht und der Universe Simulator bleiben unverändert.
+Seit V21 schreiben alle Messungen in getrennte Laufordner unter `output/life-test/headless/` oder `output/life-test/3d/`: `run.json`, `report.json`, `adam-model.json`, `eva-model.json`. Beim Verlassen des Viewers werden zusätzlich der letzte beobachtete Zustand und die Kontaktstatistik in der Datei `observation.json` des jeweiligen Laufordners gespeichert. Die Modell-Dateien enthalten die Gewichte am Ende der anfänglichen Messung; der Live-Beobachtungsbericht erfasst den späteren Körper- und Gedächtnisstand beim Schließen. Dabei werden zusätzlich `adam-live-model.json` und `eva-live-model.json` mit dem letzten Lernstand gespeichert. Der Körperbericht enthält auch die kumulierten ungekappten Gesundheitsschäden nach Hunger, Durst und Ermüdung (nicht notwendigerweise die alleinige Todesursache). Diese Dateien sind Diagnose-Snapshots, noch keine wiederladbaren Weltstände. Die native Kontinentansicht und der Universe Simulator bleiben unverändert.
 
 Quellen: [Watkins & Dayan (1992), Q-learning](https://www.gatsby.ucl.ac.uk/~dayan/papers/wd92.html); [Keramati & Gutkin (2014), Homeostatic reinforcement learning](https://pmc.ncbi.nlm.nih.gov/articles/PMC4270100/); [MakeHuman CC0-Kernassets](https://static.makehumancommunity.org/about/license.html); [Panda3D](https://docs.panda3d.org/1.10/python/). Der konkrete Benchmark, Körperparameter und Neugierbonus sind eigene vereinfachte Implementierungen.
 

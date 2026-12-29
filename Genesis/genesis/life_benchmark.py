@@ -25,6 +25,7 @@ from .survival_trial import SurvivalHabitat, SurvivalLearner, SurvivalSession
 from .adaptation_trial import AdaptationHabitat, AdaptationLearner, AdaptationSession
 from .landscape_trial import LandscapeHabitat, LandscapeLearner
 from .forest_trial import ForestHabitat, ForestLearner
+from .life_seeds import LifeSeeds, select_life_seeds, create_run_directory
 
 DECISIONS_PER_BOT = 180
 EVAL_EPISODES = 12
@@ -247,7 +248,11 @@ class BenchmarkSubject:
 
 
 class BenchmarkPair:
-    def __init__(self, seed=10000, *, experimental=True, drives=None, gravity=G, version=20, shelter_food=True):
+    def __init__(self, seed=None, *, experimental=True, drives=None, gravity=G, version=21, shelter_food=True, seeds=None):
+        if seed is not None and seeds is not None:
+            raise ValueError("Use either a world seed or a complete seed plan")
+        self.seeds = seeds if seeds is not None else LifeSeeds.fixed() if seed is None else LifeSeeds.fixed(seed)
+        self.version = version
         learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner, 8: PlanningLearner, 9: PlanningLearner,
                          10: FearLearner if shelter_food else PlanningLearner,
                          11: CommunityLearner if shelter_food else PlanningLearner,
@@ -259,7 +264,8 @@ class BenchmarkPair:
                          17: SurvivalLearner if shelter_food else PlanningLearner,
                          18: AdaptationLearner if shelter_food else PlanningLearner,
                          19: LandscapeLearner if shelter_food else PlanningLearner,
-                         20: ForestLearner if shelter_food else PlanningLearner}[version]
+                         20: ForestLearner if shelter_food else PlanningLearner,
+                         21: ForestLearner if shelter_food else PlanningLearner}[version]
                         if experimental else Learner)
         habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat, 8: ShelterFoodHabitat if shelter_food else PlanningHabitat,
                          9: RestHabitat if shelter_food else PlanningHabitat,
@@ -273,12 +279,13 @@ class BenchmarkPair:
                          17: SurvivalHabitat if shelter_food else PlanningHabitat,
                          18: AdaptationHabitat if shelter_food else PlanningHabitat,
                          19: LandscapeHabitat if shelter_food else PlanningHabitat,
-                         20: ForestHabitat if shelter_food else PlanningHabitat}[version]
+                         20: ForestHabitat if shelter_food else PlanningHabitat,
+                         21: ForestHabitat if shelter_food else PlanningHabitat}[version]
                         if experimental else SharedHabitat)
         traits = drives if drives is not None else (None, None)
-        self.subjects = [BenchmarkSubject("Adam", 1729, learner_type, traits[0]),
-                         BenchmarkSubject("Eva", 2718, learner_type, traits[1])]
-        self.env = habitat_type(seed, drives=[s.bot.drives for s in self.subjects],
+        self.subjects = [BenchmarkSubject("Adam", self.seeds.adam, learner_type, traits[0]),
+                         BenchmarkSubject("Eva", self.seeds.eva, learner_type, traits[1])]
+        self.env = habitat_type(self.seeds.world, drives=[s.bot.drives for s in self.subjects],
                                 **({"gravity": gravity} if experimental else {}))
         self.world_cpu_seconds = 0.
         self.ticks = 0
@@ -353,6 +360,23 @@ class BenchmarkPair:
         return True
 
 
+
+def live_observation(pair, run_id):
+    env = pair.env
+    return {
+        "schema": "genesis-live-observation-v21",
+        "scenario": "v20-forest-clearing",
+        "run_id": run_id,
+        "experiment_version": pair.version,
+        "seeds": pair.seeds.snapshot(),
+        "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
+        "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
+        "world_ticks": env.ticks,
+        "both_dead": env.finished,
+        "contacts": env.contact_summary(),
+        "individuals": [subject.stats(pair, i) for i, subject in enumerate(pair.subjects)],
+    }
+
 def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
                      rss_before, peak_before, rss_start, rss_after, peak_after,
                      graphics=None):
@@ -373,7 +397,8 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v20-forest" if isinstance(pair.env, ForestHabitat) else
+        "schema": "genesis-life-benchmark-v21-seeded" if pair.version == 21 and isinstance(pair.env, ForestHabitat) else
+                  "genesis-life-benchmark-v20-forest" if isinstance(pair.env, ForestHabitat) else
                   "genesis-life-benchmark-v19-landscape" if isinstance(pair.env, LandscapeHabitat) else
                   "genesis-life-benchmark-v18-adaptation" if isinstance(pair.env, AdaptationHabitat) else
                   "genesis-life-benchmark-v17-survival" if isinstance(pair.env, SurvivalHabitat) else
@@ -398,6 +423,9 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
                     "v10-learned-fear" if isinstance(pair.env, FearHabitat) else
                     "v9-energy-sleep" if isinstance(pair.env, RestHabitat) else
                     "v8.1-shelter-food" if isinstance(pair.env, ShelterFoodHabitat) else "original",
+        "run_id": output.name,
+        "experiment_version": pair.version,
+        "seeds": pair.seeds.snapshot(),
         "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
         "simulated_metabolic_minutes": pair.ticks*METABOLIC_MINUTES_PER_TICK,
         "environment": ("single continuous shared habitat; natural food regrowth every seven days; no replenishment of caches or water"
@@ -533,12 +561,13 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
     return report
 
 
-def run_benchmark(output, decisions=DECISIONS_PER_BOT, *, progress=True, gravity=G):
+def run_benchmark(output, decisions=DECISIONS_PER_BOT, *, progress=True, gravity=G, seeds=None):
     if type(decisions) is not int or decisions < 1:
         raise ValueError("The benchmark requires a positive decision count")
-    output = Path(output)/"life-test"/"headless"
+    seeds = seeds if seeds is not None else select_life_seeds()
+    output = create_run_directory(output, "headless", seeds, gravity)
     rss_before, peak_before = memory_bytes()
-    pair = BenchmarkPair(gravity=gravity)
+    pair = BenchmarkPair(gravity=gravity, seeds=seeds)
     baseline = untrained_reference(gravity)
     rss_start, _ = memory_bytes()
     start, cpu_start = time.perf_counter(), time.process_time()

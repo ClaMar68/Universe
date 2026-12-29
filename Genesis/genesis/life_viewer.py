@@ -1,5 +1,4 @@
 from math import cos, sin, pi, radians, hypot
-from pathlib import Path
 import json
 import time
 
@@ -16,9 +15,10 @@ from .rest_trial import BED_CELL, CHAIR_CELL, TIRED_ENERGY
 from .humans import HumanMesh
 from .fauna import MEAT, SHELTER
 from .water_trial import VESSEL, Vessel
+from .life_seeds import select_life_seeds, create_run_directory
 from .life_benchmark import (
     BenchmarkPair, DECISIONS_PER_BOT, untrained_reference, finish_benchmark,
-    frame_statistics, memory_bytes, mib,
+    frame_statistics, memory_bytes, mib, live_observation,
 )
 
 CELL = 2.
@@ -503,13 +503,16 @@ class Arena:
 
 
 class LifeViewer(ShowBase):
-    def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G):
+    def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G, seeds=None):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
-        loadPrcFileData("", "window-title Genesis v20 | Adam and Eva | forest clearing\n"
+        seeds = seeds if seeds is not None else select_life_seeds()
+        run_output = create_run_directory(output, "3d", seeds, gravity)
+        loadPrcFileData("", "window-title Genesis v21 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         super().__init__()
+        self.output = run_output
         self.disableMouse()
         self.setBackgroundColor(.12, .16, .20, 1)
         self.camLens.setFov(62)
@@ -524,14 +527,14 @@ class LifeViewer(ShowBase):
         self.render.setLight(node)
         self.sphere = sphere_mesh()
         self.cube = box_mesh()
-        self.pair = BenchmarkPair(gravity=gravity)
+        self.pair = BenchmarkPair(gravity=gravity, seeds=seeds)
         self.overview_camera()
         self.tick_interval = max(0., float(tick_interval))
         self.subjects = self.pair.subjects
-        print("Genesis V20 | evaluating independent reference layouts...", flush=True)
+        print("Genesis V21 | evaluating independent reference layouts...", flush=True)
         self.baseline = untrained_reference(gravity)
         self.arena = Arena(self, self.pair)
-        self.title = OnscreenText(text="GENESIS / ADAM & EVA / V20", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V21 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -553,7 +556,6 @@ class LifeViewer(ShowBase):
                                   parent=self.a2dBottomCenter, pos=(0, .055), scale=.033,
                                   fg=(.91, .94, .96, 1), align=TextNode.ACenter,
                                   mayChange=True)
-        self.output = Path(output)/"life-test"/"3d"
         self.memory_before = memory_before
         self.decisions = decisions
         self.frames = []
@@ -786,23 +788,13 @@ class LifeViewer(ShowBase):
         return task.cont
 
 
-def run_graphical_benchmark(output, memory_before, gravity=G):
-    viewer = LifeViewer(output, memory_before, gravity=gravity)
+def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
+    viewer = LifeViewer(output, memory_before, gravity=gravity, seeds=seeds)
     try:
         viewer.run()
     finally:
         viewer.output.mkdir(parents=True, exist_ok=True)
-        env = viewer.pair.env
-        observation = {
-            "schema": "genesis-live-observation-v20",
-            "scenario": "v20-forest-clearing",
-            "metabolic_minutes_per_tick": METABOLIC_MINUTES_PER_TICK,
-            "simulated_metabolic_minutes": env.ticks*METABOLIC_MINUTES_PER_TICK,
-            "world_ticks": env.ticks,
-            "both_dead": env.finished,
-            "contacts": env.contact_summary(),
-            "individuals": [subject.stats(viewer.pair, i) for i, subject in enumerate(viewer.subjects)],
-        }
+        observation = live_observation(viewer.pair, viewer.output.name)
         (viewer.output/"observation.json").write_text(json.dumps(observation, indent=2), encoding="utf-8")
         for subject in viewer.subjects:
             name = subject.bot.name.lower()

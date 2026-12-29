@@ -16,20 +16,27 @@ def main():
     parser.add_argument("--world-config", default=str(Path(__file__).resolve().parents[1]/"config"/"continent.json"))
     parser.add_argument("--output", default=str(Path(__file__).resolve().parents[1]/"output"))
     parser.add_argument("--no-open", action="store_true")
+    seed_mode = parser.add_mutually_exclusive_group()
+    seed_mode.add_argument("--reference", action="store_true", help="Repeat the original fixed life-test run")
+    seed_mode.add_argument("--seed", type=int, help="Repeat a recorded V21 master seed")
     args = parser.parse_args()
+    if not args.life_test and (args.reference or args.seed is not None):
+        parser.error("--reference and --seed require --life-test")
     try:
         if args.life_test:
             from .life_benchmark import memory_bytes, run_benchmark
+            from .life_seeds import select_life_seeds
+            seeds = select_life_seeds(args.reference, args.seed)
             gravity = PhysicsProfile.load(args.profile).surface_gravity
             if args.no_open:
-                run_benchmark(args.output, gravity=gravity)
+                run_benchmark(args.output, gravity=gravity, seeds=seeds)
             else:
                 before = memory_bytes()
                 try:
                     from .life_viewer import run_graphical_benchmark
                 except ImportError as error:
                     parser.error(f"3D benchmark requires Panda3D and NumPy: {error}")
-                run_graphical_benchmark(args.output, before, gravity=gravity)
+                run_graphical_benchmark(args.output, before, gravity=gravity, seeds=seeds)
             return
         if args.view:
             try:

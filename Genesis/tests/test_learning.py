@@ -189,10 +189,13 @@ class LearningTests(unittest.TestCase):
     def test_report_and_serialized_models(self):
         with tempfile.TemporaryDirectory() as output:
             with contextlib.redirect_stdout(io.StringIO()):
-                report = run_benchmark(output, 1000, progress=False)
-            root = Path(output)/"life-test"/"headless"
+                from genesis.life_seeds import LifeSeeds
+                report = run_benchmark(output, 1000, progress=False, seeds=LifeSeeds.fixed())
+            root = Path(output)/"life-test"/"headless"/report["run_id"]
             self.assertEqual(report, json.loads((root/"report.json").read_text()))
             self.assertEqual(report["mode"], "headless")
+            self.assertEqual(report["seeds"], LifeSeeds.fixed().snapshot())
+            self.assertEqual(json.loads((root/"run.json").read_text())["seeds"], report["seeds"])
             self.assertGreater(report["training_world_ticks"], 0)
             self.assertLessEqual(report["training_world_ticks"], 1000)
             self.assertLessEqual(report["contacts"]["remaining_food"], report["contacts"]["initial_food"])
