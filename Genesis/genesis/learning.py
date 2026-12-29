@@ -181,13 +181,19 @@ class SharedHabitat:
     def visible_cells(self, position, heading):
         return local_cells(position, heading, self.size, self.min_cell)
 
+    def food_visible_at(self,cell):
+        return self.food.get(cell,0) > 0
+
+    def food_here(self,index):
+        return self.food.get(self.bodies[index].position,0) > 0
+
     def sense_resources(self, index):
         body = self.bodies[index]
         pos, memory = body.position, body.memory
         visible, nearby = self.visible_cells(pos, body.heading)
         seen_food, seen_water = [], []
         for cell, distance in visible:
-            food, water = self.food.get(cell, 0) > 0, cell in self.water
+            food, water = self.food_visible_at(cell), cell in self.water
             memory.remember(cell, food, water, self.ticks)
             if food:
                 seen_food.append((cell, distance))
@@ -202,7 +208,7 @@ class SharedHabitat:
             if seen and seen[0][1] == 0:
                 return describe(*seen[0], CUE_SEEN)
             scented = next(((cell, distance) for cell, distance in nearby
-                            if self.food.get(cell, 0) > 0), None) if odor else None
+                            if self.food_visible_at(cell)), None) if odor else None
             if seen and (scented is None or seen[0][1] <= scented[1]):
                 return describe(*seen[0], CUE_SEEN)
             if scented is not None:
@@ -244,7 +250,7 @@ class SharedHabitat:
         peer_offer = self.bodies[1-index].offer if contact[0] != 4 or contact[2] != 4 else 0
         walls = sum((1 << d) for d in range(4) if self.neighbor(pos, d) == pos)
         return (need_band(body.hunger), need_band(body.thirst), need_band(body.fatigue),
-                int(self.food.get(pos, 0) > 0), int(pos in self.water),
+                int(self.food_here(index)), int(pos in self.water),
                 food[0], water[0], *contact,
                 need_band(body.intimacy_need), need_band(body.offspring_need),
                 need_band(body.attachment_need), peer_offer,

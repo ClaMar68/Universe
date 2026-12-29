@@ -159,7 +159,7 @@ class DefenseHabitat(ForesightHabitat):
         for prey,i in candidates:
             d = distance(lion.position,prey.position)
             if (d > 4. or not self.line_clear(lion.position,prey.position)
-                    or self.ticks < self.lion_avoid_passage_until and prey.position in SHELTER):
+                    or self.ticks < self.lion_avoid_passage_until and prey.position in self.shelter):
                 continue
             tracked = self.lion_tracked is not None and self.lion_tracked[0] == i and self.ticks-self.lion_tracked[1] <= 3
             if i is not None and self.postures[i] in ("freeze","hide") and not tracked and d > 2.5:
@@ -219,7 +219,7 @@ class DefenseHabitat(ForesightHabitat):
         if held is not None:
             held.cell = cell
             self.experiments[index]["carried_steps"] += 1
-        if cell in SHELTER and origin not in SHELTER:
+        if cell in self.shelter and origin not in self.shelter:
             self.fauna_contacts[index]["shelter_entries"] += 1
         memory.counters["rapid_retreat_steps"] += 1
         self.event("defensive_reaction_step",index)

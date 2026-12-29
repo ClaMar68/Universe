@@ -20,25 +20,26 @@ WATER_CELL = (SIZE//2, SIZE//2)
 
 
 @lru_cache(maxsize=SIZE**4)
-def clear_line(origin, destination, door_half_width_cells=.2):
+def clear_line(origin, destination, door_half_width_cells=.2, bounds=(-.5,1.5,-.5,1.5), door_y=1.):
+    left,right,bottom,top = bounds
     ax, ay = origin
     bx, by = destination
     dx, dy = bx-ax, by-ay
     if dx:
-        t = (-.5-ax)/dx
-        if 0 < t < 1 and -.5 <= ay+t*dy <= 1.5:
+        t = (left-ax)/dx
+        if 0 < t < 1 and bottom <= ay+t*dy <= top:
             return False
-        t = (1.5-ax)/dx
+        t = (right-ax)/dx
         y = ay+t*dy
-        if 0 < t < 1 and -.5 <= y <= 1.5 and not 1.-door_half_width_cells <= y <= 1.+door_half_width_cells:
+        if 0 < t < 1 and bottom <= y <= top and not door_y-door_half_width_cells <= y <= door_y+door_half_width_cells:
             return False
     if dy:
-        t = (-.5-ay)/dy
-        if 0 < t < 1 and -.5 <= ax+t*dx <= 1.5:
+        t = (bottom-ay)/dy
+        if 0 < t < 1 and left <= ax+t*dx <= right:
             return False
-        t = (1.5-ay)/dy
+        t = (top-ay)/dy
         x = ax+t*dx
-        if 0 < t < 1 and -.5 <= x <= 1.5:
+        if 0 < t < 1 and left <= x <= right:
             return False
     return True
 
@@ -71,13 +72,13 @@ class Animal:
     def alive(self):
         return self.health > 0.
 
-    def snapshot(self):
+    def snapshot(self,shelter=SHELTER):
         return {
             "species": self.species, "position": list(self.position), "heading": self.heading,
             "alive": self.alive, "hunger": self.hunger, "thirst": self.thirst,
             "fatigue": self.fatigue, "health": self.health, "behavior": self.behavior,
             "lifetime_ticks": self.ticks, "trust": list(self.trust) if self.species == "cat" else None,
-            "in_shelter": self.position in SHELTER, "shelter_known": self.memory_shelter, "counters": dict(self.counters),
+            "in_shelter": self.position in shelter, "shelter_known": self.memory_shelter, "counters": dict(self.counters),
             "cumulative_raw_damage": dict(self.damage),
         }
 
@@ -86,6 +87,9 @@ class FaunaHabitat(ExperimentHabitat):
     action_names = FAUNA_ACTIONS
     water_cell = WATER_CELL
     tree_count = 4
+    shelter = SHELTER
+    shelter_bounds = (-.5,1.5,-.5,1.5)
+    door_in, door_out = DOOR_IN, DOOR_OUT
 
     def placement_range(self):
         return self.cell_range()
@@ -95,7 +99,6 @@ class FaunaHabitat(ExperimentHabitat):
         rng = Random(seed ^ 0x4F6A)
         self.animal_rng = Random(seed ^ 0xC481)
         self.water = set(self.water_sites())
-        self.shelter = SHELTER
         self.shelter_known = [False, False]
         self.fauna_cues = [(4, 4, 4, 4, 4, 4, 0, 0)]*2
         self.fauna_contacts = [Counter(), Counter()]
@@ -103,7 +106,7 @@ class FaunaHabitat(ExperimentHabitat):
         self.objects.clear()
         self._next_id = 1
         cells = [(x, y) for y in self.placement_range() for x in self.placement_range()
-                 if (x, y) not in SHELTER and (x, y) != self.water_cell]
+                 if (x, y) not in self.shelter and (x, y) != self.water_cell]
         self.food = {cell: 4 for cell in rng.sample(cells, 6)}
         for cell in rng.sample(cells, 5):
             for _ in range(2):
@@ -138,8 +141,8 @@ class FaunaHabitat(ExperimentHabitat):
 
     def neighbor(self, position, direction):
         destination = super().neighbor(position, direction)
-        if (position in SHELTER) != (destination in SHELTER):
-            if (position, destination) not in ((DOOR_IN, DOOR_OUT), (DOOR_OUT, DOOR_IN)):
+        if (position in self.shelter) != (destination in self.shelter):
+            if (position, destination) not in ((self.door_in, self.door_out), (self.door_out, self.door_in)):
                 return position
         return destination
 
@@ -147,7 +150,7 @@ class FaunaHabitat(ExperimentHabitat):
 
     @classmethod
     def line_clear(cls, origin, destination):
-        return clear_line(origin, destination, cls.door_half_width_cells)
+        return clear_line(origin, destination, cls.door_half_width_cells, cls.shelter_bounds, cls.door_in[1])
 
     def visible_cells(self, position, heading):
         return fauna_visible_cells(position, heading, self.size, self.min_cell)
@@ -194,10 +197,10 @@ class FaunaHabitat(ExperimentHabitat):
         visible = {cell for cell, _ in self.visible_cells(body.position, body.heading)[0]}
         cat_dir, cat_dist = self.animal_cue(index, self.cat, visible)
         lion_dir, lion_dist = self.animal_cue(index, self.lion, visible)
-        if body.position in SHELTER or any(cell in visible for cell in SHELTER):
+        if body.position in self.shelter or any(cell in visible for cell in self.shelter):
             self.shelter_known[index] = True
-        target = DOOR_IN if body.position == DOOR_OUT else DOOR_OUT
-        if body.position in SHELTER:
+        target = self.door_in if body.position == self.door_out else self.door_out
+        if body.position in self.shelter:
             home_dir, home_dist = 4, 0
         elif self.shelter_known[index]:
             home_dir = self.bearing(body.position, target)
@@ -207,7 +210,7 @@ class FaunaHabitat(ExperimentHabitat):
             home_dir, home_dist = 4, 4
         cat_here = int(self.cat.alive and body.position == self.cat.position and self.elevation[index] == 0.)
         cues = (cat_dir, cat_dist, lion_dir, lion_dist, home_dir, home_dist,
-                int(body.position in SHELTER), cat_here)
+                int(body.position in self.shelter), cat_here)
         self.fauna_cues[index] = cues
         return base + cues
 
@@ -258,7 +261,7 @@ class FaunaHabitat(ExperimentHabitat):
     def animal_neighbors(self, animal, position):
         for direction in range(4):
             cell = self.neighbor(position, direction)
-            if cell != position and not (animal.species == "lion" and cell in SHELTER):
+            if cell != position and not (animal.species == "lion" and cell in self.shelter):
                 yield direction, cell
 
     def can_enter_animal_cell(self, animal, cell):
@@ -267,7 +270,7 @@ class FaunaHabitat(ExperimentHabitat):
     def move_animal(self, animal, target):
         if target == animal.position:
             return
-        if animal.species == "lion" and target in SHELTER:
+        if animal.species == "lion" and target in self.shelter:
             return
         queue = deque([(animal.position, None)])
         seen = {animal.position}
@@ -281,7 +284,7 @@ class FaunaHabitat(ExperimentHabitat):
                 animal.position, animal.heading = cell, direction
                 animal.fatigue += .0015
                 animal.counters["moves"] += 1
-                if cell in SHELTER and previous not in SHELTER:
+                if cell in self.shelter and previous not in self.shelter:
                     animal.counters["shelter_entries"] += 1
                     self.animal_event(animal, "entered_shelter")
                 return
@@ -293,7 +296,7 @@ class FaunaHabitat(ExperimentHabitat):
     def find_meat(self, animal):
         available = [o for o in self.objects.values() if o.kind == MEAT and o.portions > 0
                      and o.holder is None and o.height == 0.
-                     and not (animal.species == "lion" and o.cell in SHELTER)
+                     and not (animal.species == "lion" and o.cell in self.shelter)
                      and self.distance(animal.position, o.cell) <= 5.
                      and self.line_clear(animal.position, o.cell)]
         return min(available, key=lambda obj: (self.distance(animal.position, obj.cell), obj.id)) if available else None
@@ -303,7 +306,7 @@ class FaunaHabitat(ExperimentHabitat):
 
     def lion_attack(self, prey, index, feedback):
         lion = self.lion
-        if lion.cooldown or not prey.alive or prey.position in SHELTER or prey.position != lion.position:
+        if lion.cooldown or not prey.alive or prey.position in self.shelter or prey.position != lion.position:
             return
         if index is not None and self.elevation[index] > 1.5:
             return
@@ -342,15 +345,15 @@ class FaunaHabitat(ExperimentHabitat):
     def human_or_cat_prey(self):
         lion = self.lion
         candidates = [(b, i) for i, b in enumerate(self.bodies)
-                      if b.alive and self.elevation[i] <= 1.5 and b.position not in SHELTER]
-        if self.cat.alive and self.cat.position not in SHELTER:
+                      if b.alive and self.elevation[i] <= 1.5 and b.position not in self.shelter]
+        if self.cat.alive and self.cat.position not in self.shelter:
             candidates.append((self.cat, None))
         visible = [(p, i) for p, i in candidates if self.distance(lion.position, p.position) <= 4.
                    and self.line_clear(lion.position, p.position)]
         return min(visible, key=lambda pi: self.distance(lion.position, pi[0].position)) if visible else None
 
     def cat_perceives_threat(self, animal):
-        return (self.lion.alive and animal.position not in SHELTER
+        return (self.lion.alive and animal.position not in self.shelter
                 and self.distance(animal.position, self.lion.position) <= 3.
                 and self.line_clear(animal.position, self.lion.position))
 
@@ -384,8 +387,8 @@ class FaunaHabitat(ExperimentHabitat):
             animal.memory_water = True
         meat = self.find_meat(animal) if animal.hunger >= self.animal_food_threshold(animal) else None
         threat = animal.species == "cat" and self.cat_perceives_threat(animal)
-        if animal.species == "cat" and (animal.position in SHELTER or
-                self.distance(animal.position, DOOR_OUT) <= 5. and self.line_clear(animal.position, DOOR_OUT)):
+        if animal.species == "cat" and (animal.position in self.shelter or
+                self.distance(animal.position, self.door_out) <= 5. and self.line_clear(animal.position, self.door_out)):
             animal.memory_shelter = True
         if animal.species == "cat" and self.cat_stays_in_shelter(animal):
             animal.behavior = "sheltering"
@@ -394,7 +397,7 @@ class FaunaHabitat(ExperimentHabitat):
         elif threat:
             animal.behavior = "fleeing"
             if animal.memory_shelter:
-                self.move_animal(animal, DOOR_IN)
+                self.move_animal(animal, self.door_in)
             else:
                 options = list(self.animal_neighbors(animal, animal.position))
                 if options:
@@ -453,10 +456,10 @@ class FaunaHabitat(ExperimentHabitat):
             self.animal_event(animal, "animal_died")
 
     def step(self, actions):
-        before = [body.position in SHELTER for body in self.bodies]
+        before = [body.position in self.shelter for body in self.bodies]
         feedback = list(super().step(actions))
         for i, body in enumerate(self.bodies):
-            if body.alive and body.position in SHELTER:
+            if body.alive and body.position in self.shelter:
                 self.fauna_contacts[i]["shelter_ticks"] += 1
                 if not before[i]:
                     self.fauna_contacts[i]["shelter_entries"] += 1
@@ -472,17 +475,17 @@ class FaunaHabitat(ExperimentHabitat):
         result = super().experiment_stats(index)
         result["fauna_interactions"] = dict(self.fauna_contacts[index])
         result["shelter_known"] = self.shelter_known[index]
-        result["in_shelter"] = self.bodies[index].position in SHELTER
+        result["in_shelter"] = self.bodies[index].position in self.shelter
         result["last_fauna_cues"] = list(self.fauna_cues[index])
         return result
 
     def contact_summary(self):
         result = super().contact_summary()
-        result["animals"] = [animal.snapshot() for animal in self.animals]
+        result["animals"] = [animal.snapshot(self.shelter) for animal in self.animals]
         result["animal_rations_eaten"] = self.animal_rations_eaten
         result["water_cells"] = [list(cell) for cell in sorted(self.water)]
-        result["shelter_cells"] = [list(cell) for cell in sorted(SHELTER)]
-        result["shelter_entrance"] = [list(DOOR_IN), list(DOOR_OUT)]
+        result["shelter_cells"] = [list(cell) for cell in sorted(self.shelter)]
+        result["shelter_entrance"] = [list(self.door_in), list(self.door_out)]
         meat = sum(o.portions for o in self.objects.values() if o.kind == MEAT)
         result["food_breakdown"]["other_object_portions"] -= meat
         result["food_breakdown"]["meat_portions"] = meat

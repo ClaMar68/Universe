@@ -29,10 +29,10 @@ class DiscoveryHabitat(FaunaHabitat):
                     and self.line_clear(animal.position, self.lion.position))
         if observed:
             self.cat_alert_until = self.ticks+CAT_ALERT_TICKS
-        return observed and animal.position not in SHELTER
+        return observed and animal.position not in self.shelter
 
     def cat_stays_in_shelter(self, animal):
-        return animal.position in SHELTER and self.ticks < self.cat_alert_until
+        return animal.position in self.shelter and self.ticks < self.cat_alert_until
 
     def detailed_peer_visible(self, index):
         seen, distance, _ = self.contact(index)
@@ -129,7 +129,8 @@ class DiscoveryHabitat(FaunaHabitat):
                         self.last_demonstrations[observer].append(effect)
                         self.witnessed[observer][effect[-1]] += 1
             if self.contacts[actor]["food_eaten"] > pre_ate[actor]:
-                loose = old_loose[actor] > self.food.get(old_positions[actor], 0)
+                loose = (old_loose[actor] > self.food.get(old_positions[actor], 0)
+                         or any(e[-1] == "table_food_eaten" for e in self.last_effects[actor]))
                 context = (0, 0, 0, 0, 0) if loose else self.action_contexts[actor]
                 effect = self.resource_effect(actor, 4, context, "consumed_food")
                 if can_see:

@@ -7,17 +7,22 @@ SHELTER_FOOD_CELL = (0, 1)
 
 
 class ShelterFoodHabitat(PlanningHabitat):
+    shelter_food_cell = SHELTER_FOOD_CELL
+
+    def shelter_food_access(self,cell):
+        return cell == self.shelter_food_cell
+
     def __init__(self, seed, **kwargs):
         super().__init__(seed, **kwargs)
         self.shelter_food_origin = next(iter(self.food))
         self.shelter_food_initial = self.food.pop(self.shelter_food_origin)
-        self.food[SHELTER_FOOD_CELL] = self.shelter_food_initial
+        self.food[self.shelter_food_cell] = self.shelter_food_initial
         self.shelter_food_depleted_tick = None
         self.shelter_trial_counters = [Counter(), Counter()]
 
     @property
     def shelter_food_remaining(self):
-        return self.food.get(SHELTER_FOOD_CELL, 0)
+        return self.food.get(self.shelter_food_cell, 0)
 
     def step(self, actions):
         before_positions = [body.position for body in self.bodies]
@@ -29,14 +34,14 @@ class ShelterFoodHabitat(PlanningHabitat):
             self.shelter_food_depleted_tick = self.ticks
         for i, body in enumerate(self.bodies):
             counter = self.shelter_trial_counters[i]
-            if (before_positions[i] == SHELTER_FOOD_CELL
+            if (self.shelter_food_access(before_positions[i])
                     and before_food > remaining
                     and self.contacts[i]["food_eaten"] > before_eaten[i]):
                 counter["shelter_food_eaten"] += 1
-            if not body.alive or body.position not in SHELTER:
+            if not body.alive or body.position not in self.shelter:
                 continue
             near_lion = self.lion.alive and self.distance(body.position, self.lion.position) <= 3.
-            entered = before_positions[i] not in SHELTER
+            entered = before_positions[i] not in self.shelter
             if remaining:
                 counter["ticks_inside_with_food"] += 1
                 if entered:
@@ -60,7 +65,7 @@ class ShelterFoodHabitat(PlanningHabitat):
         result = super().contact_summary()
         result["shelter_food_trial"] = {
             "original_cell": list(self.shelter_food_origin),
-            "shelter_cell": list(SHELTER_FOOD_CELL),
+            "shelter_cell": list(self.shelter_food_cell),
             "initial_portions": self.shelter_food_initial,
             "remaining_portions": self.shelter_food_remaining,
             "depleted_at_tick": self.shelter_food_depleted_tick,

@@ -93,7 +93,7 @@ class StateHabitat(WaterHabitat):
         place_cue = ("place:risk" if place is not None and place.risk >= 1. else
                      "place:refuge_estimate" if refuge is not None and refuge.confidence >= .4 else "place:unknown")
         return (*state, selected_cue, held_cue, int(self.source_reachable(index)),
-                int(self.elevation[index] == 0. and self.food.get(body.position, 0) > 0),
+                int(self.elevation[index] == 0. and self.food_here(index)),
                 surface, animals, place_cue)
 
     def planning_perception(self, index, state):

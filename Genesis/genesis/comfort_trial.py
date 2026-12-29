@@ -49,6 +49,16 @@ class ComfortHabitat(ResponseHabitat):
     shared_human_cells = True
     door_half_width_cells = .4
     revision = "26.1"
+    second_bed_cell, second_chair_cell, table_cell = SECOND_BED_CELL, SECOND_CHAIR_CELL, TABLE_CELL
+    table_render_offset = (0.,1.)
+    chair_render_offsets = {}
+    table_half_depth_m = .34
+
+    def furniture_claim(self,index,action):
+        return action == REST or self.required_action(index) == REST
+
+    def table_can_accept(self):
+        return len(self.table_items()) < TABLE_CAPACITY
 
     def __init__(self,seed,**kwargs):
         super().__init__(seed,**kwargs)
@@ -56,14 +66,14 @@ class ComfortHabitat(ResponseHabitat):
         self.comfort_counters = [Counter(),Counter()]
         self.passage_counters = Counter()
         self.rest_reservations = None
-        self.beds.append(self.add(BED,SECOND_BED_CELL,24.,.45,portable=False))
-        self.chairs.append(self.add(CHAIR,SECOND_CHAIR_CELL,7.,.65,portable=False))
-        self.table = self.add(TABLE,TABLE_CELL,20.,.55,portable=False)
-        self.table_access = frozenset((TABLE_CELL,SECOND_CHAIR_CELL))
+        self.beds.append(self.add(BED,self.second_bed_cell,24.,.45,portable=False))
+        self.chairs.append(self.add(CHAIR,self.second_chair_cell,7.,.65,portable=False))
+        self.table = self.add(TABLE,self.table_cell,20.,.55,portable=False)
+        self.table_access = frozenset((self.table_cell,self.chair_cell,self.second_chair_cell))
         for obj in tuple(self.objects.values()):
             if obj.kind in (STICK,ROCK) and obj.portable:
                 self.objects[obj.id] = self.material_object(obj)
-        occupied = {obj.cell for obj in self.objects.values()} | set(self.food) | set(self.pond_cells) | set(self.boulder_cells) | set(SHELTER)
+        occupied = {obj.cell for obj in self.objects.values()} | set(self.food) | set(self.pond_cells) | set(self.boulder_cells) | set(self.shelter)
         candidates = sorted(cell for cell in self.forest_cells
                             if cell not in occupied and -2<=cell[0]<=10 and -2<=cell[1]<=10)
         for cell in self.material_rng.sample(candidates,min(6,len(candidates))):
@@ -118,7 +128,7 @@ class ComfortHabitat(ResponseHabitat):
 
     def _release(self,index,action,obj,cell,energy=0.):
         on_table = (hasattr(self,"table") and action == DROP and self.selected(index) is self.table
-                    and self.reachable(index,self.table) and len(self.table_items()) < TABLE_CAPACITY
+                    and self.reachable(index,self.table) and self.table_can_accept()
                     and getattr(obj,"length_m",0.) <= .95)
         obj.supported_by = None
         if not on_table:
@@ -205,7 +215,7 @@ class ComfortHabitat(ResponseHabitat):
             for cell,obj in furniture.items():
                 surface = "bed" if obj.kind == BED else "chair"
                 candidates = [i for i,b in enumerate(self.bodies) if b.alive
-                              and places[i] is obj and (actions[i] == REST or self.required_action(i) == REST)]
+                              and places[i] is obj and self.furniture_claim(i,actions[i])]
                 if candidates:
                     self.rest_reservations[cell] = min(candidates,key=lambda i:(
                         self.bodies[i].resting_on != surface, (i-self.ticks)%2))
@@ -214,7 +224,7 @@ class ComfortHabitat(ResponseHabitat):
         finally:
             self.rest_reservations = None
         destinations = tuple(b.position for b in self.bodies)
-        door = {DOOR_IN,DOOR_OUT}
+        door = {self.door_in,self.door_out}
         if all(alive) and origins[0] != origins[1] and destinations == origins[::-1]:
             self.passage_counters["direct_swaps"] += 1
             if set(origins) == door:

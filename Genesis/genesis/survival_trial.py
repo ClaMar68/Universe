@@ -86,16 +86,16 @@ class SurvivalHabitat(DefenseHabitat):
         self.lion_burst_cells = 0
         self.cat_burst_cells = 0
         super().__init__(seed,**kwargs)
-        occupied = (set(self.food)|set(self.water)|set(self.boulder_exclusions())|set(SHELTER)|{DOOR_OUT}|{obj.cell for obj in self.objects.values()}
+        occupied = (set(self.food)|set(self.water)|set(self.boulder_exclusions())|set(self.shelter)|{self.door_out}|{obj.cell for obj in self.objects.values()}
                     |{b.position for b in self.bodies}|{a.position for a in self.animals})
         boulders = []
         for i,target in enumerate(self.boulder_targets):
             base, size = self.boulder_placement_bounds(i)
             candidates = [(x,y) for x in range(base+1,base+size-1) for y in range(base+1,base+size-1)
-                          if (x,y) not in occupied and distance((x,y),self.water_cell)>1. and distance((x,y),DOOR_OUT)>1.]
+                          if (x,y) not in occupied and distance((x,y),self.water_cell)>1. and distance((x,y),self.door_out)>1.]
             if not candidates:
                 candidates = [(x,y) for x in range(base,base+size) for y in range(base,base+size)
-                              if (x,y) not in occupied and distance((x,y),self.water_cell)>1. and distance((x,y),DOOR_OUT)>1.]
+                              if (x,y) not in occupied and distance((x,y),self.water_cell)>1. and distance((x,y),self.door_out)>1.]
             if not candidates:
                 raise RuntimeError("No unobstructed cell for the boulder")
             cell = min(candidates,key=lambda c:(distance(c,target),c))
@@ -288,7 +288,7 @@ class SurvivalHabitat(DefenseHabitat):
         if held is not None:
             held.cell = cell
             self.experiments[index]["carried_steps"] += 1
-        if cell in SHELTER and origin not in SHELTER:
+        if cell in self.shelter and origin not in self.shelter:
             self.fauna_contacts[index]["shelter_entries"] += 1
         m.counters["sprint_steps"] += 1
         self.defense[index].counters["rapid_retreat_steps"] += 1
@@ -342,13 +342,13 @@ class SurvivalHabitat(DefenseHabitat):
                 if human_credit[i] >= 1.-1e-12:
                     human_credit[i]-=1.
                     self.sprint_step(i,threats[i],phase)
-            if self.cat.alive and self.cat.position not in SHELTER and self.cat_perceives_threat(self.cat):
+            if self.cat.alive and self.cat.position not in self.shelter and self.cat_perceives_threat(self.cat):
                 cat_credit += CAT_SPEED*SUBSTEP_SECONDS/CELL_METRES
                 if cat_credit>=1.:
                     cat_credit-=1.
                     old = self.cat.position
                     if self.cat.memory_shelter:
-                        dest=DOOR_IN
+                        dest=self.door_in
                     else:
                         choices=list(self.animal_neighbors(self.cat,old))
                         dest=max((c for _,c in choices),key=lambda c:distance(c,animal.position),default=old)

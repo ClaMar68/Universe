@@ -113,7 +113,7 @@ class ResponseHabitat(NeedHabitat):
             return
         contact = (index is not None and prey.alive and not prey.sleeping
                    and not lion.cooldown and prey.position == lion.position
-                   and prey.position not in SHELTER and self.elevation[index] <= 1.5
+                   and prey.position not in self.shelter and self.elevation[index] <= 1.5
                    and self.chosen_actions[index] == DEFEND and self.postures[index] == "defend")
         if contact:
             m = self.response_counters[index]

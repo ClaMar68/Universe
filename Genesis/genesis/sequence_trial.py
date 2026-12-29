@@ -61,7 +61,7 @@ class SequenceHabitat(AnticipationHabitat):
         if nearby_water and not any(cell in visible for cell in self.water_sites()):
             return None
         return (object_cue(self.held(actor), held=True),
-                bool(self.elevation[actor] == 0. and self.food.get(body.position, 0)),
+                bool(self.elevation[actor] == 0. and self.food_here(actor)),
                 bool(nearby_water), bool(self.elevation[actor]))
 
     def step(self, actions):

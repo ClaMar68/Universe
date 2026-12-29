@@ -14,7 +14,7 @@ from genesis.water_trial import Vessel
 
 class ComfortTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair(seeds=LifeSeeds.fixed())
+        self.pair = BenchmarkPair(version=26,seeds=LifeSeeds.fixed())
         self.env = self.pair.env
         self.env.lion.health = self.env.cat.health = 0.
 

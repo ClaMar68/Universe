@@ -36,7 +36,7 @@ class ForestHabitat(LandscapeHabitat):
         self.zone_counters = {a.species: Counter() for a in self.animals}
         self.visited_zones = {a.species: set() for a in self.animals}
         clearing_dry = sorted(self.clearing-self.pond_cells-self.boulder_cells)
-        dry_resources = [c for c in clearing_dry if c not in SHELTER and c != DOOR_OUT]
+        dry_resources = [c for c in clearing_dry if c not in self.shelter and c != self.door_out]
         def nearest(origin, cells):
             return min(cells, key=lambda c: (distance(c,origin),c))
         for rock in self.boulders:
@@ -49,7 +49,7 @@ class ForestHabitat(LandscapeHabitat):
             for stock in (self.food,self.natural_capacity,self.natural_food):
                 stock[target] = stock.pop(cell)
         for obj in self.objects.values():
-            if obj.kind not in (TREE,FRUIT) and obj.cell in self.pond_cells:
+            if obj.kind not in (TREE,FRUIT) and (obj.cell in self.pond_cells or isinstance(obj,Vessel) and obj.cell in self.shelter):
                 obj.cell = nearest(obj.cell, sorted(self.shore) if isinstance(obj,Vessel) else dry_resources)
         occupied = set(self.boulder_cells)
         fruit_trees = [o for o in self.objects.values() if o.kind == TREE]
@@ -84,7 +84,7 @@ class ForestHabitat(LandscapeHabitat):
         self.geometry_cache.clear()
         used = set()
         for body in self.bodies:
-            if body.position in self.pond_cells or body.position in used:
+            if body.position in self.pond_cells or body.position in self.shelter or body.position in used:
                 body.position = nearest(body.position, sorted(self.shore-used))
             used.add(body.position)
             body.heading = self.bearing(body.position,self.water_cell)
@@ -157,13 +157,13 @@ class ForestHabitat(LandscapeHabitat):
         if animal is self.lion:
             if animal.hunger >= self.hunting_hunger:
                 mode = "searching_prey"
-                candidates = self.clearing-self.pond_cells-self.boulder_cells-SHELTER
+                candidates = self.clearing-self.pond_cells-self.boulder_cells-self.shelter
             else:
                 mode = "returning_to_forest" if animal.position in self.clearing else "forest_roaming"
                 candidates = self.forest_cells-self.boulder_cells
         else:
             mode = "wandering"
-            candidates = (self.clearing|self.forest_cells)-self.pond_cells-self.boulder_cells-SHELTER
+            candidates = (self.clearing|self.forest_cells)-self.pond_cells-self.boulder_cells-self.shelter
         old_mode, target = self.patrol_goals.get(animal.species,(None,None))
         if mode != old_mode or target == animal.position or target not in candidates:
             if mode == "returning_to_forest":

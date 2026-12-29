@@ -167,7 +167,8 @@ class PersonVisual:
         self.motion_points = ()
         self.motion_tick = None
 
-    def place(self, body, now, changed_world=False, animate=False, elevation=0., interval=TICK_INTERVAL, micro_path=(), tick=None, bed_cells=(BED_CELL,),chair_cells=(CHAIR_CELL,),lane=None):
+    def place(self, body, now, changed_world=False, animate=False, elevation=0., interval=TICK_INTERVAL, micro_path=(), tick=None, bed_cells=(BED_CELL,),chair_cells=(CHAIR_CELL,),lane=None,chair_offsets=None,table_cell=None):
+        chair_offsets = chair_offsets or {}
         x, y = body.position
         seated = body.alive and body.resting_on == "chair"
         lying = body.alive and (body.resting_on == "bed" or body.sleeping and not seated)
@@ -176,7 +177,10 @@ class PersonVisual:
         def position(cell, on_furniture=False):
             a,b = cell
             if on_furniture:
-                dx,dy = 0.,0.
+                dx,dy = chair_offsets.get(cell,(0.,0.)) if seated else (0.,0.)
+            elif lane is not None and cell == table_cell:
+                sign = -1. if lane == 0 else 1.
+                dx,dy = .85*sign,.20*sign
             elif lane is not None:
                 dx,dy = pedestrian_offset(lane,cell,bed_cells,chair_cells)
             else:
@@ -234,9 +238,9 @@ class PersonVisual:
                               elevation+self.lying_clearance+(.40 if body.resting_on == "bed" else 0.))
         elif seated:
             self.walking = False
-            self.actor.setH(180 if body.position == SECOND_CHAIR_CELL else 0)
+            self.actor.setH(180 if len(chair_cells)>1 and body.position == chair_cells[-1] else 0)
             self.actor.setP(0)
-            self.actor.setPos(x*CELL, y*CELL, elevation)
+            self.actor.setPos(*pos)
         else:
             self.actor.setP(0)
         frame = (10 if seated else 9 if body.alive and body.signaling else
@@ -319,7 +323,9 @@ class Arena:
     def build_shelter(self):
         root = self.root.attachNewNode("protected-shelter")
         card = CardMaker("shelter-floor")
-        card.setFrame(-1., 3., -1., 3.)
+        env = self.pair.env
+        left,right,bottom,top = (v*CELL for v in env.shelter_bounds)
+        card.setFrame(left,right,bottom,top)
         floor = root.attachNewNode(card.generate())
         floor.setP(-90)
         floor.setZ(.025)
@@ -333,12 +339,13 @@ class Arena:
             wall.setH(heading)
             wall.setColor(.59, .54, .44, 1)
             wall.setTwoSided(True)
-        panel("north-wall", -1, -1, 4, 0)
-        panel("south-wall", -1, 3, 4, 0)
-        panel("west-wall", -1, -1, 4, 90)
-        half = self.pair.env.door_half_width_cells*CELL
-        panel("east-wall-a", 3, -1, 3.-half, 90)
-        panel("east-wall-b", 3, 2.+half, 1.-half, 90)
+        panel("north-wall",left,bottom,right-left,0)
+        panel("south-wall",left,top,right-left,0)
+        panel("west-wall",left,bottom,top-bottom,90)
+        half = env.door_half_width_cells*CELL
+        opening = env.door_in[1]*CELL
+        panel("east-wall-a",right,bottom,opening-half-bottom,90)
+        panel("east-wall-b",right,opening+half,top-opening-half,90)
         return root
 
     def make_animal(self, species):
@@ -392,7 +399,7 @@ class Arena:
             self.box(root, (0, 0, .33), (.41, .87, .07), (.67, .57, .41, 1))
             self.box(root, (0, -.68, .43), (.32, .16, .035), (.78, .73, .60, 1))
         elif obj.kind == CHAIR:
-            if obj.cell == SECOND_CHAIR_CELL:
+            if obj.cell == self.pair.env.second_chair_cell:
                 root.setH(180)
             wood = (.37, .25, .14, 1)
             for x in (-.20, .20):
@@ -404,10 +411,11 @@ class Arena:
             self.box(root, (0, -.22, .84), (.24, .045, .12), wood)
         elif obj.kind == TABLE:
             wood = (.37,.25,.14,1)
+            depth = self.pair.env.table_half_depth_m
             for x in (-.48,.48):
-                for y in (-.25,.25):
+                for y in (-(depth-.09),depth-.09):
                     self.box(root,(x,y,.35),(.045,.045,.35),wood)
-            self.box(root,(0,0,.70),(.62,.34,.04),(.49,.34,.21,1))
+            self.box(root,(0,0,.70),(.62,depth,.04),(.49,.34,.21,1))
         elif obj.kind == TREE:
             self.ball(root, (0, 0, 1.28), (.16, .16, 1.28), (.38, .23, .13, 1))
             self.ball(root, (0, 0, 2.65), (.82, .76, .66), (.16, .36, .12, 1))
@@ -453,7 +461,12 @@ class Arena:
             surface.setName("water-surface")
             surface.hide()
         elif obj.kind == LOOSE_FOOD:
-            self.ball(root, (0, 0, .07), (.12, .10, .07), (.37, .72, .24, 1))
+            if obj is getattr(self.pair.env,"table_supply",None):
+                for n in range(self.pair.env.table_supply_capacity):
+                    angle = n*2*pi/self.pair.env.table_supply_capacity
+                    self.ball(root,(.16*cos(angle),.16*sin(angle),.07),(.10,.09,.07),(.37,.72,.24,1)).setName(f"portion-{n}")
+            else:
+                self.ball(root, (0, 0, .07), (.12, .10, .07), (.37, .72, .24, 1))
         elif obj.kind == FRUIT:
             for n in range(3):
                 angle = n*2*pi/3
@@ -477,12 +490,18 @@ class Arena:
                 dx, dy = DIRECTIONS[env.bodies[obj.holder].heading]
                 root.setPos(x+.33*dy+.17*dx, y-.33*dx+.17*dy, z+1.)
             elif obj.kind == TABLE:
-                root.setPos(obj.cell[0]*CELL,obj.cell[1]*CELL+1.,0.)
+                dx,dy = env.table_render_offset
+                root.setPos(obj.cell[0]*CELL+dx,obj.cell[1]*CELL+dy,0.)
             elif obj.supported_by is not None:
+                dx,dy = env.table_render_offset
                 angle = obj.id*2.39996323
-                root.setPos(obj.cell[0]*CELL+.38*cos(angle),obj.cell[1]*CELL+1.+.19*sin(angle),obj.height)
+                if obj is getattr(env,"table_supply",None):
+                    root.setPos(obj.cell[0]*CELL+dx,obj.cell[1]*CELL+dy,obj.height)
+                else:
+                    root.setPos(obj.cell[0]*CELL+dx+.38*cos(angle),obj.cell[1]*CELL+dy+(env.table_half_depth_m-.15)*sin(angle),obj.height)
             elif obj.kind in (BED, CHAIR) or obj.kind == ROCK and not obj.portable:
-                root.setPos(obj.cell[0]*CELL, obj.cell[1]*CELL, 0.)
+                dx,dy = env.chair_render_offsets.get(obj.cell,(0.,0.)) if obj.kind == CHAIR else (0.,0.)
+                root.setPos(obj.cell[0]*CELL+dx,obj.cell[1]*CELL+dy,0.)
             elif obj.kind == TREE:
                 offset = 0. if hasattr(env,"tree_cells") else .32
                 root.setPos(obj.cell[0]*CELL+offset, obj.cell[1]*CELL+offset, 0.)
@@ -492,7 +511,11 @@ class Arena:
             else:
                 angle = obj.id*2.39996323
                 root.setPos(obj.cell[0]*CELL+.55*cos(angle), obj.cell[1]*CELL+.55*sin(angle), obj.height)
-            if obj.kind == NUT:
+            if obj is getattr(env,"table_supply",None):
+                for n in range(env.table_supply_capacity):
+                    node = root.find(f"portion-{n}")
+                    node.show() if n < obj.portions else node.hide()
+            elif obj.kind == NUT:
                 root.find("shell").hide() if obj.fractured else root.find("shell").show()
                 root.find("kernel").show() if obj.fractured else root.find("kernel").hide()
             elif obj.kind == MEAT:
@@ -548,7 +571,8 @@ class Arena:
         for i, (person, body) in enumerate(zip(self.people, env.bodies)):
             person.place(body, now, changed, animate, env.elevation[i], tick_interval, env.micro_paths[i], env.ticks,
                          tuple(obj.cell for obj in env.beds),tuple(obj.cell for obj in env.chairs),
-                         lane=i if env.shared_human_cells else None)
+                         lane=i if env.shared_human_cells else None,chair_offsets=env.chair_render_offsets,
+                         table_cell=env.table.cell if hasattr(env,"table_supply") else None)
 
 
 class LifeViewer(ShowBase):
@@ -557,19 +581,19 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v26.1 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v27 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V26.1 | preparing world and 3D geometry before opening the window...",flush=True)
+        print("Genesis V27 | preparing world and 3D geometry before opening the window...",flush=True)
         pair = BenchmarkPair(gravity=gravity,seeds=seeds)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V26.1 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V27 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V26.1 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V27 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
@@ -594,7 +618,7 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V26.1 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V27 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -657,7 +681,7 @@ class LifeViewer(ShowBase):
         report_status = " | report pending" if self.report_future is not None else " | report failed (see console)" if self.report_error else ""
         self.status.setText(status+report_status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
                             f" | {env.size*CELL:g} x {env.size*CELL:g} m | food {env.food_remaining()}/{env.initial_food+env.regrown_food} (+{env.regrown_food} regrown) | sealed {sealed} | attached {high}"
-                            f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock})"
+                            f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock}) | table {sum(o.portions for o in env.table_items())}"
                             f" | water {env.source_ml/1000:.1f} L | shelter {env.shelter_water()} ml")
         self.animal_text.setText("\n".join(
             f"{animal.species.capitalize()} | {'clearing' if animal.position in env.clearing else 'forest'} | {animal.behavior.replace('_', ' ')} | "
@@ -715,7 +739,7 @@ class LifeViewer(ShowBase):
                          f"Target {label(target)} | hand {label(held)} | height {env.elevation[i]:.1f} m\n"
                          f"Inspected {effects['inspected']} | nuts opened {effects['nuts_opened']} | "
                          f"fruit/nut eaten {effects['fruit_eaten']+effects['nut_eaten']} | witnessed {sum(env.witnessed[i].values())}\n"
-                         f"Shelter: {'inside' if e.position in SHELTER else 'known' if env.shelter_known[i] else 'unknown'} | "
+                         f"Shelter: {'inside' if e.position in env.shelter else 'known' if env.shelter_known[i] else 'unknown'} | "
                          f"cat touches {env.fauna_contacts[i]['cat_touched']} | lion attacks {env.fauna_contacts[i]['lion_attacks']}\n"
                          f"Watch {env.social_contacts[i]['watch_successes']} | witnessed food/water "
                          f"{env.social_contacts[i]['witnessed_food']}/{env.social_contacts[i]['witnessed_water']} | "
@@ -813,7 +837,7 @@ class LifeViewer(ShowBase):
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
                         cached_pose_meshes_per_person=11,
                         geometry_preparation_seconds=self.preparation_seconds,
-                        window_creation_seconds=self.window_creation_seconds, viewer_revision="26.1",
+                        window_creation_seconds=self.window_creation_seconds, viewer_revision="27",
                         max_simulation_tick_ms=self.max_simulation_tick_ms,
                         report_execution="separate_process_snapshot")
         self.done = True
@@ -827,7 +851,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V26.1 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print("Genesis V27 | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -839,7 +863,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V26.1 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V27 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -892,7 +916,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V26.1 | window closed | finishing report in console...",flush=True)
+                print("Genesis V27 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()
@@ -912,7 +936,7 @@ def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
         try:
             viewer.output.mkdir(parents=True, exist_ok=True)
             observation = live_observation(viewer.pair, viewer.output.name)
-            observation["viewer"] = {"revision":"26.1",
+            observation["viewer"] = {"revision":"27",
                                      "geometry_preparation_seconds":viewer.preparation_seconds,
                                      "window_creation_seconds":viewer.window_creation_seconds,
                                      "max_simulation_tick_ms":viewer.max_simulation_tick_ms,

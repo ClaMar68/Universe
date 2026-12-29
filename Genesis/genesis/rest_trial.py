@@ -15,10 +15,14 @@ SLEEP_RECOVERY = {"ground": .014, "bed": .018, "chair": .016}
 
 
 class RestHabitat(ShelterFoodHabitat):
+    bed_cell, chair_cell = BED_CELL, CHAIR_CELL
+
+    def action_surface(self,index,action):
+        return self.surface(index) if action == REST else None
     def __init__(self, seed, **kwargs):
         super().__init__(seed, **kwargs)
-        self.bed = self.add(BED, BED_CELL, 24., .45, portable=False)
-        self.chair = self.add(CHAIR, CHAIR_CELL, 7., .65, portable=False)
+        self.bed = self.add(BED, self.bed_cell, 24., .45, portable=False)
+        self.chair = self.add(CHAIR, self.chair_cell, 7., .65, portable=False)
         self.beds = [self.bed]
         self.chairs = [self.chair]
         self.rest_counters = [Counter(), Counter()]
@@ -78,7 +82,7 @@ class RestHabitat(ShelterFoodHabitat):
                 counter["exhaustion_sleep_starts" if forced else "voluntary_sleep_starts"] += 1
                 counter["sleep_started_on_" + self.surface(i)] += 1
                 self.event("sleep_started_exhaustion" if forced else "sleep_started", i)
-            body.resting_on = self.surface(i) if actions[i] == REST else None
+            body.resting_on = self.action_surface(i,actions[i])
             if body.energy <= TIRED_ENERGY + 1e-12:
                 counter["tired_ticks"] += 1
             if body.sleeping:

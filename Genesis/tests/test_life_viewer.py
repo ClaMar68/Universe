@@ -51,6 +51,16 @@ class LifeViewerTests(unittest.TestCase):
                 self.assertEqual(len(viewer.pair.env.beds),2)
                 self.assertEqual(len(viewer.pair.env.chairs),2)
                 self.assertFalse(viewer.arena.object_nodes[viewer.pair.env.table.id].isEmpty())
+                env = viewer.pair.env
+                self.assertEqual(len(env.shelter),9)
+                root=viewer.arena.object_nodes[env.table.id]
+                food=viewer.arena.object_nodes[env.table_supply.id]
+                self.assertAlmostEqual(root.getX(), food.getX())
+                self.assertAlmostEqual(root.getY(), food.getY())
+                self.assertAlmostEqual(food.getZ(),.74,places=5)
+                self.assertFalse(food.isHidden())
+                self.assertEqual(len(food.getChildren()),env.table_supply_capacity)
+
                 for obj in (*viewer.pair.env.beds,*viewer.pair.env.chairs):
                     self.assertFalse(viewer.arena.object_nodes[obj.id].isEmpty())
                 self.assertTrue(all(n > 20000 for n in viewer.report["graphics"]["human_triangles"]))

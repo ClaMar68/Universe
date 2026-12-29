@@ -95,23 +95,23 @@ class CausalHabitat(CommunityHabitat):
         visible = [(p, i) for p, i in candidates
                    if distance(lion.position, p.position) <= 4.
                    and self.line_clear(lion.position, p.position)
-                   and not (self.ticks < self.lion_avoid_passage_until and p.position in SHELTER)]
+                   and not (self.ticks < self.lion_avoid_passage_until and p.position in self.shelter)]
         target = min(visible, key=lambda pi: distance(lion.position, pi[0].position)) if visible else None
         if target is not None:
             self.lion_last_seen = (target[0].position, self.ticks)
         return target
 
     def move_animal(self, animal, target):
-        if animal.species != "lion" or target not in SHELTER:
+        if animal.species != "lion" or target not in self.shelter:
             return super().move_animal(animal, target)
         if self.ticks < self.lion_avoid_passage_until:
             return
-        if animal.position != DOOR_OUT:
-            return super().move_animal(animal, DOOR_OUT)
-        animal.heading = self.bearing(DOOR_OUT, DOOR_IN)
+        if animal.position != self.door_out:
+            return super().move_animal(animal, self.door_out)
+        animal.heading = self.bearing(self.door_out, self.door_in)
         animal.fatigue += .0015
         animal.counters["blocked_passage_attempts"] += 1
-        self.blocked_attempt = (DOOR_OUT, DOOR_IN)
+        self.blocked_attempt = (self.door_out, self.door_in)
         self.animal_event(animal, "blocked_passage_attempt")
         if self.ticks-self.lion_last_block > EPISODE_TICKS:
             self.lion_retry_count = 0
@@ -134,7 +134,7 @@ class CausalHabitat(CommunityHabitat):
                 and self.lion_last_seen == old_seen and animal.hunger >= .62
                 and animal.thirst < .55 and animal.fatigue < .68
                 and animal.behavior in ("resting", "wandering")
-                and old_seen[0] in SHELTER and 0 < self.ticks-old_seen[1] <= 3):
+                and old_seen[0] in self.shelter and 0 < self.ticks-old_seen[1] <= 3):
             animal.behavior = "hunting"
             self.move_animal(animal, old_seen[0])
 
