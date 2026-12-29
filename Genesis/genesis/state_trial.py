@@ -23,7 +23,8 @@ def object_cue(obj, held=False):
     elif obj.kind in (NUT, FRUIT, LOOSE_FOOD, MEAT):
         content = "sealed" if obj.sealed else "present" if obj.portions else "empty"
     prefix = "held" if held else "object"
-    return f"{prefix}:{obj.kind}:{shape}:{level}:{content}"
+    form = getattr(obj,"material_cue",None)
+    return f"{prefix}:{obj.kind}:{shape}:{level}{':'+form if form else ''}:{content}"
 
 
 @dataclass(frozen=True)

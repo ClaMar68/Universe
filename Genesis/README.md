@@ -138,6 +138,28 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### V26 – Gemeinsamer Wohnraum und natürliche Materialexperimente
+
+Die vier bisherigen begehbaren Zellen des 4 × 4 m geschützten Raums bleiben erhalten. Darin stehen jetzt zwei Betten, zwei Stühle und ein gemeinsamer Tisch. Die Möbel sind vom Beobachter bewusst vorbereitete Versuchsausstattung, keine Erfindungen der Individuen. Beide Menschen können gleichzeitig auf unterschiedlichen Möbeln ruhen; keine Zuordnung nach Geschlecht. Die vorhandenen Regenerationsraten, Tierregeln, Nahrungsmengen, Wasserquelle und Sieben-Tage-Regeneration bleiben unverändert.
+
+- Der Tisch ist ein festes Objekt mit 0,74 m hohem Ablagebereich und im Rastermodell Platz für höchstens sechs geeignete Gegenstände. Er ist von beiden Stuhlzellen erreichbar. Ein lokal ausgewählter Tisch kann beim bestehenden Ablegen als Auflage dienen; auch vom anderen Sitzplatz lassen sich abgelegte Nahrung und Gefäße wieder aufnehmen oder nutzen. Lose Nahrungsportionen werden dabei als echte Objekte auf dem Tisch bilanziert. Zu lange Gegenstände werden weiterhin am Boden abgelegt. Das räumliche Raster bildet die Tischfläche vereinfacht ab; es gibt keine frei aufgelöste Möbelkollision. Die Agenten erhalten keine Instruktion, Tisch, Stuhl oder Bett zu benutzen.
+- Vorhandene tragbare Steine und Äste erhalten sichtbare Größen-, Form- und Zustandsmerkmale. Sechs weitere natürliche längere Äste liegen an freien Waldrandzellen. Die Materialparameter sind idealisierte Versuchsannahmen. Masse, Querschnitt und Verschleiß beeinflussen die Bruchschwelle; Länge und Zustand beeinflussen modellhaft die bereits vorhandene Gegenwehr. Bei hinreichender mechanischer Beanspruchung ändern sich Materialzustand und bei geeigneten Ästen Länge und Endform; beim Bruch bleiben Gesamtmasse und summierte Astlänge erhalten. Die Q-Lernmodelle können die sichtbaren Größen- und Formkategorien unterscheiden und aus ihren eigenen Handlungen lernen.
+- Es gibt keine fertigen Speere, Baupläne oder vorgegebenen Herstellungshandlungen, keine garantierte wirksame Gegenwehr. Diese Version simuliert Bruch, Verschleiß und Ablage, noch keine durchgehend aufgelöste Kontaktmechanik, freie Formbearbeitung oder dauerhafte Verbindung mehrerer Teile. Die Lernbasis aus V25 bleibt bestehen. Ältere Läufe können weiterhin mit `BenchmarkPair(version=25)` wiederholt werden. Die V25.1-Prozessentkopplung des Viewers bleibt erhalten.
+- In der Beobachtung stehen `contacts.comfort_trial`, alle vorhandenen Möbel-IDs, abgelegte Objekte und die Materialmassenbilanz sowie die tatsächlichen Materialveränderungen und Ablage-/Aufnahmeversuche. Die getrennte Referenzauswertung benutzt ebenfalls V26.
+
+Zwei vollständige Wiederholungen früherer V25.1-Startwerte ohne 3D-Ausgabe (Ticks je Person):
+
+| Master-Seed | V25 Adam / Eva | V26 Adam / Eva |
+|---|---:|---:|
+| 2439881665662006889 | 1941 / 2363 | 1626 / 3245 |
+| 10130594950021429613 | 1668 / 2214 | 1666 / 3426 |
+
+Eva nutzte in beiden Läufen einen Stuhl zum Schlafen; in einem Lauf auch ein Bett. Alle Individuen starben weiterhin, in diesen beiden Läufen ohne Hunger- oder Durstschäden. Die Material-, Nahrungs- und Wasserbilanzen sind erhalten. Insgesamt entstanden sieben Astfragmente; eine Tischablage wurde in den freien Läufen noch nicht beobachtet. Die kontrollierten Funktionstests prüfen die tatsächliche Nutzung beider Schlafplätze und die Ablage und Entnahme über beide Sitzplätze getrennt. Aus zwei Durchläufen folgt keine allgemeine Verbesserung der Überlebenswahrscheinlichkeit.
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --life-test --output output-v26
+```
+
 ### V25.1 – 3D-Start und F-Taste von der Referenzauswertung entkoppelt
 
 Diese Korrektur betrifft ausschließlich den 3D-Beobachter und die Berichtsausgabe. Die wissenschaftliche Experimentversion bleibt V25; Seed-Ableitung, KI, Tierverhalten, Heilung und physische Regeln sind unverändert. V25 hatte trotz Hintergrund-Thread an zwei Stellen weiter auf die Auswertung gewartet. Die Meldung „Keine Rückmeldung“ unter Windows wurde dadurch laut Benutzertest länger statt kürzer.

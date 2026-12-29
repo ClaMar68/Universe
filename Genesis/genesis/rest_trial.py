@@ -19,15 +19,17 @@ class RestHabitat(ShelterFoodHabitat):
         super().__init__(seed, **kwargs)
         self.bed = self.add(BED, BED_CELL, 24., .45, portable=False)
         self.chair = self.add(CHAIR, CHAIR_CELL, 7., .65, portable=False)
+        self.beds = [self.bed]
+        self.chairs = [self.chair]
         self.rest_counters = [Counter(), Counter()]
         self.wake_guard = [False, False]
 
     def surface(self, index):
         body = self.bodies[index]
         if self.elevation[index] == 0.:
-            if body.position == self.bed.cell:
+            if any(body.position == obj.cell for obj in self.beds):
                 return "bed"
-            if body.position == self.chair.cell:
+            if any(body.position == obj.cell for obj in self.chairs):
                 return "chair"
         return "ground"
 

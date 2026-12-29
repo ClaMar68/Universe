@@ -10,9 +10,9 @@ EXPERIMENT_ACTIONS = ACTIONS + (
 )
 FOCUS, INSPECT, TAKE, DROP, PUSH, STRIKE, THROW, CLIMB, DESCEND = range(len(ACTIONS), len(EXPERIMENT_ACTIONS))
 ROCK, STICK, NUT, TREE, FRUIT = range(1, 6)
-BED, CHAIR, LOOSE_FOOD = 7, 8, 9
+BED, CHAIR, LOOSE_FOOD, TABLE = 7, 8, 9, 11
 KINDS = {0: "none", ROCK: "stone", STICK: "branch", NUT: "nut", TREE: "tree", FRUIT: "fruit",
-         BED: "bed", CHAIR: "chair", LOOSE_FOOD: "loose_food"}
+         BED: "bed", CHAIR: "chair", LOOSE_FOOD: "loose_food", TABLE: "table"}
 G = 9.80665
 REACH = 1.5
 TREE_HEIGHT = 2.4
@@ -35,6 +35,7 @@ class PhysicalObject:
     attachment_energy: float = 0.
     holder: int | None = None
     fractured: bool = False
+    supported_by: int | None = None
 
     @property
     def signature(self):
@@ -48,7 +49,7 @@ class PhysicalObject:
             "sealed": self.sealed, "portable": self.portable, "climbable": self.climbable,
             "height_m": self.height, "parent": self.parent, "holder": self.holder,
             "fractured": self.fractured,
-        }
+        } | ({"supported_by":self.supported_by} if self.supported_by is not None else {})
 
 
 class ExperimentHabitat(SharedHabitat):

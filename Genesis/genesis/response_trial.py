@@ -104,6 +104,9 @@ class ResponseHabitat(NeedHabitat):
             return False
         return super().sprint_step(index,threat,phase)
 
+    def counter_leverage(self, held):
+        return min(1., held.mass*(.3+.7*held.hardness)) if held is not None else 0.
+
     def lion_attack(self, prey, index, feedback):
         lion = self.lion
         if not lion.alive:
@@ -116,7 +119,7 @@ class ResponseHabitat(NeedHabitat):
             m = self.response_counters[index]
             m["counter_attempts"] += 1
             held = self.held(index)
-            leverage = min(1., held.mass*(.3+.7*held.hardness)) if held is not None else 0.
+            leverage = self.counter_leverage(held)
             if held is not None:
                 m["counter_with_object"] += 1
             other = self.bodies[1-index]

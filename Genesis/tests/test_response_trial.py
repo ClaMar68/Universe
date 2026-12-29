@@ -14,7 +14,7 @@ from genesis.need_trial import NeedHabitat
 
 class ResponseTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair()
+        self.pair = BenchmarkPair(version=25)
         self.env = self.pair.env
         self.bot = self.pair.subjects[0].bot
         self.body = self.env.bodies[0]
