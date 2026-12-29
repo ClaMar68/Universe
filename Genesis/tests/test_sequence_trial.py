@@ -13,7 +13,7 @@ from genesis.sequence_trial import (SequenceHabitat, SequenceLearner, SequenceSe
 
 class SequenceTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair()
+        self.pair = BenchmarkPair(version=23)
         self.env = self.pair.env
         self.bot = self.pair.subjects[0].bot
         self.s = self.bot.session

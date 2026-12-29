@@ -138,6 +138,31 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### V24 – Bedürfnisbezogene Suche statt Wiederholung bekannter Handlungen
+
+Die beiden V23-Beobachtungsberichte vom 29.12.2026 zeigen ein konkretes Entscheidungsproblem: Im Lauf mit Master-Seed 17042989133323433218 aßen beide Menschen keine einzige Portion, obwohl sie bereits mehrere Nahrungsorte wahrgenommen hatten. Beide unternahmen jeweils nur vier Essversuche, dagegen 96 bzw. 93 Trinkversuche. Die alte Auswahl konnte eine bereits bekannte Handlung für ein weniger akutes Bedürfnis gegenüber der unerlernten Lösung eines dringenden anderen Bedürfnisses bevorzugen.
+
+- Dringender Hunger oder Durst (ab 60 % und 15 Prozentpunkten Abstand zu den konkurrierenden Bedürfnissen; ab 82 % auch bei gleichzeitig kritischem Hunger und Durst) erhält eine eigene Suchphase. Bei nahezu gleich dringenden Bedürfnissen wird die bisherige Priorität nicht sofort verworfen. Die Schwellen sind Modellannahmen, keine gemessenen menschlichen Grenzwerte. Akute Müdigkeit und wahrgenommene Bedrohung begrenzen die Suchphase; das vorhandene Schlaf- und Abwehrverhalten bleibt erhalten.
+- Zuerst wird eigener oder bereits gelernter, passender Handlungserfolg gesucht, nicht bloß eine beliebige bereits erlernte Erleichterung. Unbekannte sichtbare oder erinnerte Reize werden nach Versuchen, Wegkosten und Erreichbarkeit getestet; unbekannte Reize erhalten keine vorgegebene Bedeutung. Die Ressourcensignale und die motorischen Grundhandlungen stammen aus der bestehenden Wahrnehmung. Ein Essversuch an Wasser oder einem ungeeigneten Gegenstand kann deshalb scheitern.
+- Eine lokale Reiz-Handlungs-Kombination mit mehreren Versuchen wird in dieser Suchphase zugunsten anderer Möglichkeiten zurückgestellt. Muss der Agent seine Hand freimachen, kann er das Ablegen ausprobieren. Ein wahrgenommenes Ziel wird über mehrere Schritte bis zum Erreichen verfolgt, solange es weiterhin erreichbar ist und keine höher priorisierte Situation vorliegt. Wenn keine geeignete Hypothese bekannt ist, können selten besuchte, bereits wahrgenommene erreichbare Zellen aufgesucht werden. Stellt der Agent bei der Ankunft fest, dass ein erwarteter Ressourcensignal- oder Objekt-Reiz nicht tatsächlich erreichbar ist, wird genau diese Orts-Reiz-Hypothese für 24 Ticks (zwei simulierte Stunden) zurückgestellt. Eine erneute tatsächliche Wahrnehmung hebt die Zurückstellung früher auf. Dadurch sollen falsche Zielannahmen nicht sofort zu wiederholten Pendelbewegungen führen. Es gibt keine Kenntnis unsichtbarer Ressourcen.
+- Pro Agent protokolliert `planning.need_search` die individuelle aktuelle Priorität, Reizversuche, zeitgleich beobachtete Bedürfnislinderung (keine eindeutige Objektkausalität bei mehreren gleichzeitigen Reizen) die Zahl besuchter Zellen und vorübergehend widerlegte Orts-Reiz-Hypothesen. `need_probe_attempts`, `need_probe_relief` und `need_target_continuations` trennen echte Konsumversuche von Wegentscheidungen. Die Lernmodelle, Körper und Startseeds bleiben unabhängig. Ältere V23-Läufe lassen sich weiterhin über `BenchmarkPair(version=23)` reproduzieren.
+- Welt, Tierverhalten, Schutzgeometrie, Nahrungsmengen, Wasserphysik und Sieben-Tage-Regeneration bleiben unverändert. V24 gibt keine erfolgreiche Ernährung, Wasservorratshaltung oder Gefahrenvermeidung vor. Die separate Referenzauswertung verwendet eingefrorene Modellgewichte und eigene temporäre Sitzungen, in denen lokale Bedürfnisexperimente und Wahrnehmungslernen zulässig sind; das ursprüngliche Modell wird nicht verändert.
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --life-test --output output-v24
+..\.venv\Scripts\python.exe -m genesis --life-test --seed 16719033232750870552 --output output-v24
+..\.venv\Scripts\python.exe -m genesis --life-test --seed 17042989133323433218 --output output-v24
+```
+
+Vergleich mit beiden V23-Beobachtungsberichten (gleicher Master-Seed, Lebensschritte je Person; ein Tick = fünf Minuten):
+
+| Master-Seed | V23 Adam / Eva | V24 Adam / Eva | Gegessene Portionen V23 → V24 |
+|---|---:|---:|---|
+| 16719033232750870552 | 1666 / 796 | 1705 / 906 | 17 / 8 → 9 / 5 |
+| 17042989133323433218 | 1213 / 1234 | 2024 / 3571 | 0 / 0 → 13 / 23 |
+
+Im zweiten Vergleich traten in V24 keine kumulativen Hunger- oder Durstschäden mehr auf; beide starben an Löwenangriffen. Im ersten und zweiten Vergleich betrug der höchste gleichzeitig vorhandene Wasservorrat im Schutzraum 499 bzw. 500 ml (V23 jeweils 0 ml); am Ende waren es wieder 0 ml. Die Nahrungs- und Wasserbilanz war in beiden Läufen erhalten. Im zweiten Lauf regenerierten nach sieben Tagen 24 Portionen. Der feste Referenzlauf endete mit 3398/2219 Lebensschritten, 16/17 gegessenen Portionen und ebenfalls ohne Hunger- oder Durstschäden. Die Werte sagen noch nichts über die generelle Überlebenswahrscheinlichkeit aus.
+
 ### V23 – Lernen aus Handlungsfolgen, Fehlschlägen und beobachteten Erfolgen
 
 Adam und Eva bleiben die einzigen beiden Menschen in derselben unveränderten V20-Testwelt. V23 erweitert V22 ausschließlich um individuelles, erfahrungsbasiertes Handlungslernen und dessen Protokollierung. Startwerte, Nahrung, Tierverhalten, Schutzgeometrie und Physik bleiben unverändert.
