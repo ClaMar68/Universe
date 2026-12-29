@@ -55,7 +55,7 @@ class LifeSeedTests(unittest.TestCase):
         self.assertTrue(all(x.env.food_regrowth_stats()["conserved"] for x in (pa,pb,pr)))
         self.assertTrue(all(x.env.water_balance()==8000000 for x in (pa,pb,pr)))
         obs=live_observation(pa,"example")
-        self.assertEqual(obs["schema"],"genesis-live-observation-v28")
+        self.assertEqual(obs["schema"],"genesis-live-observation-v29")
         self.assertEqual(obs["seeds"],a.snapshot())
         self.assertEqual(obs["run_id"],"example")
 

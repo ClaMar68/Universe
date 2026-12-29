@@ -224,21 +224,22 @@ class ComfortHabitat(ResponseHabitat):
         finally:
             self.rest_reservations = None
         destinations = tuple(b.position for b in self.bodies)
-        door = {self.door_in,self.door_out}
+        doors = tuple(frozenset(pair) for pair in self.entrances())
+        door_cells = set().union(*doors)
         if all(alive) and origins[0] != origins[1] and destinations == origins[::-1]:
             self.passage_counters["direct_swaps"] += 1
-            if set(origins) == door:
+            if frozenset(origins) in doors:
                 self.passage_counters["door_swaps"] += 1
         if all(b.alive for b in self.bodies) and destinations[0] == destinations[1]:
             self.passage_counters["shared_cell_ticks"] += 1
-            if destinations[0] in door:
+            if destinations[0] in door_cells:
                 self.passage_counters["shared_door_cell_ticks"] += 1
         for i,obj in enumerate(places):
             if alive[i] and origins[i] != destinations[i]:
                 if destinations[i] == origins[1-i]:
                     key = "entered_peer_cell" if alive[1-i] else "passed_corpse_cell"
                     self.passage_counters[key] += 1
-                if {origins[i],destinations[i]} == door:
+                if frozenset((origins[i],destinations[i])) in doors:
                     self.passage_counters["door_crossings"] += 1
             if obj is None:
                 continue

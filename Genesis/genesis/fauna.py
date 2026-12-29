@@ -20,7 +20,7 @@ WATER_CELL = (SIZE//2, SIZE//2)
 
 
 @lru_cache(maxsize=SIZE**4)
-def clear_line(origin, destination, door_half_width_cells=.2, bounds=(-.5,1.5,-.5,1.5), door_y=1.):
+def clear_line(origin, destination, door_half_width_cells=.2, bounds=(-.5,1.5,-.5,1.5), door_y=1., north_door_x=None):
     left,right,bottom,top = bounds
     ax, ay = origin
     bx, by = destination
@@ -35,7 +35,9 @@ def clear_line(origin, destination, door_half_width_cells=.2, bounds=(-.5,1.5,-.
             return False
     if dy:
         t = (bottom-ay)/dy
-        if 0 < t < 1 and left <= ax+t*dx <= right:
+        x = ax+t*dx
+        if 0 < t < 1 and left <= x <= right and not (
+                north_door_x is not None and abs(x-north_door_x) <= door_half_width_cells):
             return False
         t = (top-ay)/dy
         x = ax+t*dx
@@ -90,6 +92,14 @@ class FaunaHabitat(ExperimentHabitat):
     shelter = SHELTER
     shelter_bounds = (-.5,1.5,-.5,1.5)
     door_in, door_out = DOOR_IN, DOOR_OUT
+    extra_entrances = ()
+
+    @classmethod
+    def entrances(cls):
+        return ((cls.door_in, cls.door_out), *cls.extra_entrances)
+
+    def nearest_entrance(self, position):
+        return min(self.entrances(), key=lambda pair: self.distance(position, pair[1]))
 
     def placement_range(self):
         return self.cell_range()
@@ -100,6 +110,7 @@ class FaunaHabitat(ExperimentHabitat):
         self.animal_rng = Random(seed ^ 0xC481)
         self.water = set(self.water_sites())
         self.shelter_known = [False, False]
+        self.observed_entrances = [set(),set()]
         self.fauna_cues = [(4, 4, 4, 4, 4, 4, 0, 0)]*2
         self.fauna_contacts = [Counter(), Counter()]
         self.animal_rations_eaten = 0
@@ -142,7 +153,7 @@ class FaunaHabitat(ExperimentHabitat):
     def neighbor(self, position, direction):
         destination = super().neighbor(position, direction)
         if (position in self.shelter) != (destination in self.shelter):
-            if (position, destination) not in ((self.door_in, self.door_out), (self.door_out, self.door_in)):
+            if not any((position,destination) in (pair,pair[::-1]) for pair in self.entrances()):
                 return position
         return destination
 
@@ -150,7 +161,9 @@ class FaunaHabitat(ExperimentHabitat):
 
     @classmethod
     def line_clear(cls, origin, destination):
-        return clear_line(origin, destination, cls.door_half_width_cells, cls.shelter_bounds, cls.door_in[1])
+        north = next((inside[0] for inside,outside in cls.extra_entrances
+                      if outside[1] < inside[1]), None)
+        return clear_line(origin, destination, cls.door_half_width_cells, cls.shelter_bounds, cls.door_in[1], north)
 
     def visible_cells(self, position, heading):
         return fauna_visible_cells(position, heading, self.size, self.min_cell)
@@ -200,9 +213,19 @@ class FaunaHabitat(ExperimentHabitat):
         if body.position in self.shelter or any(cell in visible for cell in self.shelter):
             self.shelter_known[index] = True
         target = self.door_in if body.position == self.door_out else self.door_out
+        if self.extra_entrances:
+            seen = self.observed_entrances[index]
+            for inside,outside in self.entrances():
+                if body.position in (inside,outside) or inside in visible and outside in visible:
+                    seen.add((inside,outside))
+            if seen:
+                inside,outside = min(seen,key=lambda pair:(self.distance(body.position,pair[1]),pair))
+                target = inside if body.position == outside else outside
+            else:
+                target = None
         if body.position in self.shelter:
             home_dir, home_dist = 4, 0
-        elif self.shelter_known[index]:
+        elif self.shelter_known[index] and target is not None:
             home_dir = self.bearing(body.position, target)
             distance = self.distance(body.position, target)
             home_dist = 1 if distance <= 1 else 2 if distance <= 3 else 3
@@ -388,7 +411,8 @@ class FaunaHabitat(ExperimentHabitat):
         meat = self.find_meat(animal) if animal.hunger >= self.animal_food_threshold(animal) else None
         threat = animal.species == "cat" and self.cat_perceives_threat(animal)
         if animal.species == "cat" and (animal.position in self.shelter or
-                self.distance(animal.position, self.door_out) <= 5. and self.line_clear(animal.position, self.door_out)):
+                any(self.distance(animal.position, outside) <= 5. and self.line_clear(animal.position, outside)
+                    for _,outside in self.entrances())):
             animal.memory_shelter = True
         if animal.species == "cat" and self.cat_stays_in_shelter(animal):
             animal.behavior = "sheltering"
@@ -397,7 +421,7 @@ class FaunaHabitat(ExperimentHabitat):
         elif threat:
             animal.behavior = "fleeing"
             if animal.memory_shelter:
-                self.move_animal(animal, self.door_in)
+                self.move_animal(animal, self.nearest_entrance(animal.position)[0])
             else:
                 options = list(self.animal_neighbors(animal, animal.position))
                 if options:

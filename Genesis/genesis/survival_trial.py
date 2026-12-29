@@ -86,16 +86,16 @@ class SurvivalHabitat(DefenseHabitat):
         self.lion_burst_cells = 0
         self.cat_burst_cells = 0
         super().__init__(seed,**kwargs)
-        occupied = (set(self.food)|set(self.water)|set(self.boulder_exclusions())|set(self.shelter)|{self.door_out}|{obj.cell for obj in self.objects.values()}
+        occupied = (set(self.food)|set(self.water)|set(self.boulder_exclusions())|set(self.shelter)|{outside for _,outside in self.entrances()}|{obj.cell for obj in self.objects.values()}
                     |{b.position for b in self.bodies}|{a.position for a in self.animals})
         boulders = []
         for i,target in enumerate(self.boulder_targets):
             base, size = self.boulder_placement_bounds(i)
             candidates = [(x,y) for x in range(base+1,base+size-1) for y in range(base+1,base+size-1)
-                          if (x,y) not in occupied and distance((x,y),self.water_cell)>1. and distance((x,y),self.door_out)>1.]
+                          if (x,y) not in occupied and distance((x,y),self.water_cell)>1. and all(distance((x,y),outside)>1. for _,outside in self.entrances())]
             if not candidates:
                 candidates = [(x,y) for x in range(base,base+size) for y in range(base,base+size)
-                              if (x,y) not in occupied and distance((x,y),self.water_cell)>1. and distance((x,y),self.door_out)>1.]
+                              if (x,y) not in occupied and distance((x,y),self.water_cell)>1. and all(distance((x,y),outside)>1. for _,outside in self.entrances())]
             if not candidates:
                 raise RuntimeError("No unobstructed cell for the boulder")
             cell = min(candidates,key=lambda c:(distance(c,target),c))
@@ -348,7 +348,7 @@ class SurvivalHabitat(DefenseHabitat):
                     cat_credit-=1.
                     old = self.cat.position
                     if self.cat.memory_shelter:
-                        dest=self.door_in
+                        dest=self.nearest_entrance(self.cat.position)[0]
                     else:
                         choices=list(self.animal_neighbors(self.cat,old))
                         dest=max((c for _,c in choices),key=lambda c:distance(c,animal.position),default=old)

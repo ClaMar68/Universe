@@ -36,7 +36,7 @@ class ForestHabitat(LandscapeHabitat):
         self.zone_counters = {a.species: Counter() for a in self.animals}
         self.visited_zones = {a.species: set() for a in self.animals}
         clearing_dry = sorted(self.clearing-self.pond_cells-self.boulder_cells)
-        dry_resources = [c for c in clearing_dry if c not in self.shelter and c != self.door_out]
+        dry_resources = [c for c in clearing_dry if c not in self.shelter and c not in {outside for _,outside in self.entrances()}]
         def nearest(origin, cells):
             return min(cells, key=lambda c: (distance(c,origin),c))
         for rock in self.boulders:

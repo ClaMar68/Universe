@@ -106,12 +106,14 @@ class CausalHabitat(CommunityHabitat):
             return super().move_animal(animal, target)
         if self.ticks < self.lion_avoid_passage_until:
             return
-        if animal.position != self.door_out:
-            return super().move_animal(animal, self.door_out)
-        animal.heading = self.bearing(self.door_out, self.door_in)
+        inside,outside = min(self.entrances(),key=lambda pair:(
+            not self.line_clear(pair[1],target), self.distance(animal.position,pair[1]))) if self.extra_entrances else (self.door_in,self.door_out)
+        if animal.position != outside:
+            return super().move_animal(animal, outside)
+        animal.heading = self.bearing(outside, inside)
         animal.fatigue += .0015
         animal.counters["blocked_passage_attempts"] += 1
-        self.blocked_attempt = (self.door_out, self.door_in)
+        self.blocked_attempt = (outside, inside)
         self.animal_event(animal, "blocked_passage_attempt")
         if self.ticks-self.lion_last_block > EPISODE_TICKS:
             self.lion_retry_count = 0
