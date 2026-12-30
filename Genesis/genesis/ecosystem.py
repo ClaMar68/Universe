@@ -55,7 +55,7 @@ HUMAN_FOOD_NAMES = tuple(FOODS[i] for i in EDIBLE)
 
 
 class Ecosystem:
-    def __init__(self, world, seed=None):
+    def __init__(self, world, seed=None, calendar_offset_days=0):
         self.world = world
         meta = world["meta"]
         self.w, self.h = int(meta["width"]), int(meta["height"])
@@ -64,6 +64,7 @@ class Ecosystem:
             raise ValueError("Ecosystem seed must be in [0, 2**64)")
         self.rng = np.random.default_rng(self.seed)
         self.day = 0
+        self.calendar_offset_days = int(calendar_offset_days)
         self.cell_area = float(meta["cell_km"])**2
         all_biome = np.asarray(world["biome"])
         self.indices = np.flatnonzero(all_biome != 0)
@@ -107,7 +108,12 @@ class Ecosystem:
         self.food[8] = self.plants[:6].sum(axis=0)*.10
         self.food[9] = self.plants[6]*.2
         if self.site is not None:
-            for i,fraction in ((2,.0012),(3,.012)):
+            phase=(year_phase(self.calendar_time(0))*YEAR+self.season_shift[self.start])%YEAR
+            initial_stocks=((2,.0012),(3,.012)) if not self.calendar_offset_days else (
+                (1,.025*float(self._window(phase,208,37,120,280))),
+                (2,.0012+.035*float(self._window(phase,173,42,100,257))),
+                (3,.012+.020*float(self._window(phase,257,38,195,320))))
+            for i,fraction in initial_stocks:
                 carry=self.plants[i,self.start]*fraction
                 self.plants[i,self.start]-=carry
                 self.food[i,self.start]+=carry
@@ -125,6 +131,9 @@ class Ecosystem:
         self.surface_water = self.puddles+self._perennial_water(np.full(self.n,-1.))
         self.temperature = self.mean_temp - self.amplitude
         self.recent_rain = np.zeros(self.n)
+        if self.calendar_offset_days:
+            phase=(year_phase(self.calendar_time(0))*YEAR+self.season_shift)%YEAR
+            self.temperature=self.mean_temp+self.amplitude*np.sin(2*np.pi*(phase-80)/YEAR)
         self.last_water_satisfaction = np.ones((len(GUILDS),self.n))
         self.last_food_satisfaction = np.ones_like(self.last_water_satisfaction)
         self.last_production = np.zeros(self.n)
@@ -137,6 +146,9 @@ class Ecosystem:
         self.history = [self.summary()]
         self.start_history = [self.summary(self.start)]
         self.extinctions = []
+
+    def calendar_time(self,days,hour_offset=0.):
+        return calendar_time(self.calendar_offset_days+days,hour_offset)
 
     def _extract(self,name,dtype=float):
         return np.asarray(self.world[name],dtype=dtype)[self.indices]
@@ -208,7 +220,7 @@ class Ecosystem:
         return supply*np.clip(.85+.28*season,.40,1.2)
 
     def _climate(self):
-        date=calendar_time(self.day)
+        date=self.calendar_time(self.day)
         phase = (year_phase(date)*YEAR+self.season_shift)%YEAR
         season = np.sin(2*np.pi*(phase-80)/YEAR)
         self.temperature = self.mean_temp+self.amplitude*season+float(self.rng.normal(0,1.1))
@@ -415,7 +427,7 @@ class Ecosystem:
         if self.wildlife is not None:
             self.wildlife.exchange()
             self.wildlife.start_day()
-        date=calendar_time(self.day)
+        date=self.calendar_time(self.day)
         if self.day%7==0 or (date.month==1 and date.day==1):
             self.history.append(self.summary())
             self.start_history.append(self.summary(self.start))
@@ -428,7 +440,7 @@ class Ecosystem:
         select=slice(None) if index is None else index
         populations=self.population()[:,select].reshape(len(GUILDS),-1).sum(axis=1)
         foods=self.food[:,select].reshape(len(FOODS),-1).sum(axis=1)
-        date=calendar_time(self.day)
+        date=self.calendar_time(self.day)
         return {"day":self.day,"year":date.year-2025,"day_of_year":date.timetuple().tm_yday,"date":date.date().isoformat(),
                 "animal_counts":dict(zip(GUILDS,map(float,populations))),
                 "food_kg_dry":dict(zip(FOODS,map(float,foods))),

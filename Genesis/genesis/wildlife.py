@@ -112,6 +112,7 @@ class LocalWildlife:
                 self.habitat_weights[g]=weights/weights.sum()
         self.agents=[]
         self.human_positions=()
+        self.fire_positions=()
         for g in VISUAL_GUILDS:
             i=self.home[g]
             expected=float(model.animals[g,:,i].sum())*self.share[g]*RIPARIAN[g]
@@ -199,7 +200,7 @@ class LocalWildlife:
         g=np.array([v["g"] for v in a],int)
         p=np.array([v["pos"] for v in a])
         n=len(a)
-        now=calendar_time(self.model.day+self.time/DAY_SECONDS)
+        now=self.model.calendar_time(self.model.day+self.time/DAY_SECONDS)
         _,sun,_az,_hours=sun_state(now,float(self.model.latitude[self.model.start]))
         active=(sun>-8)|(np.isin(g,(2,6)))|(g==5)
         d=np.linalg.norm(p[:,None]-p[None,:],axis=2)
@@ -215,7 +216,16 @@ class LocalWildlife:
             prey=np.where(hunt&(d[j]<sense)&(d[j]>0),d[j],np.inf)
             humans=np.asarray(self.human_positions,dtype=float).reshape(-1,2)
             human_dist=np.linalg.norm(humans-p[j],axis=1) if len(humans) and k in (2,3,4) else np.empty(0)
-            if len(human_dist) and human_dist.min()<(6. if k==2 else 9.):
+            fires=np.asarray(self.fire_positions,dtype=float).reshape(-1,2)
+            fire_dist=np.linalg.norm(fires-p[j],axis=1) if len(fires) and k!=5 else np.empty(0)
+            if len(fire_dist) and fire_dist.min()<18.:
+                threat=fires[fire_dist.argmin()]
+                away=p[j]-threat
+                goals[j]=p[j]+away/max(1.,np.linalg.norm(away))*45.
+                v["fear"]=1.
+                v["danger"]=threat.copy()
+                action="flee"
+            elif len(human_dist) and human_dist.min()<(6. if k==2 else 9.):
                 threat=humans[human_dist.argmin()]
                 away=p[j]-threat
                 goals[j]=p[j]+away/max(1.,np.linalg.norm(away))*35.

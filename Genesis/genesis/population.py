@@ -14,8 +14,9 @@ from .learning import (ACTIONS, DIRECTIONS, Body, Drives, Learner, SharedHabitat
                        TURN_LEFT, TURN_RIGHT, ORIENT, SIGNAL, BOND, OFFSPRING)
 from .solar import calendar_time, sun_state, DAY_SECONDS
 from .ecosystem import Ecosystem, FOOD_DECAY, new_run_directory
+from .local_weather import LocalWeather, SUMMER_START
 
-VERSION = "1.0"
+VERSION = "1.1"
 STEP = 30.
 CELL = 2.
 WALK_SPEED = 1.15
@@ -123,8 +124,8 @@ class HabitatNavigation:
         cells=offsets[clear&valid]+np.asarray(cell)
         return frozenset((int(a),int(b)) for a,b in cells if self.passable((int(a),int(b))))
 
-    def can_see(self,cell,heading,light_band,target):
-        if distance(cell,target)>(2.1,7.,26.)[light_band]:
+    def can_see(self,cell,heading,light_band,target,max_range=None):
+        if distance(cell,target)>((2.1,7.,26.)[light_band] if max_range is None else max_range):
             return False
         dx,dy=np.asarray(target)-cell
         if hypot(dx,dy)>1.05 and dx*DIRECTIONS[heading][0]+dy*DIRECTIONS[heading][1]<.44*hypot(dx,dy):
@@ -134,7 +135,7 @@ class HabitatNavigation:
         rays=np.rint(origin+(end-origin)*np.linspace(0,1,16)[:,None]).astype(int)
         if (rays<0).any() or (rays>2*self.r).any():
             return False
-        return not self.opaque[rays[:,1],rays[:,0]].any()
+        return not self.opaque[rays[:-1,1],rays[:-1,0]].any() if max_range is not None else not self.opaque[rays[:,1],rays[:,0]].any()
 
     def spawn(self):
         points=[]
@@ -179,6 +180,16 @@ class Individual:
     light_band: int = 2
     cold: float = 0.
     thermal_load: float = 0.
+    heat_load: float = 0.
+    hot: float = 0.
+    ambient: float = 0.
+    felt: float = 0.
+    fire_heat: float = 0.
+    smoke: float = 0.
+    fire_target: tuple | None = None
+    plume_direction: int = 4
+    seen_plumes: set = field(default_factory=set)
+    known_fires: set = field(default_factory=set)
     threat: tuple | None = None
     shared_place: tuple | None = None
     known_peer: tuple | None = None
@@ -197,7 +208,7 @@ class WorldLearner(Learner):
     @lru_cache(maxsize=40000)
     def features(state,action):
         basic=state[:20]
-        cave,light,carrying,cold,fear,mood,cache,peer_demo=state[20:]
+        cave,light,carrying,cold,fear,mood,cache,peer_demo,hot,smoke,fire=state[20:]
         if action<len(ACTIONS):
             result=Learner.features(basic,action)
         else:
@@ -207,7 +218,7 @@ class WorldLearner(Learner):
         group="move" if action<4 else POP_ACTIONS[action]
         return result+((group,"light",light),(group,"shelter",cave,cold),
                        (group,"inventory",carrying,cache),(group,"fear",fear),
-                       (group,"affect",mood),(group,"demonstration",peer_demo))
+                       (group,"affect",mood),(group,"demonstration",peer_demo),(group,"heat",hot),(group,"smoke",smoke),(group,"fire",fire))
 
     def action_weights(self,state):
         weights=super().action_weights(state)
@@ -229,7 +240,7 @@ class WorldLearner(Learner):
         return weights
 
     def snapshot(self):
-        return super().snapshot() | {"schema":"genesis-world-feature-q-v1"}
+        return super().snapshot() | {"schema":"genesis-world-feature-q-v2"}
 
 
 @dataclass(frozen=True)
@@ -255,6 +266,12 @@ class HumanFrame:
     goals: str
     learned_cells: int
     age_days: float
+    heat_load: float
+    ambient: float
+    felt: float
+    fire_heat: float
+    smoke: float
+    fires_seen: int
 
 
 class Population:
@@ -265,6 +282,7 @@ class Population:
         self.wildlife=model.wildlife
         self.region=self.wildlife.region
         self.nav=HabitatNavigation(self.region,self.wildlife.food_sites)
+        self.weather=LocalWeather(model)
         self.rng=Random(model.seed^0x905E51)
         self.people=[]
         entrance=tuple(map(float,self.region.xy(0.,0.)))
@@ -346,6 +364,53 @@ class Population:
         gx,gy=self.region.xy(s,self.region.river_center(s))
         return SharedHabitat.bearing(p.body.position,self.nav.cell(float(gx),float(gy)))
 
+    def _thermal(self,p,second):
+        x,y=self.nav.xy(p.body.position)
+        sheltered=self.nav.sheltered(p.body.position)
+        p.ambient,p.felt,p.fire_heat,p.smoke,nearest=self.weather.microclimate(x,y,sheltered,second)
+        p.cold=clip((10.-p.felt)/22.)
+        p.hot=clip((p.felt-29.)/18.)
+        return nearest
+
+    def _sense_fire(self,p,sun):
+        b=p.body
+        nearest=self._thermal(p,self.time)
+        p.fire_target=None
+        p.plume_direction=4
+        if not self.nav.sheltered(b.position):
+            visible=[]
+            plumes=[]
+            heading=DIRECTIONS[b.heading]
+            for x,y,intensity in self.weather.fire_frame:
+                target=self.nav.cell(x,y)
+                if self.nav.can_see(b.position,b.heading,p.light_band,target,48. if sun<0 else 32.):
+                    visible.append((distance(b.position,target),target))
+                    if target not in p.known_fires:
+                        p.known_fires.add(target)
+                        p.counters["fire_cells_seen"]+=1
+                        if p.counters["fire_cells_seen"]==1:
+                            self.event("first_fire_seen",p.name,[x,y])
+                elif sun>0. and intensity>.25:
+                    px,py=self.nav.xy(b.position)
+                    dx,dy=(x-px)/CELL,(py-y)/CELL
+                    d=hypot(dx,dy)
+                    if 0.<d<=60. and dx*heading[0]+dy*heading[1]>=.44*d:
+                        bearing=SharedHabitat.bearing(b.position,target)
+                        plumes.append((d,bearing))
+                        if target not in p.seen_plumes:
+                            p.seen_plumes.add(target)
+                            p.counters["smoke_plumes_seen"]+=1
+                            if p.counters["smoke_plumes_seen"]==1:
+                                self.event("first_smoke_plume_seen",p.name,bearing)
+            if visible:
+                _,p.fire_target=min(visible)
+            elif plumes:
+                _,p.plume_direction=min(plumes)
+            if nearest and (p.fire_heat>9. or p.smoke>.45):
+                p.threat=self.nav.cell(nearest[1],nearest[2])
+                p.fear=max(p.fear,min(1.,p.fire_heat/32.+p.smoke))
+        return 1 if p.fire_target is not None else 2 if p.plume_direction!=4 else 0
+
     def _sense(self,p,sun,animals):
         b=p.body
         p.light_band=self._light(p,sun)
@@ -398,20 +463,15 @@ class Population:
                         danger=severity
                         p.threat=target
         p.fear=max(p.fear*.985,danger)
-        temp=float(self.model.temperature[self.model.start])
         sheltered=self.nav.sheltered(b.position)
-        if sheltered:
-            temp=.55*temp+.45*float(self.model.mean_temp[self.model.start])+3.
-        elif sun<0:
-            temp-=3.
-        p.cold=clip((10.-temp)/22.)
+        fire_visible=self._sense_fire(p,sun)
         p.state=(need_band(b.hunger),need_band(b.thirst),need_band(b.fatigue),
                  int(food_here),int(water_here),food[0],water[0],*contact,
                  need_band(b.intimacy_need),need_band(b.offspring_need),need_band(b.attachment_need),
                  offer,food[1],water[1],food[2],water[2],need_band(1-b.health),walls,
                  int(sheltered),p.light_band,int(min(4,p.carried.sum()/CARRY_KG*4+.99)),need_band(p.cold),
                  need_band(p.fear),int((p.mood+1)*2),int(b.position in self.cache),
-                 int(bool(p.witnessed)))
+                 int(bool(p.witnessed)),need_band(p.hot),need_band(p.smoke),fire_visible)
         return p.state
 
     def _path(self,p,target):
@@ -458,7 +518,7 @@ class Population:
             if direction<4 and not state[19]&(1<<direction):
                 p.goal=None
                 p.route=()
-                p.last_mode="avoid_perceived_animal"
+                p.last_mode="avoid_perceived_danger"
                 return direction,MAX_STRIDE
         if p.demonstration is not None:
             action,seen_cell,tick=p.demonstration
@@ -471,7 +531,7 @@ class Population:
                 p.demonstration=None
         for kind,need,sites,act in (("food",b.hunger,b.memory.food,4),
                                     ("water",b.thirst,b.memory.water,5),
-                                    ("shelter",max(.5*b.fatigue,p.cold*.8,p.thermal_load*.85),p.known_shelter,6)):
+                                    ("shelter",max(.5*b.fatigue,p.cold*.8,p.thermal_load*.85,p.hot*.85,p.heat_load*.9),p.known_shelter,6)):
             if kind=="food" and state[3] or kind=="water" and state[4] or kind=="shelter" and state[20]:
                 destinations=[b.position]
             else:
@@ -485,7 +545,7 @@ class Population:
                 if not attempts:
                     score*=.84+.16*p.bot.drives.curiosity
                 if kind=="shelter" and target==b.position:
-                    score*=max(b.fatigue,p.thermal_load)
+                    score*=max(b.fatigue,p.thermal_load,p.heat_load,p.hot)
                 if target==b.position:
                     direct=act
                     if act==4 and not state[3] or act==5 and not state[4]:
@@ -503,6 +563,14 @@ class Population:
             options.append(((.25+.6*b.attachment_need)*p.bot.drives.attachment,"peer_sound",None,state[9],ORIENT))
         elif p.shared_place is not None and b.attachment_need>.25 and distance(b.position,p.shared_place)>5. and self.ticks%20==0:
             options.append((b.attachment_need*.55,"shared_place",p.shared_place,SharedHabitat.bearing(b.position,p.shared_place),WATCH))
+        if p.fire_target is not None and p.fire_heat<8. and p.smoke<.28 and distance(b.position,p.fire_target)>12.:
+            target=min((c for c in p.last_visible if 9.<distance(c,p.fire_target)<16. and self.nav.passable(c)),
+                       key=lambda c:distance(b.position,c),default=None)
+            if target is not None:
+                score=(.15*p.bot.drives.curiosity+.48*p.cold)/(1+distance(b.position,target)/25)
+                options.append((score,"observed_fire",target,SharedHabitat.bearing(b.position,target),ORIENT))
+        if p.plume_direction!=4 and p.fire_target is None:
+            options.append((.19*p.bot.drives.curiosity,"distant_smoke",None,p.plume_direction,ORIENT))
         options.sort(key=lambda v:v[0],reverse=True)
         for score,kind,target,direct,act in options:
             if score<.035:
@@ -549,7 +617,7 @@ class Population:
             self.plan=None
             self.end=DAY_SECONDS
             return
-        _,sun,_,_=sun_state(calendar_time(self.model.day+self.time/DAY_SECONDS),float(self.model.latitude[self.model.start]))
+        _,sun,_,_=sun_state(self.model.calendar_time(self.model.day+self.time/DAY_SECONDS),float(self.model.latitude[self.model.start]))
         animals=self.wildlife.frame(self.time)
         planned=[]
         for p in self.people:
@@ -653,6 +721,7 @@ class Population:
         elapsed=self.end-self.time
         if self.plan is None:
             return
+        self.weather.advance(self.end,elapsed)
         before_contacts=[self._contact(p) for p in self.people]
         prior_offers=[b.offer for b in self.bodies]
         actions=[v[0] for v in self.plan]
@@ -665,6 +734,8 @@ class Population:
             before=(b.hunger,b.thirst,b.fatigue)
             old_health=b.health
             old_load=p.thermal_load
+            old_hot=p.heat_load
+            self._thermal(p,self.end)
             old_attachment=b.attachment_need
             old_deficit=b.deficit()
             b.signaling=False
@@ -673,7 +744,7 @@ class Population:
             b.ticks+=1
             p.counters["action_"+POP_ACTIONS[action]]+=1
             b.hunger=clip(b.hunger+elapsed/DAY_SECONDS*(1+.35*p.cold)+count*.00020)
-            b.thirst=clip(b.thirst+elapsed/DAY_SECONDS*(1+.12*count))
+            b.thirst=clip(b.thirst+elapsed/DAY_SECONDS*(1+.12*count+.9*p.hot))
             b.fatigue=clip(b.fatigue+elapsed/(18*3600.)+count*.00024)
             for name,strength,rate in (("intimacy_need",b.drives.sexual_drive,.001),("offspring_need",b.drives.desire_for_children,.0005),("attachment_need",b.drives.attachment,.0008)):
                 setattr(b,name,min(strength,getattr(b,name)+rate*strength*elapsed/300.))
@@ -719,12 +790,12 @@ class Population:
             elif action==TURN_RIGHT:
                 b.heading=(b.heading+1)%4
             elif action in (ORIENT,WATCH):
-                direction=before_contacts[p.number][0]
+                direction=SharedHabitat.bearing(b.position,p.fire_target) if action==ORIENT and p.fire_target is not None else before_contacts[p.number][0]
                 if direction==4:
                     direction=before_contacts[p.number][2]
                 if direction!=4:
                     b.heading=direction
-                    p.counters["peer_attention"]+=1
+                    p.counters["fire_attention" if action==ORIENT and p.fire_target is not None else "peer_attention"]+=1
             elif action in (SIGNAL,BOND,OFFSPRING):
                 b.signaling=True
                 b.offer=1 if action==BOND else 2 if action==OFFSPRING else 0
@@ -751,6 +822,20 @@ class Population:
             if action!=6:
                 p.rest_ticks=0
             sheltered=self.nav.sheltered(b.position)
+            nearest=self._thermal(p,self.end)
+            if p.fire_heat>2.:
+                if not p.counters["fire_heat_seconds"]:
+                    self.event("first_fire_warmth",p.name,round(p.fire_heat,2))
+                p.counters["fire_heat_seconds"]+=elapsed
+            if p.smoke>.10:
+                if not p.counters["smoke_seconds"]:
+                    self.event("first_smoke_exposure",p.name,round(p.smoke,2))
+                p.counters["smoke_seconds"]+=elapsed
+            if p.sleep_ticks and (p.fire_heat>12. or p.smoke>.4):
+                p.sleep_ticks=0
+                p.rest_ticks=0
+                p.counters["fire_wakeups"]+=1
+            p.heat_load=clip(p.heat_load+elapsed/3600.*(p.hot*(.65+.08*count)-.22*(1-p.hot))*.35)
             heat_balance=p.cold*(.95 if p.sleep_ticks else .45)-(.15 if count else 0.)-(.18 if sheltered else 0.)
             p.thermal_load=clip(p.thermal_load+elapsed/3600.*heat_balance*.35)
             if before_contacts[p.number][0]!=4 and before_contacts[p.number][1]==0:
@@ -758,9 +843,12 @@ class Population:
             damage={"hunger":elapsed/DAY_SECONDS*.16*max(0.,(b.hunger-.83)/.17),
                     "thirst":elapsed/DAY_SECONDS*.68*max(0.,(b.thirst-.82)/.18),
                     "fatigue":elapsed/DAY_SECONDS*.08*max(0.,(b.fatigue-.94)/.06),
-                    "cold":elapsed/DAY_SECONDS*(.12*p.cold*p.cold+.40*p.thermal_load*p.thermal_load)}
+                    "cold":elapsed/DAY_SECONDS*(.12*p.cold*p.cold+.40*p.thermal_load*p.thermal_load),
+                    "heat":elapsed/DAY_SECONDS*(.18*p.hot*p.hot+.35*p.heat_load*p.heat_load),
+                    "fire":elapsed/3600.*max(0.,(p.fire_heat-17)/35.)*.45,
+                    "smoke":elapsed/3600.*p.smoke*p.smoke*.10}
             b.cumulative_damage.update(damage)
-            recovery=elapsed/DAY_SECONDS*(.05 if p.sleep_ticks else .02)*(1-p.thermal_load) if max(b.hunger,b.thirst,b.fatigue)<.65 else 0.
+            recovery=elapsed/DAY_SECONDS*(.05 if p.sleep_ticks else .02)*(1-max(p.thermal_load,p.heat_load)) if max(b.hunger,b.thirst,b.fatigue)<.65 else 0.
             b.health=clip(b.health-sum(damage.values())+recovery)
             relief=max(0.,before[0]-b.hunger,before[1]-b.thirst,before[2]-b.fatigue)
             p.mood=float(np.clip(p.mood*.998+relief*.7-max(0.,old_health-b.health)*3-(.004 if action in (4,5) and amount==0 else 0.),-1.,1.))
@@ -773,12 +861,12 @@ class Population:
                 self._death(p,max(damage,key=damage.get))
             elif p.age_days>=MAX_AGE_DAYS:
                 self._death(p,"natural_age_limit")
-            outcomes.append((old_deficit-b.deficit()+2*(b.health-old_health)+.25*(old_load-p.thermal_load)+.16*(old_attachment-b.attachment_need),novelty,amount,mandatory))
+            outcomes.append((old_deficit-b.deficit()+2*(b.health-old_health)+.25*(old_load-p.thermal_load)+.25*(old_hot-p.heat_load)+.16*(old_attachment-b.attachment_need),novelty,amount,mandatory))
         self.ticks+=1
         reward=(SharedHabitat.resolve_offers(self,actions,prior_offers,before_contacts)
                 if not any(p.sleep_ticks or plan[-1] for p,plan in zip(self.people,self.plan)) else (0.,0.))
         self.time=self.end
-        _,sun,_,_=sun_state(calendar_time(self.model.day+self.time/DAY_SECONDS),float(self.model.latitude[self.model.start]))
+        _,sun,_,_=sun_state(self.model.calendar_time(self.model.day+self.time/DAY_SECONDS),float(self.model.latitude[self.model.start]))
         animals=self.wildlife.frame(self.time)
         for p,plan,outcome in zip(self.people,self.plan,outcomes):
             action,count,origin,dest,state,mandatory=plan
@@ -793,10 +881,12 @@ class Population:
                 p.demonstration=(other_action,peer.body.position,self.ticks)
                 p.counters["observed_successes"]+=1
                 self.event("witnessed",p.name,POP_ACTIONS[other_action])
+            observed_before=len(p.known_fires)
             after=self._sense(p,sun,animals) if b.alive and not p.sleep_ticks else state
+            fire_novelty=.018*min(1,len(p.known_fires)-observed_before)
             if not mandatory:
                 p.bot.learn(state,action,outcome[0],after,not b.alive or bool(p.sleep_ticks),
-                            reproduction_reward=reward[p.number],sensory_bonus=outcome[1])
+                            reproduction_reward=reward[p.number],sensory_bonus=outcome[1]+fire_novelty)
             else:
                 p.bot.traces.clear()
         if self.people[0].body.alive and self.people[1].body.alive:
@@ -841,6 +931,7 @@ class Population:
         self.frame_time=0.
         self.end=0.
         self.plan=None
+        self.weather.new_day()
         self._begin()
         self.history.append(self.summary())
 
@@ -863,11 +954,11 @@ class Population:
                     moving=f<1.
             result.append(HumanFrame(p.name,x,y,-90.*heading,p.last_action,moving,b.alive,b.health,b.hunger,b.thirst,b.fatigue,
                                      p.sleep_ticks>0,p.mood,p.fear,p.thermal_load,self.nav.sheltered(b.position),float(p.carried.sum()),
-                                     p.bot.decisions,p.last_mode,len(p.known_cells),p.age_days))
+                                     p.bot.decisions,p.last_mode,len(p.known_cells),p.age_days,p.heat_load,p.ambient,p.felt,p.fire_heat,p.smoke,len(p.known_fires)))
         return tuple(result)
 
     def summary(self):
-        return {"day":self.model.day,"local_second":self.frame_time,
+        return {"day":self.model.day,"local_second":self.frame_time,"date":self.model.calendar_time(self.model.day+self.frame_time/DAY_SECONDS).isoformat(),
                 "people":[{"name":p.name,"alive":p.body.alive,"health":p.body.health,"hunger":p.body.hunger,
                            "thirst":p.body.thirst,"fatigue":p.body.fatigue,"x_m":self.nav.xy(p.body.position)[0],
                            "y_m":self.nav.xy(p.body.position)[1],"decisions":p.bot.decisions,
@@ -879,7 +970,7 @@ class Population:
         result=self.summary() | {"version":VERSION,"seed":self.model.seed,"world_fingerprint":self.model.world["meta"]["fingerprint"],
                                 "step_seconds":STEP,"grid_m":CELL,"ledger":dict(self.ledger),"history":self.history,
                                 "mutual_bond_offers":self.bond_agreements,"mutual_offspring_offers":self.offspring_agreements,
-                                "events":list(self.events)}
+                                "events":list(self.events),"start_date":self.model.calendar_time(0).isoformat(),"weather":self.weather.report()}
         result["food_caches"]=[{"x_m":self.nav.xy(cell)[0],"y_m":self.nav.xy(cell)[1],
                                 "kg_by_food":{str(f):float(stock[f]) for f in range(1,5)}} for cell,stock in sorted(self.cache.items())]
         result["food_balance_error_kg"]=float(self.ledger["plant_kg_removed"]-self.ledger["food_kg_eaten"]-
@@ -888,7 +979,7 @@ class Population:
         result["individuals"]=[{"name":p.name,"seed":p.bot.seed,"drives":vars(p.bot.drives),"age_days":p.age_days,
                                 "death":p.death,"learned_features":len(p.bot.weights),"known_cells":len(p.known_cells),
                                 "remembered_food_cells":len(p.body.memory.food),"remembered_water_cells":len(p.body.memory.water),
-                                "mood_signal":p.mood,"fear_signal":p.fear,"cold_stress":p.thermal_load,"counters":dict(p.counters),
+                                "mood_signal":p.mood,"fear_signal":p.fear,"cold_stress":p.thermal_load,"heat_stress":p.heat_load,"ambient_c":p.ambient,"felt_c":p.felt,"known_fire_cells":len(p.known_fires),"counters":dict(p.counters),
                                 "observed_peer_successes":dict(p.witnessed),"damage":dict(p.body.cumulative_damage),
                                 "carried_food_kg":float(p.carried.sum()),"skills":[{"cue":k[0],"action":POP_ACTIONS[k[1]],"trials":n,
                                                                               "relief":p.skill_relief[k]} for k,n in sorted(p.skill_trials.items())]}
@@ -905,7 +996,7 @@ class Population:
         path.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         for p in self.people:
             snapshot=p.bot.snapshot() | {"spatial_memory":p.body.memory.snapshot(),"known_cells":[list(c) for c in sorted(p.known_cells)],
-                                         "known_shelter":[list(c) for c in sorted(p.known_shelter)],"observed_peer_successes":dict(p.witnessed)}
+                                         "known_shelter":[list(c) for c in sorted(p.known_shelter)],"known_fire_cells":[list(c) for c in sorted(p.known_fires)],"observed_peer_successes":dict(p.witnessed)}
             (directory/(p.name.lower()+"-world-model.json")).write_text(json.dumps(snapshot,allow_nan=False),encoding="utf-8")
         return path
 
@@ -915,7 +1006,7 @@ def population_directory(output):
 
 
 def run_headless(world,output,days,seed=None):
-    model=Ecosystem(world,seed)
+    model=Ecosystem(world,seed,calendar_offset_days=SUMMER_START)
     population=Population(model)
     directory=population_directory(output)
     start=time.perf_counter()

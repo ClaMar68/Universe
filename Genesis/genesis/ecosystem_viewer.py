@@ -22,8 +22,10 @@ LAYER_ANIMAL = {1:2,2:3,3:4,4:5,5:6,6:0}
 
 
 class EcosystemWorker:
+    calendar_offset_days=0
+
     def __init__(self,world,output,days,seed):
-        self.model=Ecosystem(world,seed)
+        self.model=Ecosystem(world,seed,calendar_offset_days=self.calendar_offset_days)
         self.directory=new_run_directory(output)
         self.days=days
         self.condition=Condition()
@@ -430,7 +432,7 @@ class EcosystemViewer(ContinentViewer):
         lat=float(self.world["meta"].get("center_latitude_deg",37.))+float(y)/111.2
         anchor=self.region.origin_km[0] if self.region else 0.
         lon_offset=(float(x)-anchor)/(111.2*max(.15,cos(radians(lat))))/15
-        date=calendar_time(day+fraction,lon_offset)
+        date=self.worker.model.calendar_time(day+fraction,lon_offset)
         preview=SPEEDS[self.worker.speed_index]>=DAY_SECONDS and not self.worker.paused and not self.worker.done and not hasattr(self.worker,'population')
         display_date=date.replace(hour=12,minute=0,second=0,microsecond=0) if preview else date
         vector,elevation,azimuth,hours=sun_state(display_date,lat)

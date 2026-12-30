@@ -146,6 +146,22 @@ class PopulationViewerTests(unittest.TestCase):
         with TemporaryDirectory() as output:
             v=PopulationViewer(fixture(),output,3,None)
             try:
+                self.assertEqual(v.worker.speed_index,0)
+                self.assertEqual(v.worker.model.calendar_time(0).month,7)
+                v.worker.pause()
+                from genesis.local_weather import WeatherFrame
+                fire=WeatherFrame(30.,4.,.95,(3.,1.),True,(0.,0.,0.),((0.,0.,.9),),((0.,0.),),1,1,.1)
+                v.weather_visual.update(fire,10.,v.camera)
+                self.assertEqual(len(v.weather_visual.nodes),1)
+                self.assertEqual(len(v.weather_visual.bolts.getChildren()),1)
+                self.assertEqual(len(v.weather_visual.scars.getChildren()),1)
+                v.weather_visual.update(WeatherFrame(22.,0.,.2,(1.,0.),False,None,(),((0.,0.),),1,1,.1),12.,v.camera)
+                self.assertFalse(v.weather_visual.nodes)
+                self.assertEqual(len(v.weather_visual.bolts.getChildren()),0)
+                v.worker.faster()
+                self.assertEqual(v.worker.speed_index,1)
+                v.worker.realtime()
+                self.assertEqual(v.worker.speed_index,0)
                 v.worker.pause()
                 for action in (lambda:v.follow(0),lambda:v.follow(1),v.free,v.cave,v.river,v.food_site,v.home,v.start):
                     action()

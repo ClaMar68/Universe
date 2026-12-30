@@ -1,25 +1,47 @@
 from math import hypot, sin, cos, radians, pi
 from time import perf_counter
 import numpy as np
-from panda3d.core import WindowProperties, TextNode, ClockObject
+from panda3d.core import WindowProperties, TextNode, ClockObject, LineSegs, TransparencyAttrib
 from direct.gui.OnscreenText import OnscreenText
 
 from .ecosystem_viewer import EcosystemViewer, EcosystemWorker, SPEEDS
 from .inhabitant import archaic_adam, archaic_eva, eye_start
 from .inhabitant_viewer import person_geometry, skin_shader, SceneryBatch
 from .population import Population, VERSION, population_directory
-from .solar import DAY_SECONDS, calendar_time, sun_state
+from .solar import DAY_SECONDS, sun_state
+from .local_weather import SUMMER_START, FIRE_CELL
 
 
 class PopulationWorker(EcosystemWorker):
+    calendar_offset_days=SUMMER_START
+
     def __init__(self,world,output,days,seed):
         super().__init__(world,output,days,seed)
         self.population=Population(self.model)
         self.directory=population_directory(output)
         self.human_frame=self.population.frame()
         self.cache_frame=()
-        self.speed_index=1
+        self.speed_index=0
+        self.speed_revision=0
+        self.cancel_day=False
+        self.weather_frame=self.population.weather.frame(0.)
+        self.burned_sites=()
         self.paused=True
+
+    def faster(self):
+        with self.condition:
+            self.speed_index=(self.speed_index+1)%len(SPEEDS)
+            self.speed_revision+=1
+            self.condition.notify_all()
+
+    def realtime(self):
+        with self.condition:
+            self.speed_index=0
+            self.speed_revision+=1
+            self.cancel_day=True
+            self.once=False
+            self.paused=False
+            self.condition.notify_all()
 
     def _publish(self,second):
         self.human_frame=self.population.frame(second)
@@ -27,6 +49,8 @@ class PopulationWorker(EcosystemWorker):
                                if stock.sum()>.001)
         self.plant_frame=self.model.wildlife.plant_frame()
         self.wildlife_frame=self.model.wildlife.frame(second)
+        self.weather_frame=self.population.weather.frame(second)
+        self.burned_sites=tuple(sorted(self.population.weather.burned_sites))
         self.clock=(self.model.day,second/DAY_SECONDS)
 
     def _run(self):
@@ -35,6 +59,7 @@ class PopulationWorker(EcosystemWorker):
         backlog=0.
         second=0.
         one_day=False
+        revision=self.speed_revision
         try:
             while self.model.day<self.days and not self.population.all_dead:
                 with self.condition:
@@ -44,6 +69,13 @@ class PopulationWorker(EcosystemWorker):
                         backlog=0.
                     if self.stopping:
                         break
+                    if self.cancel_day:
+                        self.cancel_day=False
+                        one_day=False
+                    if revision!=self.speed_revision:
+                        revision=self.speed_revision
+                        last=perf_counter()
+                        backlog=0.
                     if self.once:
                         self.once=False
                         one_day=True
@@ -150,6 +182,120 @@ class HumanVisual:
             self.index=index
 
 
+class WeatherVisual:
+    def __init__(self,parent,region):
+        self.parent=parent
+        self.region=region
+        self.root=parent.attachNewNode("weather and wildfire")
+        self.root.setLightOff()
+        self.flames=self.root.attachNewNode("emissive flames")
+        self.flames.setColorScaleOff(10)
+        self.smoke=self.root.attachNewNode("smoke columns")
+        self.scars=self.root.attachNewNode("burned ground")
+        self.bolts=self.root.attachNewNode("lightning")
+        self.bolts.setColorScaleOff(10)
+        self.rain=self.root.attachNewNode("rain")
+        self.rain.setColorScaleOff(10)
+        self.rain.setTransparency(TransparencyAttrib.MAlpha)
+        self.last_char=()
+        self.last_fires=()
+        self.nodes={}
+        self.last_flash=None
+        rng=np.random.default_rng(5152)
+        self.flame_models=[]
+        for variant in range(3):
+            batch=SceneryBatch()
+            for j in range(11):
+                x,y=rng.uniform(-2.8,2.8,2)
+                h=float(rng.uniform(.6,2.4))
+                r=float(rng.uniform(.16,.42))
+                bend=rng.uniform(-.35,.35,2)
+                batch.tube((x,y,.04),(x+bend[0]*.5,y+bend[1]*.5,h*.43),r,r*.50,(1.,.34,.045),6)
+                batch.tube((x+bend[0]*.5,y+bend[1]*.5,h*.43),(x+bend[0],y+bend[1],h),r*.50,.01,(1.,.62,.12),6)
+                batch.ellipsoid((x,y,h*.18),(r*.55,r*.55,h*.29),(1.,.88,.37),rng,7,5,.12)
+            self.flame_models.append(batch.node("flame tongues"))
+        batch=SceneryBatch()
+        batch.ellipsoid((0,0,0),(1,1,1.3),(.22,.22,.21),rng,12,8,.28)
+        self.smoke_model=batch.node("smoke volume")
+        self.rain_offsets=rng.uniform((-12,-12,0),(12,12,12),(420,3))
+        self.rain_tick=-1
+
+    def update(self,frame,second,camera):
+        wanted={(x,y):intensity for x,y,intensity in frame.fires}
+        for key in list(self.nodes):
+            if key not in wanted:
+                flame,puffs=self.nodes.pop(key)
+                flame.removeNode()
+                for puff in puffs:
+                    puff.removeNode()
+        for (x,y),intensity in wanted.items():
+            z=float(self.region.ground(x,y))
+            if (x,y) not in self.nodes:
+                v=int(abs(x*11+y*7))%3
+                flame=self.flames.attachNewNode(self.flame_models[v].copySubgraph())
+                flame.setTwoSided(True)
+                puffs=[]
+                for j in range(6):
+                    puff=self.smoke.attachNewNode(self.smoke_model.copySubgraph())
+                    puff.setTransparency(TransparencyAttrib.MAlpha)
+                    puff.setDepthWrite(False)
+                    puffs.append(puff)
+                self.nodes[x,y]=(flame,puffs)
+            flame,puffs=self.nodes[x,y]
+            flame.setPos(x,y,z+.08)
+            flame.setScale(1.,1.,max(.35,intensity*(1.15+.22*sin(second*11+x))))
+            for j,puff in enumerate(puffs):
+                age=(j*2.7+second*.46)%16.
+                drift=age*.46
+                puff.setPos(x+frame.wind[0]*drift*.48,y+frame.wind[1]*drift*.48,z+1.5+age*.9)
+                puff.setScale(1.1+age*.24)
+                puff.setColorScale(.76,.76,.76,max(.025,.34*(1-age/16)*intensity))
+        if frame.charred!=self.last_char:
+            new=set(frame.charred)-set(self.last_char)
+            self.last_char=frame.charred
+            batch=SceneryBatch()
+            for x,y in new:
+                half=FIRE_CELL*.5
+                q=[]
+                for dx,dy in ((-half,-half),(half,-half),(half,half),(-half,half)):
+                    xx,yy=x+dx,y+dy
+                    q.append(batch.vertex((xx,yy,float(self.region.ground(xx,yy))+.055),(.12,.10,.075)))
+                batch.faces.extend(((q[0],q[1],q[2]),(q[0],q[2],q[3])))
+            if new:
+                self.scars.attachNewNode(batch.node("scorched litter")).setTwoSided(True)
+        if frame.flash!=self.last_flash:
+            self.bolts.getChildren().detach()
+            self.last_flash=frame.flash
+            if frame.flash:
+                stamp,x,y=frame.flash
+                rng=np.random.default_rng(int(stamp)+int(x+1000)*997+int(y+1000))
+                z=float(self.region.ground(x,y))
+                lines=LineSegs("cloud to ground discharge")
+                lines.setThickness(2.5)
+                lines.setColor(.82,.88,1.,1.)
+                lines.moveTo(x,y,z)
+                for j in range(1,13):
+                    lines.drawTo(x+float(rng.uniform(-8,8))+j*1.1,y+float(rng.uniform(-8,8)),z+j*13.)
+                self.bolts.attachNewNode(lines.create())
+        tick=int(perf_counter()*16)
+        if tick!=self.rain_tick:
+            self.rain_tick=tick
+            self.rain.getChildren().detach()
+            if frame.rain>.05:
+                cx,cy,cz=map(float,camera.getPos(self.parent))
+                if not self.region.cave_walkable(cx,cy):
+                    lines=LineSegs("falling rain")
+                    lines.setThickness(1.)
+                    lines.setColor(.65,.73,.81,.27)
+                    n=min(len(self.rain_offsets),int(35+frame.rain*28))
+                    for dx,dy,dz in self.rain_offsets[:n]:
+                        h=(dz-second*7.5)%12.-2.
+                        x,y,z=cx+dx,cy+dy,cz+h
+                        lines.moveTo(x,y,z)
+                        lines.drawTo(x-frame.wind[0]*.08,y-frame.wind[1]*.08,z+.55)
+                    self.rain.attachNewNode(lines.create())
+
+
 class PopulationViewer(EcosystemViewer):
     worker_type=PopulationWorker
 
@@ -157,6 +303,7 @@ class PopulationViewer(EcosystemViewer):
         self.tracking=None
         self.human_visuals=[]
         self.cache_nodes={}
+        self.fire_seek_until=0.
         print("Genesis | preparing resident body models...",flush=True)
         people_data=prepare_people()
         super().__init__(world,output,days,seed)
@@ -167,13 +314,16 @@ class PopulationViewer(EcosystemViewer):
             angle=i*2*pi/10
             self.cache_geom.ellipsoid((.13*cos(angle),.13*sin(angle),.055),(.045,.037,.036),(.45,.32,.16),rng,7,5,.12)
         self.cache_mesh=self.cache_geom.node("gathered food")
-        self.human_info=OnscreenText(text="",parent=self.a2dTopLeft,pos=(.055,-.59),scale=.034,
+        self.weather_visual=WeatherVisual(self.local_scene,self.region)
+        self.human_info=OnscreenText(text="",parent=self.a2dTopLeft,pos=(.055,-.68),scale=.030,
                                      align=TextNode.ALeft,fg=(.95,.98,.93,1),shadow=(0,0,0,.94),mayChange=True)
         self.eco_labels.append(self.human_info)
-        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 follow Adam | 2 follow Eva | V free view\nG habitat | C cave | R river | T animals | P food | HOME continent | SPACE pause | F time | N next day | F1-F8 map | H HUD | ESC save")
+        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 follow Adam | 2 follow Eva | V free view\nG habitat | C cave | R river | T animals | P food | L fire | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | H HUD | ESC save")
         self.accept("1",self.follow,[0])
         self.accept("2",self.follow,[1])
         self.accept("v",self.free)
+        self.accept("0",self.worker.realtime)
+        self.accept("l",self.seek_fire)
         for i in range(8):
             self.accept("f"+str(i+1),self._layer,[i])
         props=WindowProperties()
@@ -194,6 +344,19 @@ class PopulationViewer(EcosystemViewer):
 
     def free(self):
         self.tracking=None
+
+    def seek_fire(self):
+        fires=self.worker.weather_frame.fires
+        if not fires:
+            self.fire_seek_until=perf_counter()+4.
+            return
+        if not self._enter_local():
+            return
+        cx,cy,_=map(float,self.camera.getPos(self.local_scene))
+        x,y,_=min(fires,key=lambda f:hypot(f[0]-cx,f[1]-cy))
+        r=self.region.radius-2.
+        px,py=float(np.clip(x+13.,-r,r)),float(np.clip(y+10.,-r,r))
+        self._position_at(px,py,8.,(x,y,self._view_ground(x,y)+2.))
 
     def follow(self,index):
         if not self._enter_local():
@@ -226,7 +389,7 @@ class PopulationViewer(EcosystemViewer):
         frames=self.worker.human_frame
         day,fraction=self.worker.clock
         lat=float(self.worker.model.latitude[self.worker.model.start])
-        vector,_,_,_=sun_state(calendar_time(day+fraction),lat)
+        vector,_,_,_=sun_state(self.worker.model.calendar_time(day+fraction),lat)
         time_seconds=(day+fraction)*DAY_SECONDS
         same=hypot(frames[0].x-frames[1].x,frames[0].y-frames[1].y)<.7
         for index,(visual,frame) in enumerate(zip(self.human_visuals,frames)):
@@ -247,6 +410,26 @@ class PopulationViewer(EcosystemViewer):
             if key not in wanted:
                 self.cache_nodes.pop(key).removeNode()
 
+    def _solar_view(self):
+        super()._solar_view()
+        if self.local_mode and hasattr(self,"weather_visual"):
+            frame=self.worker.weather_frame
+            self.clouds.setShaderInput("cloudCover",frame.cloud)
+            self.cloud_cover=frame.cloud
+            from .solar import light_colors
+            day,fraction=self.worker.clock
+            _,elevation,_,_=sun_state(self.worker.model.calendar_time(day+fraction),float(self.worker.model.latitude[self.worker.model.start]))
+            color,sky=light_colors(elevation)
+            dark=1-.55*frame.cloud if frame.storm else 1-.27*frame.cloud
+            flash=frame.flash is not None
+            self.local_scene.setColorScale(*(min(1.3,v*dark+(.65 if flash else 0.)) for v in color),1.)
+            if frame.storm or flash:
+                self.setBackgroundColor(*(min(1.,v*dark+(.55 if flash else 0.)) for v in sky),1.)
+                self.clouds.setShaderInput("skyColor",*(min(1.,v*dark+(.55 if flash else 0.)) for v in sky))
+            self.weather_visual.update(frame,(day+fraction)*DAY_SECONDS,self.camera)
+            for i in self.worker.burned_sites:
+                self.food_plants.plants[i][0].hide()
+
     def update(self,task):
         if self.tracking is not None and self.keys.intersection(("w","a","s","d","q","e","arrow_left","arrow_right","arrow_up","arrow_down")):
             self.tracking=None
@@ -263,10 +446,14 @@ class PopulationViewer(EcosystemViewer):
             rate=SPEEDS[self.worker.speed_index]
             available=sum(v for v in self.worker.plant_frame)
             lines=[self.time_label,
-                   f"Day {day+fraction+1:.2f} | Time x{rate:,} | {self.worker.actual_rate:.3f} days/s measured",
+                   f"Day {day+fraction+1:.2f} | {'REAL TIME 1x' if rate==1 else f'TIME x{rate:,}'} | {self.worker.actual_rate*DAY_SECONDS:.1f}x measured",
                    f"Observer | {('following '+self.worker.human_frame[self.tracking].name) if self.tracking is not None else 'free flight'}",
                    f"Plant food in habitat {available:.1f} kg dry | River {self.river_velocity:.2f} m/s",
-                   f"Wildlife {len(self.worker.wildlife_frame)} individuals | Gathered food caches {len(self.worker.cache_frame)}"]
+                   f"Wildlife {len(self.worker.wildlife_frame)} individuals | Gathered food caches {len(self.worker.cache_frame)}",
+                   f"{'THUNDERSTORM' if self.worker.weather_frame.storm else 'Weather'} | {self.worker.weather_frame.ambient:.1f} C | Rain {self.worker.weather_frame.rain:.1f} mm/h",
+                   f"Lightning {self.worker.weather_frame.strikes} | Ignitions {self.worker.weather_frame.ignitions} | Burning areas {len(self.worker.weather_frame.fires)}"]
+            if perf_counter()<self.fire_seek_until:
+                lines.append("No active wildfire in the detailed habitat")
             if self.worker.error:
                 lines.append(self.worker.error[:150])
             self.info.setText("\n".join(lines))
@@ -276,6 +463,8 @@ class PopulationViewer(EcosystemViewer):
             rows.extend((f"{f.name} | {state} | {'cave' if f.shelter else 'outside'}",
                          f"Health {f.health:.0%} | Hunger {f.hunger:.0%} | Thirst {f.thirst:.0%} | Fatigue {f.fatigue:.0%}",
                          f"{f.goals} | Knowledge {f.learned_cells:,} cells | Decisions {f.decisions:,}",
-                         f"Carried {f.food_kg:.3f} kg | Affect {f.mood:+.2f} | Fear {f.fear:.0%} | Cold {f.thermal_load:.0%}"))
+                         f"Carried {f.food_kg:.3f} kg | Affect {f.mood:+.2f} | Fear {f.fear:.0%}",
+                         f"Air {f.ambient:.1f} C | Felt {f.felt:.1f} C | Cold {f.thermal_load:.0%} | Heat {f.heat_load:.0%}",
+                         f"Fire seen {f.fires_seen} areas | Fire warmth +{f.fire_heat:.1f} C | Smoke {f.smoke:.0%}"))
         self.human_info.setText("\n".join(rows))
         return result
