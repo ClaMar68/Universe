@@ -7,8 +7,11 @@ import time
 import numpy as np
 
 
-VERSION = "1.0"
-YEAR = 365
+from .solar import calendar_time, year_phase, daylight_energy, TROPICAL_YEAR
+from .habitat import select_habitat
+
+VERSION = "1.1"
+YEAR = TROPICAL_YEAR
 PLANTS = ("grass_leaves", "fruit", "berries", "nuts_seeds", "roots_tubers", "toxic_plants", "aquatic_producers")
 FOODS = PLANTS + ("mushrooms", "land_detritus", "water_detritus", "eggs")
 GUILDS = ("insects", "aquatic_invertebrates", "small_mammals", "birds", "large_herbivores", "fish", "predators")
@@ -69,7 +72,8 @@ class Ecosystem:
         self.inverse[self.indices] = np.arange(self.n)
         self.biome = all_biome[self.indices]
         self.land = self.biome >= 2
-        self.start = int(self.inverse[meta["start"]])
+        self.site = select_habitat(world)
+        self.start = int(self.inverse[self.site.cell if self.site else meta["start"]])
         if self.start<0:
             raise ValueError("World start must be on land")
         self.mean_temp = self._extract("temperature")
@@ -83,7 +87,7 @@ class Ecosystem:
         river_width_m = np.clip(4*np.sqrt(self.flow),0,100)
         self.water_area = np.where(self.biome==1,self.cell_area*.82,river_width_m/1000*float(meta["cell_km"]))
         freshwater=self.indices[self.water_area>0]
-        origin=int(meta["start"])
+        origin=int(self.site.cell if self.site else meta["start"])
         if len(freshwater):
             distance=np.hypot(freshwater%self.w-origin%self.w,freshwater//self.w-origin//self.w)
             nearest=int(np.argmin(distance))
@@ -195,7 +199,8 @@ class Ecosystem:
         return supply*np.clip(.85+.28*season,.40,1.2)
 
     def _climate(self):
-        phase = (self.day+self.season_shift)%YEAR
+        date=calendar_time(self.day)
+        phase = (year_phase(date)*YEAR+self.season_shift)%YEAR
         season = np.sin(2*np.pi*(phase-80)/YEAR)
         self.temperature = self.mean_temp+self.amplitude*season+float(self.rng.normal(0,1.1))
         weather = self.rng.gamma(1.3,1/1.3,self.n)
@@ -208,7 +213,7 @@ class Ecosystem:
         infiltrate=rain*.92
         overflow=np.maximum(self.soil+infiltrate-self.soil_capacity,0.)
         self.soil=np.minimum(self.soil+infiltrate,self.soil_capacity)
-        sunlight=np.clip(.55+.35*season,.18,1)
+        sunlight=np.clip(daylight_energy(date,self.latitude)/.50,0.,1.)
         evap_potential=np.maximum(.12,.28+.075*np.maximum(self.temperature,0))*sunlight
         self.soil=np.maximum(0,self.soil-evap_potential*np.minimum(1,self.soil/35))
         self.puddles=np.minimum(self.puddle_capacity,self.puddles+(rain*.08+overflow*.06)*self.land_area*1e6)
@@ -396,7 +401,8 @@ class Ecosystem:
         fed=self._eat()
         water=self._drink()
         self._demography(fed,water,warm,phase)
-        if self.day%7==0 or self.day%YEAR==0:
+        date=calendar_time(self.day)
+        if self.day%7==0 or (date.month==1 and date.day==1):
             self.history.append(self.summary())
             self.start_history.append(self.summary(self.start))
 
@@ -404,7 +410,8 @@ class Ecosystem:
         select=slice(None) if index is None else index
         populations=self.animals[:,:,select].reshape(len(GUILDS),-1).sum(axis=1)
         foods=self.food[:,select].reshape(len(FOODS),-1).sum(axis=1)
-        return {"day":self.day,"year":1+self.day//YEAR,"day_of_year":1+self.day%YEAR,
+        date=calendar_time(self.day)
+        return {"day":self.day,"year":date.year-2025,"day_of_year":date.timetuple().tm_yday,"date":date.date().isoformat(),
                 "animal_counts":dict(zip(GUILDS,map(float,populations))),
                 "food_kg_dry":dict(zip(FOODS,map(float,foods))),
                 "eggs":float(self.eggs[:,select].sum()),
@@ -421,7 +428,7 @@ class Ecosystem:
                 "animals":self.animals.sum(axis=1).copy(),
                 "water":self.surface_water.copy(),
                 "plants":self.plants.sum(axis=0).copy(),
-                "temperature":self.temperature.copy(),
+                "temperature":self.temperature.copy(),"snow":self.snow.copy(),
                 "food_groups":self.food[:8].copy(),
                 "eggs":self.eggs.sum(axis=0).copy(),
                 "history":tuple(self.history)}
@@ -442,6 +449,7 @@ class Ecosystem:
                 "biomass_unit":"kg approximate dry matter",
                 "initial":initial,"final":final,"start_region":self.summary(self.start),
                 "nearest_mapped_freshwater_to_start":self.nearest_water,
+                "starting_habitat":self.site.as_dict() if self.site else None,
                 "guilds":{g:{"births_or_hatches":float(self.births[i]),
                             "deaths":{k:float(v[i]) for k,v in self.deaths.items()},
                             "initial":initial["animal_counts"][g],"final":final["animal_counts"][g]}

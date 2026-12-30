@@ -52,13 +52,13 @@ class Obstacle:
 
 
 class LocalRegion:
-    def __init__(self,world):
+    def __init__(self,world,origin_km=None,biome_index=None):
         self.terrain = Terrain(world)
         t = self.terrain
         self.world = world
         self.seed = t.seed
-        index = world['meta']['start']
-        self.origin_km = tuple(map(float,t.coordinates(index%t.w,index//t.w)))
+        index = world['meta']['start'] if biome_index is None else biome_index
+        self.origin_km = tuple(map(float,t.coordinates(index%t.w,index//t.w))) if origin_km is None else tuple(origin_km)
         self.origin_elevation = float(t.height_at(*self.origin_km))
         self.gravity = float(world['meta']['gravity'])
         ex,ey = t.extent_km

@@ -10,6 +10,8 @@ from panda3d.core import (
 )
 from .inhabitant import LocalRegion, ManualPerson, archaic_adam, archaic_eva, place_eva, eye_start, LOCAL_STEP, BODY_HEIGHT, EVA_HEIGHT
 from .viewer import ground_texture
+from .habitat import starting_region, HabitatRegion
+from .solar import calendar_time, sun_state, season_name, light_colors, DAY_SECONDS
 
 
 def terrain_geometry(region,radius,step,inner=0.):
@@ -109,6 +111,8 @@ class SceneryBatch:
 
 def scenery_geometry(region):
     trees=SceneryBatch()
+    deciduous=SceneryBatch()
+    evergreen=SceneryBatch()
     rocks=SceneryBatch()
     grass=SceneryBatch()
     for obj in region.obstacles:
@@ -121,6 +125,7 @@ def scenery_geometry(region):
         detail=hypot(x,y)<95.
         bark=tuple(np.asarray((.34,.25,.16))*rng.uniform(.78,1.15))
         leaf=tuple(np.asarray((.29,.40,.16))*rng.uniform(.73,1.18))
+        leaves=(deciduous if obj.seed%5!=0 else evergreen) if isinstance(region,HabitatRegion) else trees
         lean=rng.uniform(-.24,.24,2)
         end=(x+lean[0],y+lean[1],z+h*.77)
         trees.tube((x,y,z-.08),end,r,r*.25,bark,8 if detail else 6)
@@ -129,10 +134,10 @@ def scenery_geometry(region):
             angle=i*2*pi/(5 if detail else 3)+rng.uniform(-.4,.4)
             a,b=cos(angle),sin(angle)
             center=(x+a*width*.66,y+b*width*.66,z+h*rng.uniform(.65,.84))
-            if detail:
+            if detail or leaves is deciduous:
                 trees.tube((x,y,z+h*.40),center,r*.44,r*.08,bark,5)
-            trees.ellipsoid(center,(width*.83,width*.72,h*.19),leaf,rng,8 if detail else 5,4 if detail else 3,rough=.27)
-        trees.ellipsoid((end[0],end[1],z+h*.91),(width*.73,width*.66,h*.16),leaf,rng,8 if detail else 5,4 if detail else 3,rough=.24)
+            leaves.ellipsoid(center,(width*.83,width*.72,h*.19),leaf,rng,8 if detail else 5,4 if detail else 3,rough=.27)
+        leaves.ellipsoid((end[0],end[1],z+h*.91),(width*.73,width*.66,h*.16),leaf,rng,8 if detail else 5,4 if detail else 3,rough=.24)
     rng=np.random.default_rng(region.seed+317)
     for span,spacing,density in ((region.radius,4.,.70),(min(42.,region.radius),.9,.76)):
         axis=np.arange(-span+.5,span-.5,spacing)
@@ -141,6 +146,8 @@ def scenery_geometry(region):
         y=y.ravel()+rng.uniform(-spacing*.40,spacing*.40,y.size)
         _,biome=region.sample(x,y)
         mask=(biome>1)&(rng.random(len(x))<density)
+        if isinstance(region,HabitatRegion):
+            mask &= region.surface_mask(x,y)
         x,y=x[mask],y[mask]
         z=region.ground(x,y)
         for a,b,c in zip(x,y,z):
@@ -155,7 +162,76 @@ def scenery_geometry(region):
                 grass.vertex((a+dx,b+dy,c),tuple(v*.68 for v in shade))
                 grass.vertex((a+dx*2.7,b+dy*2.7,c+h*rng.uniform(.7,1.)),shade)
                 grass.faces.append((k,k+1,k+2))
-    return trees.node('trees'),rocks.node('stones'),grass.node('grass')
+    result=(trees.node('trees'),rocks.node('stones'),grass.node('grass'))
+    if isinstance(region,HabitatRegion):
+        result+=(deciduous.node('deciduous foliage'),evergreen.node('evergreen foliage'))
+    return result
+
+
+def terrain_season_shader():
+    vertex="""#version 130
+uniform mat4 p3d_ModelViewProjectionMatrix;
+in vec4 p3d_Vertex;
+in vec4 p3d_Color;
+in vec2 p3d_MultiTexCoord0;
+out vec4 color;
+out vec2 uv;
+out vec3 localPos;
+void main(){
+    color=p3d_Color; uv=p3d_MultiTexCoord0; localPos=p3d_Vertex.xyz;
+    gl_Position=p3d_ModelViewProjectionMatrix*p3d_Vertex;
+}
+"""
+    fragment="""#version 130
+uniform sampler2D p3d_Texture0;
+uniform vec4 p3d_ColorScale;
+uniform float snowCover;
+in vec4 color;
+in vec2 uv;
+in vec3 localPos;
+out vec4 fragmentColor;
+void main(){
+    float grain=texture(p3d_Texture0,uv).r;
+    vec3 base=color.rgb*grain;
+    float cover=smoothstep(.15,.55,snowCover+(grain-.86)*.7)*smoothstep(.0,.04,color.g-color.r);
+    vec3 snow=vec3(.85,.89,.92)*(.92+.08*grain);
+    fragmentColor=vec4(mix(base,snow,cover)*p3d_ColorScale.rgb,1.);
+}
+"""
+    return Shader.make(Shader.SL_GLSL,vertex,fragment)
+
+
+def cave_rock_shader():
+    vertex="""#version 130
+uniform mat4 p3d_ModelViewProjectionMatrix;
+in vec4 p3d_Vertex;
+in vec4 p3d_Color;
+out vec4 color;
+out vec3 localPos;
+void main(){
+    color=p3d_Color; localPos=p3d_Vertex.xyz;
+    gl_Position=p3d_ModelViewProjectionMatrix*p3d_Vertex;
+}
+"""
+    fragment="""#version 130
+uniform vec4 p3d_ColorScale;
+in vec4 color;
+in vec3 localPos;
+out vec4 fragmentColor;
+float hash(vec3 p){return fract(sin(dot(mod(p,289.),vec3(127.1,311.7,74.7)))*43758.5453);}
+float noise(vec3 p){
+    vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
+    mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
+}
+void main(){
+    float n=noise(localPos*2.7)*.53+noise(localPos*11.)*.30+noise(localPos*48.)*.17;
+    float bands=.92+.08*sin(localPos.z*13.+noise(localPos*2.)*5.);
+    vec3 stone=color.rgb*(.62+.72*n)*bands;
+    fragmentColor=vec4(stone*p3d_ColorScale.rgb,1.);
+}
+"""
+    return Shader.make(Shader.SL_GLSL,vertex,fragment)
 
 
 def skin_shader():
@@ -163,6 +239,7 @@ def skin_shader():
 uniform mat4 p3d_ModelViewProjectionMatrix;
 uniform mat4 p3d_ModelViewMatrix;
 uniform mat4 p3d_ViewMatrix;
+uniform vec3 worldSun;
 uniform mat3 p3d_NormalMatrix;
 in vec4 p3d_Vertex;
 in vec3 p3d_Normal;
@@ -176,7 +253,7 @@ void main() {
     normalView=normalize(p3d_NormalMatrix*p3d_Normal);
     positionView=(p3d_ModelViewMatrix*p3d_Vertex).xyz;
     localPosition=p3d_Vertex.xyz;
-    sunlight=normalize(mat3(p3d_ViewMatrix)*vec3(-0.43,-0.48,0.76));
+    sunlight=normalize(mat3(p3d_ViewMatrix)*worldSun);
     bodyColor=p3d_Color;
     gl_Position=p3d_ModelViewProjectionMatrix*p3d_Vertex;
 }
@@ -187,6 +264,7 @@ in vec3 positionView;
 in vec3 localPosition;
 in vec3 sunlight;
 in vec4 bodyColor;
+uniform vec4 p3d_ColorScale;
 out vec4 fragmentColor;
 float grain(vec3 p) {
     return fract(sin(dot(mod(p,289.0),vec3(12.9898,78.233,37.719)))*43758.5453);
@@ -205,7 +283,7 @@ void main() {
     float specular=pow(max(0.0,dot(n,halfVector)),42.0)*diffuse;
     float shine=mix(.004,.012,skin)+.015*smoothstep(.55,.75,r);
     vec3 lit=base*(vec3(.55,.58,.63)+diffuse*vec3(.80,.73,.60))+specular*shine;
-    fragmentColor=vec4(pow(clamp(lit,0.0,1.0),vec3(1.0/2.2)),1.0);
+    fragmentColor=vec4(pow(clamp(lit,0.0,1.0),vec3(1.0/2.2))*p3d_ColorScale.rgb,1.0);
 }
 """
     return Shader.make(Shader.SL_GLSL,vertex,fragment)
@@ -237,8 +315,75 @@ def person_geometry(mesh,points,head_threshold):
     return nodes,tuple(map(float,eye))
 
 
-def prepare_region(world):
-    region=LocalRegion(world)
+def habitat_geometry(region):
+    rock=SceneryBatch()
+    water=SceneryBatch()
+    rng=np.random.default_rng(region.seed+1933)
+    sides=36
+    depths=np.linspace(region.site.cave_mouth_m,region.site.cave_mouth_m+region.site.cave_depth_m,15)
+    angles=np.linspace(0,pi,sides+1)
+    def ring(n,inner):
+        width=float(region.cave_width(n)) if inner else 5.7+.55*sin((n-10)*.32)
+        height=float(region.cave_height(n)) if inner else 5.1+.65*sin((n-10)*.27)
+        indices=[]
+        for j,angle in enumerate(angles):
+            rough=1.+(.025 if inner else .065)*sin(j*.61+n*.8)+(.018 if inner else .04)*sin(j*.24-n*.43)
+            lateral=width*cos(angle)*rough
+            x,y=map(float,region.xy(lateral,n))
+            floor=float(region.ground(x,y))
+            z=floor+height*sin(angle)*rough
+            if j in (0,sides):
+                z-=.09
+            depthshade=1-.78*min(1,max(0,(n-depths[0])/9.)) if inner else .91+.09*sin(angle)
+            layer=.84+.16*sin(z*3.1+n*.35)
+            color=tuple(k*depthshade*layer*rng.uniform(.91,1.08) for k in (.49,.45,.39))
+            indices.append(rock.vertex((x,y,z),color))
+        return indices
+    inner=[ring(n,True) for n in depths]
+    outer=[ring(n,False) for n in depths]
+    def bridge(a,b):
+        for j in range(sides):
+            rock.faces.extend(((a[j],b[j],a[j+1]),(a[j+1],b[j],b[j+1])))
+    for j in range(len(depths)-1):
+        bridge(outer[j],outer[j+1])
+        bridge(inner[j+1],inner[j])
+    bridge(outer[0],inner[0])
+    bridge(inner[-1],outer[-1])
+    bx,by=map(float,region.xy(0.,depths[-1]+1.7))
+    back=rock.vertex((bx,by,float(region.ground(bx,by))+.5),(.10,.09,.08))
+    for j in range(sides):
+        rock.faces.append((inner[-1][j],inner[-1][j+1],back))
+    ux,uy=map(float,region.xy(0.,depths[-1]+2.7))
+    back_outer=rock.vertex((ux,uy,float(region.ground(ux,uy))+.1),(.39,.36,.31))
+    for j in range(sides):
+        rock.faces.append((outer[-1][j+1],outer[-1][j],back_outer))
+    for sign in (-1,1):
+        x,y=map(float,region.xy(sign*5.1,10.6))
+        z=float(region.ground(x,y))
+        rock.ellipsoid((x,y,z+.48),(1.2,1.5,1.1),(.40,.37,.31),rng,9,5,.24)
+    half=region.site.river_width_m/2
+    previous=None
+    for s in np.linspace(-region.radius*1.45,region.radius*1.45,421):
+        center=float(region.river_center(s))
+        coords=[tuple(map(float,region.xy(s,center+offset))) for offset in np.linspace(-half,half,13)]
+        if any(max(abs(x),abs(y))>region.radius+1 for x,y in coords):
+            previous=None
+            continue
+        row=[]
+        for j,(x,y) in enumerate(coords):
+            edge=abs(j-6)/6
+            wave=.018*sin(s*.38+j*2)
+            z=float(region.water_level(s))+.028+wave
+            color=(.085+.13*edge+wave,.25+.14*edge+wave,.30+.12*edge+wave)
+            row.append(water.vertex((x,y,z),color))
+        if previous is not None:
+            for j in range(len(row)-1):
+                water.faces.extend(((previous[j],row[j],previous[j+1]),(row[j],row[j+1],previous[j+1])))
+        previous=row
+    return rock.node('natural rock shelter and open cave'),water.node('mapped river surface')
+
+
+def prepare_geography(region):
     grounds=[terrain_geometry(region,region.radius,LOCAL_STEP)]
     radius=region.radius
     while radius*2<=region.far_radius:
@@ -246,6 +391,14 @@ def prepare_region(world):
         grounds.append(terrain_geometry(region,next_radius,max(8.,radius/32),radius))
         radius=next_radius
     scenery=scenery_geometry(region)
+    if isinstance(region,HabitatRegion):
+        scenery+=habitat_geometry(region)
+    return grounds,scenery
+
+
+def prepare_region(world):
+    region=starting_region(world)
+    grounds,scenery=prepare_geography(region)
     mesh=archaic_adam()
     threshold=float(mesh.vertices[eye_start(mesh):,1].mean())-.125
     poses=[person_geometry(mesh,mesh.pose(),threshold)]
@@ -264,7 +417,7 @@ class InhabitantViewer(ShowBase):
         self.companion=place_eva(self.region)
         self.person=ManualPerson(self.region,heading=(self.companion.heading+180.)%360.,companion=self.companion)
         print(f'Genesis | Geometry prepared in {time.perf_counter()-start:.2f} s | opening window',flush=True)
-        loadPrcFileData('', 'window-title Genesis | World v1.1 - Adam and Eva\nwin-size 1440 900\nshow-frame-rate-meter false\n')
+        loadPrcFileData('', 'window-title Genesis | World v1.2 - Adam and Eva\nwin-size 1440 900\nshow-frame-rate-meter false\n')
         super().__init__()
         self.disableMouse()
         self.camLens.setFov(87.)
@@ -281,7 +434,10 @@ class InhabitantViewer(ShowBase):
             node=self.scenery.attachNewNode(geom)
             node.setTexture(texture)
         for geom in scenery:
-            self.scenery.attachNewNode(geom).setTwoSided(True)
+            node=self.scenery.attachNewNode(geom)
+            node.setTwoSided(True)
+            if geom.getName()=="natural rock shelter and open cave":
+                node.setShader(cave_rock_shader())
         ambient=AmbientLight('sky light')
         ambient.setColor((.75,.77,.79,1.))
         sun=DirectionalLight('daylight')
@@ -295,10 +451,12 @@ class InhabitantViewer(ShowBase):
         self.actor.setTwoSided(True)
         material=skin_shader()
         self.actor.setShader(material)
+        self.actor.setShaderInput("worldSun",(-.43,-.48,.76))
         self.eva_actor=self.render.attachNewNode('Eva | stationary body')
         self.eva_actor.setLight(ambient_node)
         self.eva_actor.setLight(light)
         self.eva_actor.setShader(material)
+        self.eva_actor.setShaderInput("worldSun",(-.43,-.48,.76))
         self.eva_actor.setTwoSided(True)
         for node in eva_pose[0]:
             self.eva_actor.attachNewNode(node)
@@ -319,9 +477,12 @@ class InhabitantViewer(ShowBase):
         self.mouse_look=False
         self.hud=True
         self.last_hud=-1.
+        self.clock_days=0.
+        self.clock_speed=1
+        self.clock_last=time.perf_counter()
         self.header=OnscreenText(text='',parent=self.a2dTopLeft,pos=(.045,-.06),scale=.044,fg=(.97,.98,.96,1),shadow=(0,0,0,.9),align=TextNode.ALeft,mayChange=True)
         self.info=OnscreenText(text='',parent=self.a2dTopLeft,pos=(.045,-.125),scale=.033,fg=(.97,.98,.96,1),shadow=(0,0,0,.9),align=TextNode.ALeft,mayChange=True)
-        self.help=OnscreenText(text='WASD walk | Shift run | Arrows look | M mouse look | V view body / eyes | H HUD | Esc exit',parent=self.a2dBottomLeft,pos=(.045,.055),scale=.032,fg=(.97,.98,.96,1),shadow=(0,0,0,.9),align=TextNode.ALeft)
+        self.help=OnscreenText(text='WASD walk | Shift run | Arrows look | M mouse look | V view body / eyes | F time preview | H HUD | Esc exit',parent=self.a2dBottomLeft,pos=(.045,.055),scale=.032,fg=(.97,.98,.96,1),shadow=(0,0,0,.9),align=TextNode.ALeft)
         for key in ('w','a','s','d','shift','arrow_left','arrow_right','arrow_up','arrow_down'):
             self.accept(key,self._key,[key,True])
             self.accept(key+'-up',self._key,[key,False])
@@ -331,11 +492,23 @@ class InhabitantViewer(ShowBase):
         self.accept('v',self.cycle_view)
         self.accept('m',self.toggle_mouse)
         self.accept('h',self.toggle_hud)
+        self.accept('f',self._time_speed)
         self.accept('escape',self.userExit)
         self.accept('window-event',self._window_event)
         self._update_camera()
         self.taskMgr.add(self.update,'manual-inhabitant')
-        print(f'Genesis World v1.1 | Adam (manual, {BODY_HEIGHT:.2f} m) | Eva (stationary, {EVA_HEIGHT:.2f} m) | no AI | {self.region.radius*2:.0f} m local walking area',flush=True)
+        if isinstance(self.region,HabitatRegion):
+            print(f'Natural cave and mapped river | spawn to water: {self.region.site.as_dict()["spawn_to_water_m"]:.0f} m',flush=True)
+        print(f'Genesis World v1.2 | Adam (manual, {BODY_HEIGHT:.2f} m) | Eva (stationary, {EVA_HEIGHT:.2f} m) | no AI | {self.region.radius*2:.0f} m local walking area',flush=True)
+
+    def destroy(self):
+        if hasattr(self,"taskMgr"):
+            self.taskMgr.remove("manual-inhabitant")
+        super().destroy()
+
+    def _time_speed(self):
+        rates=(1,60,600,3600)
+        self.clock_speed=rates[(rates.index(self.clock_speed)+1)%len(rates)]
 
     def _key(self,key,down):
         if down:
@@ -414,10 +587,23 @@ class InhabitantViewer(ShowBase):
         p.look(yaw,pitch)
         p.move(int('w' in self.keys)-int('s' in self.keys),int('d' in self.keys)-int('a' in self.keys),dt,'shift' in self.keys)
         self._update_camera()
+        now=time.perf_counter()
+        self.clock_days+=max(0.,now-self.clock_last)*self.clock_speed/DAY_SECONDS
+        self.clock_last=now
+        date=calendar_time(self.clock_days)
+        lat=float(self.region.world["meta"].get("center_latitude_deg",37.))+self.region.origin_km[1]/111.2
+        vector,elevation,_,hours=sun_state(date,lat)
+        color,sky=light_colors(elevation)
+        self.setBackgroundColor(*sky,1.)
+        self.fog.setColor(*sky)
+        self.scenery.setColorScale(*color,1.)
+        for actor in (self.actor,self.eva_actor):
+            actor.setColorScale(*color,1.)
+            actor.setShaderInput("worldSun",vector)
         if self.last_hud<0 or task.time-self.last_hud>.18:
             self.last_hud=task.time
             mode=('Eyes','Body - behind','Body - front')[self.mode]
             x,y=self.region.global_xy(p.x,p.y)
             self.header.setText('GENESIS / ADAM')
-            self.info.setText(f'{mode} | Manual | No AI\nX {float(x):+.5f} km   Y {float(y):+.5f} km\nElevation {self.region.origin_elevation+p.feet[2]:.1f} m | speed {p.speed:.2f} m/s')
+            self.info.setText(f'{mode} | Manual | No AI\nX {float(x):+.5f} km   Y {float(y):+.5f} km\nElevation {self.region.origin_elevation+p.feet[2]:.1f} m | speed {p.speed:.2f} m/s\n{date:%d.%m.%Y %H:%M:%S} local solar | {season_name(date,lat)} | {self.clock_speed}x time preview')
         return task.cont

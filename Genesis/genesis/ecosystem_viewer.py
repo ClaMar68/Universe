@@ -1,14 +1,19 @@
 from threading import Condition, Thread
 from time import perf_counter
+from math import hypot, sin, cos, radians, pi
 import numpy as np
 from direct.gui.OnscreenText import OnscreenText
 from direct.gui.OnscreenImage import OnscreenImage
-from panda3d.core import TextNode, Texture, WindowProperties
+from panda3d.core import TextNode, Texture, WindowProperties, TransparencyAttrib, ClockObject, Fog
 from .ecosystem import Ecosystem, GUILDS, VERSION, new_run_directory
 from .viewer import ContinentViewer
+from .habitat import HabitatRegion
+from .inhabitant_viewer import prepare_geography, SceneryBatch, terrain_season_shader, cave_rock_shader
+from .habitat_fauna import HabitatFauna
+from .solar import calendar_time, sun_state, season_name, light_colors, year_phase, DAY_SECONDS
 
 
-SPEEDS = (1,3,10,30)
+SPEEDS = (1,60,600,3600,86400,259200,864000,2592000)
 LAYERS = ("Plant food","Small mammals","Birds","Large herbivores","Fish","Predators","Insects","Water")
 LAYER_ANIMAL = {1:2,2:3,3:4,4:5,5:6,6:0}
 
@@ -24,6 +29,7 @@ class EcosystemWorker:
         self.done=False
         self.once=False
         self.speed_index=0
+        self.clock=(0,0.)
         self.snapshot=self.model.snapshot()
         self.error=None
         self.path=None
@@ -54,29 +60,38 @@ class EcosystemWorker:
         started=perf_counter()
         published=started
         published_day=0
+        last=started
+        fraction=0.
         try:
             while self.model.day<self.days:
                 with self.condition:
-                    self.condition.wait_for(lambda:self.stopping or not self.paused or self.once)
+                    if self.paused and not self.once:
+                        self.condition.wait_for(lambda:self.stopping or not self.paused or self.once)
+                        last=perf_counter()
                     if self.stopping:
                         break
                     once=self.once
                     self.once=False
-                    speed=SPEEDS[self.speed_index]
-                tick=perf_counter()
-                self.model.step()
+                    rate=SPEEDS[self.speed_index]
                 now=perf_counter()
-                if once or self.paused or now-published>=.24 or self.model.day==self.days:
-                    snapshot=self.model.snapshot()
-                    self.actual_rate=(self.model.day-published_day)/max(.001,now-published)
-                    self.snapshot=snapshot
-                    published=now
-                    published_day=self.model.day
+                fraction=1. if once else min(1.,fraction+max(0.,now-last)*rate/DAY_SECONDS)
+                last=now
+                if fraction>=1.:
+                    self.model.step()
+                    fraction=0.
+                    now=perf_counter()
+                    if once or self.paused or now-published>=.24 or rate<DAY_SECONDS or self.model.day==self.days:
+                        self.snapshot=self.model.snapshot()
+                        self.actual_rate=(self.model.day-published_day)/max(.001,now-published)
+                        published=now
+                        published_day=self.model.day
+                self.clock=(self.model.day,fraction)
                 with self.condition:
                     if not self.stopping and not self.paused:
-                        delay=max(0,1/speed-(perf_counter()-tick))
-                        self.condition.wait(timeout=delay)
+                        delay=.025 if rate<DAY_SECONDS else max(0.,DAY_SECONDS/rate-(perf_counter()-last))
+                        self.condition.wait(timeout=min(.04,delay))
             self.snapshot=self.model.snapshot()
+            self.clock=(self.model.day,0.)
         except Exception as error:
             self.error=str(error)
         finally:
@@ -132,12 +147,63 @@ class EcosystemViewer(ContinentViewer):
         self.last_ecology=-100.
         self.last_map_key=None
         self.eco_labels=[]
+        self.local_mode=False
+        self.local_scene=None
+        self.region=HabitatRegion(world,self.worker.model.site) if self.worker.model.site else None
+        geography=prepare_geography(self.region) if self.region is not None else None
+        self.wildlife_index=0
+        self.last_seek=-1.
         super().__init__(world)
+        self.sunlight=.8
+        self.local_flight_speed=0.
+        self.time_label=""
+        self.sun_disc=self.render.attachNewNode("sun disc")
+        sun=SceneryBatch()
+        sun.ellipsoid((0,0,0),(1,1,1),(1.,.98,.83),np.random.default_rng(42),18,10,0.)
+        self.sun_disc.attachNewNode(sun.node("solar photosphere"))
+        self.sun_disc.setLightOff()
+        self.sun_disc.setFogOff()
+        if self.region is not None:
+            self.local_scene=self.render.attachNewNode("detailed river and cave habitat")
+            self.local_scene.setPos(*self.region.origin_km,self.region.origin_elevation/1000)
+            self.local_scene.setScale(.001)
+            self.local_scene.setLightOff()
+            self.local_fog=Fog("habitat haze")
+            self.local_fog.setExpDensity(.0010)
+            self.local_scene.setFog(self.local_fog)
+            grounds,scenery=geography
+            self.local_grounds=[]
+            self.local_foliage=None
+            self.local_grass=None
+            seasonal_shader=terrain_season_shader()
+            for mesh in grounds:
+                ground=self.local_scene.attachNewNode(mesh)
+                ground.setTexture(self.ground_texture)
+                ground.setShader(seasonal_shader)
+                ground.setShaderInput("snowCover",0.)
+                self.local_grounds.append(ground)
+            for mesh in scenery:
+                n=self.local_scene.attachNewNode(mesh)
+                n.setTwoSided(True)
+                if mesh.getName()=="natural rock shelter and open cave":
+                    n.setShader(cave_rock_shader())
+                if mesh.getName()=="deciduous foliage":
+                    self.local_foliage=n
+                    n.setTransparency(TransparencyAttrib.MAlpha)
+                elif mesh.getName()=="grass":
+                    self.local_grass=n
+                if mesh.getName()=="mapped river surface":
+                    n.setTransparency(TransparencyAttrib.MAlpha)
+                    n.setColorScale(1,1,1,.72)
+                    n.setDepthWrite(False)
+            self.fauna=HabitatFauna(self.local_scene,self.region,self.worker.model)
+            self.local_scene.hide()
+
         props=WindowProperties()
         props.setTitle("Genesis | Ecosystem "+VERSION+" - Continent without humans")
         if hasattr(self.win,"requestProperties"):
             self.win.requestProperties(props)
-        self.help.setText("WASD fly | Q/E lower/raise | Arrows look | Wheel / +/- fly speed | G start | HOME continent | H HUD\nSPACE pause | F simulation speed | N one day | 1-8 map layer | ESC save and exit")
+        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | Wheel +/- | G habitat | C cave | R river | T wildlife | HOME continent\nSPACE pause | F time acceleration | N next day | 1-8 map layer | H HUD | ESC save and exit")
         self.overview=OnscreenText(text="",parent=self.a2dTopRight,pos=(-.055,-.065),scale=.031,
                                   align=TextNode.ARight,fg=(.96,.98,.95,1),shadow=(0,0,0,.94),mayChange=True)
         self.map_legend=OnscreenText(text="",parent=self.a2dTopRight,pos=(-.055,-.84),scale=.028,
@@ -150,13 +216,197 @@ class EcosystemViewer(ContinentViewer):
         self.map_image=OnscreenImage(image=self.map_texture,parent=self.a2dTopRight,
                                       pos=(-.34,0,-.585),scale=(.285,1,.215))
         self.eco_labels=[self.overview,self.map_legend,self.map_image]
+        for key in ("shift","control"):
+            self.accept(key,self._key,[key,True])
+            self.accept(key+"-up",self._key,[key,False])
+        for key in ("w","a","s","d","q","e"):
+            for modifier in ("shift","control"):
+                self.accept(modifier+"-"+key,self._key,[key,True])
+                self.accept(modifier+"-"+key+"-up",self._key,[key,False])
+        self.accept("c",self.cave)
+        self.accept("r",self.river)
+        self.accept("t",self.wildlife)
         self.accept("space",self.worker.pause)
         self.accept("f",self.worker.faster)
         self.accept("n",self.worker.next_day)
         for i in range(len(LAYERS)):
             self.accept(str(i+1),self._layer,[i])
+        if self.region is not None:
+            self.start()
         self.worker.start()
         print(f"Genesis Ecosystem {VERSION} | {self.worker.model.n:,} habitat cells | no humans | seed {self.worker.model.seed}",flush=True)
+
+    def movement_speed(self,altitude):
+        boost=5. if "shift" in self.keys else .20 if "control" in self.keys else 1.
+        return max(.025,min(600.,.25*altitude))*self.speed_factor*boost
+
+    def _exit_local(self):
+        self.local_mode=False
+        if self.local_scene is not None:
+            self.local_scene.hide()
+        if hasattr(self,"scene"):
+            self.scene.show()
+
+    def home(self):
+        self._exit_local()
+        super().home()
+
+    def mountains(self):
+        self._exit_local()
+        super().mountains()
+
+    def lake(self):
+        self._exit_local()
+        super().lake()
+
+    def _enter_local(self):
+        if self.local_scene is None:
+            return False
+        self.local_mode=True
+        self.scene.hide()
+        self.local_scene.show()
+        self.speed_factor=1.
+        self.camLens.setNearFar(.00004,11.)
+        self.last_ecology=-100.
+        return True
+
+    def _position_at(self,x,y,above,target=None):
+        wx,wy=self.region.global_xy(x,y)
+        z=self.region.origin_elevation+float(self.region.ground(x,y))+above
+        self.camera.setPos(float(wx),float(wy),z/1000.)
+        if target is not None:
+            tx,ty,tz=target
+            gx,gy=self.region.global_xy(tx,ty)
+            self.camera.lookAt(float(gx),float(gy),(self.region.origin_elevation+tz)/1000.)
+            self.heading=float(self.camera.getH())
+            self.pitch=float(self.camera.getP())
+
+    def start(self):
+        if not self._enter_local():
+            return super().start()
+        x,y=map(float,self.region.xy(35.,-137.))
+        tx,ty=map(float,self.region.xy(0.,-35.))
+        self._position_at(x,y,62.,(tx,ty,float(self.region.ground(tx,ty))+1.))
+
+    def cave(self):
+        if not self._enter_local():
+            return
+        x,y=map(float,self.region.xy(0.,self.region.site.cave_mouth_m-7))
+        tx,ty=map(float,self.region.xy(0.,self.region.site.cave_mouth_m+4))
+        self._position_at(x,y,1.65,(tx,ty,float(self.region.ground(tx,ty))+1.4))
+
+    def river(self):
+        if not self._enter_local():
+            return
+        choice=0.
+        for s in (0.,8.,-8.,16.,-16.,24.,-24.,32.,-32.,40.):
+            n=float(self.region.river_center(s)+self.region.site.river_width_m/2+5.)
+            x,y=map(float,self.region.xy(s,n))
+            tx,ty=map(float,self.region.xy(s,self.region.river_center(s)+self.region.site.river_width_m/2))
+            if all(hypot(obj.x-x,obj.y-y)>obj.radius+2. and hypot(obj.x-tx,obj.y-ty)>obj.radius+2. for obj in self.region.obstacles):
+                choice=s
+                break
+        n=float(self.region.river_center(choice)+self.region.site.river_width_m/2+5.)
+        x,y=map(float,self.region.xy(choice,n))
+        tx,ty=map(float,self.region.xy(choice+3.,self.region.river_center(choice+3.)))
+        self._position_at(x,y,2.15,(tx,ty,float(self.region.water_level(choice+3.))))
+
+    def wildlife(self):
+        if not self._enter_local():
+            return
+        self.fauna.update(self.worker.snapshot,0.,self.sunlight)
+        animals=self.fauna.visible_land()
+        if not animals:
+            self.last_seek=perf_counter()
+            return
+        node=animals[self.wildlife_index%len(animals)]
+        self.wildlife_index+=1
+        x,y,z=map(float,node.getPos())
+        r=self.region.radius-2
+        px=float(np.clip(x+3.3,-r,r))
+        py=float(np.clip(y+3.,-r,r))
+        self._position_at(px,py,1.55,(x,y,z+.23))
+
+    def near_ground(self):
+        if not self.local_mode:
+            return super().near_ground()
+        x,y,_=self.camera.getPos()
+        mx,my=(x-self.region.origin_km[0])*1000,(y-self.region.origin_km[1])*1000
+        self._position_at(mx,my,1.65)
+        self.pitch=-5.
+        self.camera.setHpr(self.heading,self.pitch,0.)
+
+    def _update_local(self,task):
+        dt=min(.10,max(0.,ClockObject.getGlobalClock().getDt()))
+        x,y,z=map(float,self.camera.getPos())
+        mx,my=(x-self.region.origin_km[0])*1000,(y-self.region.origin_km[1])*1000
+        mz=z*1000-self.region.origin_elevation
+        clearance=max(.18,mz-float(self.region.ground(mx,my)))
+        self.heading+=65*dt*(("arrow_left" in self.keys)-("arrow_right" in self.keys))
+        self.pitch=max(-89.,min(88.,self.pitch+65*dt*(("arrow_up" in self.keys)-("arrow_down" in self.keys))))
+        forward=("w" in self.keys)-("s" in self.keys)
+        lateral=("d" in self.keys)-("a" in self.keys)
+        vertical=("e" in self.keys)-("q" in self.keys)
+        boost=5. if "shift" in self.keys else .20 if "control" in self.keys else 1.
+        speed=max(7.,min(150.,7.+clearance*.65))*self.speed_factor*boost
+        self.local_flight_speed=speed
+        length=max(1.,hypot(forward,lateral,vertical))
+        angle=radians(self.heading)
+        mx+=dt*speed*(lateral*cos(angle)-forward*sin(angle))/length
+        my+=dt*speed*(forward*cos(angle)+lateral*sin(angle))/length
+        mz+=dt*speed*vertical/length
+        r=self.region.radius-.2
+        mx,my=float(np.clip(mx,-r,r)),float(np.clip(my,-r,r))
+        ground=float(self.region.ground(mx,my))
+        mz=max(ground+.18,min(mz,ground+250.))
+        wx,wy=self.region.global_xy(mx,my)
+        self.camera.setPos(float(wx),float(wy),(self.region.origin_elevation+mz)/1000.)
+        self.camera.setHpr(self.heading,self.pitch,0.)
+        self.fauna.update(self.worker.snapshot,0. if self.worker.paused or self.worker.done else dt,self.sunlight)
+        return task.cont
+
+    def _solar_view(self):
+        day,fraction=self.worker.clock
+        x,y,z=self.camera.getPos()
+        lat=float(self.world["meta"].get("center_latitude_deg",37.))+float(y)/111.2
+        anchor=self.region.origin_km[0] if self.region else 0.
+        lon_offset=(float(x)-anchor)/(111.2*max(.15,cos(radians(lat))))/15
+        date=calendar_time(day+fraction,lon_offset)
+        preview=SPEEDS[self.worker.speed_index]>=DAY_SECONDS and not self.worker.paused and not self.worker.done
+        display_date=date.replace(hour=12,minute=0,second=0,microsecond=0) if preview else date
+        vector,elevation,azimuth,hours=sun_state(display_date,lat)
+        color,sky=light_colors(elevation)
+        self.sunlight=float(max(color))
+        target=self.local_scene if self.local_mode else self.scene
+        target.setColorScale(*color,1.)
+        self.setBackgroundColor(*sky,1.)
+        haze=tuple(min(1.,v*1.12) for v in sky)
+        (self.local_fog if self.local_mode else self.fog).setColor(*haze)
+        if elevation>-.7:
+            distance=5. if self.local_mode else min(1500.,self.camLens.getFar()*.72)
+            self.sun_disc.setPos(float(x)+vector[0]*distance,float(y)+vector[1]*distance,float(z)+vector[2]*distance)
+            self.sun_disc.setScale(.00465*distance)
+            self.sun_disc.show()
+        else:
+            self.sun_disc.hide()
+        if self.local_mode:
+            phase=(year_phase(date)+(0.5 if lat<0 else 0.))%1.
+            warm=sin(2*pi*(phase-.22))
+            foliage=float(np.clip((warm+.24)*2.1,0.,1.))
+            autumn=float(np.clip((.83-phase)*8,0,1)) if .64<phase<.83 else 0.
+            if self.local_foliage is not None:
+                self.local_foliage.show() if foliage>.04 else self.local_foliage.hide()
+                self.local_foliage.setColorScale(1.,1-.40*autumn,1-.34*autumn,foliage)
+            ic=int(self.worker.model.inverse[self.region.site.cell])
+            snow=float(self.worker.snapshot["snow"][ic]) if ic>=0 else 0.
+            for ground in self.local_grounds:
+                ground.setShaderInput("snowCover",float(np.clip(snow/18.,0,1)))
+            if self.local_grass is not None:
+                self.local_grass.show() if snow<10 else self.local_grass.hide()
+                self.local_grass.setColorScale(1.,.72+.28*foliage,.75+.25*foliage,1.)
+        self.time_label=f"{date:%d.%m.%Y %H:%M:%S} local solar | {season_name(date,lat)} | daylight {hours:.1f} h"
+        if preview:
+            self.time_label+=" | noon preview during fast forward"
 
     def _layer(self,index):
         self.layer=index
@@ -168,9 +418,10 @@ class EcosystemViewer(ContinentViewer):
             item.show() if self.hud else item.hide()
 
     def update(self,task):
-        result=super().update(task)
+        result=self._update_local(task) if self.local_mode else super().update(task)
         if not hasattr(self,"map_texture"):
             return result
+        self._solar_view()
         snap=self.worker.snapshot
         summary=snap["summary"]
         day=summary["day"]
@@ -184,11 +435,11 @@ class EcosystemViewer(ContinentViewer):
             year=summary["year"]
             doy=summary["day_of_year"]
             speed=SPEEDS[self.worker.speed_index]
-            start_text="Start region" if selected==self.world["meta"]["start"] else self.world["biome_names"][self.world["biome"][selected]]
-            lines=[f"Year {year}  Day {doy} | {day:,}/{self.worker.days:,} simulated days",
-                   f"Requested {speed} days/s | {0. if self.worker.paused or self.worker.done else self.worker.actual_rate:.1f} days/s measured",
-                   f"{start_text} | X {x:+.2f} km  Y {y:+.2f} km",
-                   f"Cell: {self.terrain.cell**2:.2f} km2 | no individual animals rendered"]
+            start_text="Starting habitat | natural cave and river" if self.local_mode else self.world["biome_names"][self.world["biome"][selected]]
+            lines=[self.time_label,
+                   f"Completed {day:,}/{self.worker.days:,} days | Time scale {speed:,}x | {0. if self.worker.paused or self.worker.done else self.worker.actual_rate:.2f} days/s measured".replace("\n"," "),
+                   f"{start_text} | X {x:+.3f} km  Y {y:+.3f} km",
+                   f"Cell: {self.terrain.cell**2:.2f} km2 | estimated ecological stocks"]
             if i>=0:
                 local=snap["animals"][:,i]
                 foods=snap["food_groups"][:,i]
@@ -200,6 +451,13 @@ class EcosystemViewer(ContinentViewer):
                               "Food: approximate dry mass | Animals: estimated counts"))
             else:
                 lines.append("Ocean: marine ecosystem not simulated")
+            if self.local_mode:
+                lines.append(f"Flight {self.local_flight_speed:.1f} m/s | Wildlife samples: mammals {self.fauna.visible.get(2,0)+self.fauna.visible.get(4,0)+self.fauna.visible.get(6,0)}, birds {self.fauna.visible.get(3,0)}, fish {self.fauna.visible.get(5,0)}, insects {self.fauna.visible.get(0,0)}")
+                lines.append("C cave | R river | T find a visible land animal")
+                if perf_counter()-self.last_seek<3. and self.last_seek>=0:
+                    lines.append("No representative land animal in this local sample")
+            elif self.region is not None:
+                lines.append("G: visit the detailed habitat and visible wildlife")
             if self.worker.error:
                 lines.append(f"Error: {self.worker.error[:140]}")
             self._ecology_info="\n".join(lines)

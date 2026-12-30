@@ -73,8 +73,9 @@ def main():
             elif args.inhabitant:
                 print(f"Genesis | Manual inhabitant | world {world['meta']['fingerprint']}",flush=True)
                 if args.no_open:
-                    from .inhabitant import LocalRegion, ManualPerson, archaic_adam, archaic_eva, place_eva
-                    region=LocalRegion(world)
+                    from .inhabitant import ManualPerson, archaic_adam, archaic_eva, place_eva
+                    from .habitat import starting_region
+                    region=starting_region(world)
                     eva=place_eva(region)
                     person=ManualPerson(region,companion=eva)
                     mesh=archaic_adam()

@@ -127,7 +127,7 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
-## Genesis World 1.1 – Adam und Eva, ohne KI
+## Genesis World 1.2 – Adam und Eva, ohne KI
 
 Die ersten beiden erwachsenen Bewohner der eigentlichen Kontinentwelt sind Adam (manuell gesteuert, Modellhöhe 1,78 m) und Eva (unbewegtes eigenständiges Modell, 1,63 m), angelehnt an die zuvor entworfene frühe afrikanische Menschenform. Eva steht beim Start gegenüber, normalerweise 3,30 m entfernt. Beide befinden sich auf derselben Geländeoberfläche. Die bisherige Adam/Eva-Labortestreihe V37/V38.1 bleibt separat und unverändert. Aus `Genesis` unter Windows starten:
 
@@ -135,7 +135,7 @@ Die ersten beiden erwachsenen Bewohner der eigentlichen Kontinentwelt sind Adam 
 cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --inhabitant 2>&1"
 ```
 
-Die Augenperspektive startet am geografischen Mittelpunkt der bereits festgelegten Startzelle aus `output/continent.json`. Wie beim Kontinentbeobachter wird eine fehlende Datei einmal erzeugt; eine bestehende Welt bleibt unangetastet. Höhen und Koordinaten verwenden einen lokalen Meterursprung, der mit den Kontinentkoordinaten verknüpft ist. Der Standardkontinent erhält einen 512 × 512 m großen begehbaren Bereich mit 2 m Gitterabstand. Reproduzierbare lokale Gelände-, Gras-, Baum- und Steingeometrie ergänzt das grobe Relief; die visuellen Details sind hypothetisch, nicht zusätzliche vermessene Geografie. Ferneres Gelände folgt der bestehenden Kontinentkarte in gröberer Auflösung. Der begehbare Bereich endet an seiner Begrenzung; es gibt noch keine Streaming-Welt, kein Schwimmen und keine körperphysikalische Lauf- oder Sprungsimulation.
+Die Augenperspektive startet im gemeinsamen neuen Flussufer-Habitat aus `genesis/habitat.py`. Der Standardkontinent nutzt einen geeigneten kartierten Flussabschnitt in der Nähe der ursprünglichen Startzelle; ohne geeigneten Fluss bleibt der bisherige Startpunkt als Fallback erhalten. Wie beim Kontinentbeobachter wird eine fehlende Datei einmal erzeugt; eine bestehende Welt bleibt unangetastet. Höhen und Koordinaten verwenden einen lokalen Meterursprung, der mit den Kontinentkoordinaten verknüpft ist. Der Standardkontinent erhält einen 512 × 512 m großen begehbaren Bereich mit 2 m Gitterabstand. Reproduzierbare lokale Gelände-, Gras-, Baum- und Steingeometrie ergänzt das grobe Relief; die visuellen Details sind hypothetisch, nicht zusätzliche vermessene Geografie. Ferneres Gelände folgt der bestehenden Kontinentkarte in gröberer Auflösung. Der begehbare Bereich endet an seiner Begrenzung; es gibt noch keine Streaming-Welt, kein Schwimmen und keine körperphysikalische Lauf- oder Sprungsimulation.
 
 | Taste | Funktion |
 | --- | --- |
@@ -144,14 +144,15 @@ Die Augenperspektive startet am geografischen Mittelpunkt der bereits festgelegt
 | Pfeiltasten | Blickrichtung ändern, auch auf den eigenen Körper hinunterblicken |
 | M | Mausblick ein- bzw. ausschalten |
 | V | Augenperspektive, Außenansicht von hinten, Außenansicht von vorne |
+| F | Licht-/Zeitvorschau: 1×, 60×, 600×, 3.600× (Gehgeschwindigkeit unverändert) |
 | H | Anzeigen ein- bzw. ausblenden |
 | Esc | Fenster schließen |
 
 Die Kamera sitzt im körperbezogenen Augenpunkt. Der Kopf wird ausschließlich in der eigenen Ansicht ausgeblendet, um Schnitte durch Haare und Gesicht zu vermeiden; der übrige Körper stammt aus derselben Geometrie wie die Außenansicht. Beide Modelle verwenden eigenständige erwachsene CC0-MakeHuman-Körpergeometrie statt der bekleideten Hilfsoberflächen der Labormodelle. Sie haben unterschiedlich geformte Köpfe, Hände, Füße, Hautfarben und kurze Locken aus 3D-Geometrie. Eigene vereinfachte Änderungen an Schädelform, Brauenpartie und Kiefer sowie ein Hautshader dienen der visuellen Annäherung an die Entwurfsgrafik. Die Modelle sind nicht bekleidet; Anatomie entspricht der verwendeten Grundgeometrie, nicht einer medizinisch vollständigen Rekonstruktion. Es handelt sich nicht um eine exakte 3D-Rekonstruktion der Entwurfsgrafik, vollständige Paläoanthropologie oder ein genetisch gesteuertes Körpermodell. Anatomischer Hintergrund: [Smithsonian – Homo erectus](https://humanorigins.si.edu/evidence/human-fossils/species/homo-erectus); Mesh-Quellen: [genesis/assets/humans/SOURCES.md](genesis/assets/humans/SOURCES.md).
 
-Die Bewegung erfolgt ausschließlich über Eingaben, auf der tatsächlich gerenderten lokalen Geländeoberfläche, mit einfachen Hindernisradien für Bäume, Steine und Eva sowie Begrenzung an Wasser, steilen Hängen und am Rand der lokalen Region. Es gibt keine autonom handelnden Personen, keine Bedürfnisse, keine Fortpflanzung und keine KI-Modelle in diesem Modus; die Laufgeschwindigkeit und Körperanimation sind Modellannahmen. Ein Neustart beginnt am selben Startpunkt, es wird noch kein persönlicher Spielstand gespeichert. `--inhabitant --no-open` prüft die lokale Geometrie und den menschlichen Maßstab ohne Grafikfenster. `--view` bleibt der freie Kontinentbeobachter; `--life-test` bleibt der getrennte Labortest.
+Die Bewegung erfolgt ausschließlich über Eingaben, auf der tatsächlich gerenderten lokalen Geländeoberfläche, mit einfachen Hindernisradien für Bäume, Steine, Höhlenwand und Eva sowie Begrenzung an Wasser, steilen Hängen und am Rand der lokalen Region. Der manuelle Modus enthält die Höhle und den Fluss, aber keine laufende Ökologie; die sichtbaren Tiere gehören zum separaten Ökosystem-Beobachter. Es gibt keine autonom handelnden Personen, keine Bedürfnisse, keine Fortpflanzung und keine KI-Modelle in diesem Modus; die Laufgeschwindigkeit und Körperanimation sind Modellannahmen. Ein Neustart beginnt am selben Startpunkt, es wird noch kein persönlicher Spielstand gespeichert. `--inhabitant --no-open` prüft die lokale Geometrie und den menschlichen Maßstab ohne Grafikfenster. `--view` bleibt der freie Kontinentbeobachter; `--life-test` bleibt der getrennte Labortest.
 
-## Genesis Ecosystem 1.0 – Kontinent ohne Menschen
+## Genesis Ecosystem 1.1 – Flussufer, natürliche Höhle und sichtbare Tierwelt
 
 Die Ökosystem-Erprobung ist vom manuellen Weltmodus und von der KI-Laborreihe unabhängig. Sie verwendet denselben gespeicherten Kontinent aus `output/continent.json`, ohne Geografie, Physikprofil oder die bisherigen Menschenmodelle zu ändern. Adam und Eva sind in diesem Modus **nicht vorhanden**. Die Standardkarte hat 26.175 Zellen mit Land oder Süßwasser (39,0625 km² Rasterfläche je Zelle); der Ozean wird biologisch noch nicht simuliert.
 
@@ -161,16 +162,28 @@ Start aus dem Verzeichnis `Genesis`:
 cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --ecosystem --days 730 2>&1"
 ```
 
-Der native freie 3D-Beobachter zeigt den vorhandenen Kontinent mit lokalen Beständen und einer Verteilungskarte. Ein separater Rechenthread simuliert die Ökologie; die Bildrate bestimmt nicht die simulierten Zeitschritte. Die Kartenfarben werden für die aktuell ausgewählte Verteilung relativ skaliert (Legende zeigt das obere Skalenniveau). Werte sind Bestandsabschätzungen pro Rasterzelle; Bäume im 3D-Gelände bleiben dekorative Topografieelemente. Es werden noch keine individuellen Tiere oder einzelnen Früchte gerendert.
+Der native freie 3D-Beobachter öffnet die 512 × 512 m detaillierte Startregion, sofern ein geeigneter Fluss im vorhandenen Kontinent existiert; Home schaltet zur Kontinentansicht und G zurück zum Habitat. Ein separater Rechenthread simuliert die Ökologie; die Bildrate bestimmt nicht die abgeschlossenen Tageszeitschritte. Die Kartenfarben werden für die aktuell ausgewählte Verteilung relativ skaliert. Außerhalb des detaillierten Habitats bleiben sichtbare Bäume dekorative Topografieelemente, die Tierbestände werden als Verteilungskarte angezeigt.
+
+### Neues gemeinsames Startgebiet
+
+Der Standort wird deterministisch an einem geeigneten kartierten Flussabschnitt nahe der ursprünglichen Startzelle gewählt. Die vorhandene Kontinentdatei bleibt unverändert. Im Standardkontinent beträgt die modellierte Flussbreite etwa 45,7 m, der Startpunkt liegt 57 m und der Höhleneingang 67 m vom Ufer entfernt. Diese Werte gelten für den Standardseed, Geländeänderungen innerhalb des Detailgebiets sind prozedurale Annahmen. Die Felsformation besitzt eine offene, rund 6,8 m breite Öffnung, einen etwa 14 m tiefen Innenraum und begehbaren Boden. Die manuell gesteuerte Figur darf nicht durch Höhlenwände oder in den Fluss laufen; der freie Beobachter kann als unsichtbarer Geist fliegen. Das Flussbett und die Wasseroberfläche sind dargestellt, jedoch keine echte Fluid- oder Erosionssimulation. Für Karten ohne geeigneten Fluss gibt es keinen künstlich erzeugten Fluss; der Beobachter fällt auf den herkömmlichen Kontinentmodus zurück.
+
+Das Habitat enthält sichtbare prozedurale 3D-Kleinsäuger, Vögel, größere Pflanzenfresser, kleine Raubtiere, Fische und Insekten, soweit die vorhandenen Zellbestände entsprechende lokale Stichproben ergeben. Die Zahl der dargestellten Tiere wird aus Bestandsdichte und passender Land-/Wasserfläche abgeleitet, mit deterministischer Rundung und Obergrenzen für die Darstellung (z. B. 24 Kleinsäuger und 32 Fische). Ein Bestand von null führt zu null Darstellungen. Es gibt keine erzwungene Mindestzahl. Bei seltenen Tieren kann das Detailgebiet zeitweilig leer sein; T richtet den Beobachter auf das nächste der aktuell dargestellten Landtiere aus. Die Tiere sind bislang bewegte Bestandsrepräsentanten, keine individuellen biologischen Agenten, und ihr Verhalten ist eine vereinfachte Animation. Obst/Beeren und andere Nahrungsressourcen bleiben noch aggregierte Bestände.
+
+### Kalender, Licht und Jahreszeiten
+
+Reproduzierbarer Startzeitpunkt: 01.01.2026, 08:00 Uhr lokale mittlere Sonnenzeit am Startgebiet (keine Synchronisierung mit der PC-Uhr). Ein simulierter Tag dauert 86.400 Sekunden. Der gregorianische Kalender berücksichtigt Monatslängen und Schaltjahre; die astronomische Saison orientiert sich am tropischen Jahr von rund 365,2422 Tagen. Sonnenstand, Tageslänge und solare Tagesenergie ergeben sich näherungsweise aus Datum und Breitengrad nach NOAA; lokale Zeiten anderer Orte werden aus ihrer geschätzten Längendifferenz abgeleitet. Morgen-, Abend-, Nachtlicht sowie Laub und Schneebedeckung wechseln entsprechend Kalender und Modellzustand. Die Grafik stellt noch keine physikalisch vollständige Atmosphäre, Echtzeitschatten, Mond- oder Wettersimulation dar. Die Ökologie bleibt eine tagesweise Bestandsrechnung und simuliert noch keine individuellen stündlichen Aktivitäten. Standardtempo 1× Echtzeit; bei schnellerem Vorspulen bleiben die Zeiteinheiten gleich. Ab einem Tag pro Echtzeitsekunde zeigt der laufende Beobachter absichtlich eine Mittagsvorschau, um schnelle Hell-Dunkel-Wechsel zu vermeiden. In Pause und Echtzeit wird die tatsächliche simulierte Tageszeit angezeigt.
 
 | Taste | Funktion |
 | --- | --- |
 | W / A / S / D, Q / E, Pfeile | Freier Flug und Blickrichtung |
-| Mausrad / +/- | Bewegungsgeschwindigkeit |
-| G / Home / M / B / V | Startregion / Überblick / Gebirge / See / niedriger Flug |
+| Mausrad / +/- | Bewegungsgeschwindigkeit unabhängig von der Ökologie |
+| Shift / Ctrl | Flugschub ×5 / Präzisionsflug ×0,2 |
+| G / Home / M / B / V | Detailliertes Startgebiet / Überblick / Gebirge / See / niedriger Flug |
+| C / R / T | Höhle / Flussufer / dargestelltes Landtier |
 | Leertaste | Pause und Fortsetzen |
-| F | Angeforderte Simulationsgeschwindigkeit: 1, 3, 10, 30 Tage/s; tatsächliche Geschwindigkeit hardwareabhängig |
-| N | Pausieren und einen zusätzlichen Tag berechnen |
+| F | Zeitfaktor 1×, 60×, 600×, 3.600×, 86.400×, 259.200×, 864.000×, 2.592.000×; tägliche Berechnung bei maximaler Beschleunigung hardwareabhängig |
+| N | Pausieren und bis zur nächsten abgeschlossenen Tagesrechnung springen |
 | 1–8 | Karte: pflanzliche Nahrung, Kleinsäuger, Vögel, große Pflanzenfresser, Fische, Raubtiere, Insekten, Wasser |
 | H | Instrumente ein-/ausblenden |
 | Esc | Lauf beenden und Auswertung speichern |
@@ -189,18 +202,18 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --ecosystem --no-open --da
 - Pflanzen: Gras/Blätter, Obstbäume, Beerensträucher, Nuss- und Samenpflanzen, Wurzeln/Knollen, giftige Pflanzen und aquatische Produzenten. Lebende Biomasse, Samen, Keimung, Wachstum, Konkurrenz um modellierte Fläche, saisonale Fruchtbildung und Verfall sind getrennt. Samen können sich in geeignete benachbarte Zellen ausbreiten. Pilze wachsen aus organischem Material. Ohne vorhandene Pflanzen oder Samen entsteht in einem vollständig leeren Bestand nichts neu. Die Nahrungsbestände sind angenäherte Trockenmasse; sie sind nicht mit frischer Fruchtmasse gleichzusetzen und nicht notwendigerweise für Menschen essbar.
 - Tiere: Insekten einschließlich bestäubender Arten, aquatische Wirbellose, Kleinsäuger, Vögel, größere Pflanzenfresser, Süßwasserfische und kleine Raubtiere. Gruppen besitzen altersabhängige Entwicklung, Nahrung und Wasserbedarf, Fortpflanzung, natürliche Sterblichkeit, Hunger- und Durststerblichkeit, sowie begrenzte Abwanderung innerhalb geeigneter Lebensräume. Vögel legen Eier, die in einem 21-Tage-Modell zeitverzögert schlüpfen können. Tierbestände sind stetige erwartete Anzahlen und können Bruchteile enthalten; es handelt sich noch nicht um Individuen oder exakte Spezies. Eine kontinental ausgestorbene Gruppe wird nicht künstlich wieder eingesetzt.
 - Nahrungsnetz: Tiere konkurrieren um endliche lokale Bestände; Entnahmen werden anteilig begrenzt. Räuber finden selten gewordene Beute weniger leicht; es gibt keine garantierten Mindestbestände. Tierabfälle, Verfall und natürlicher Tod liefern organisches Material für Zersetzer. Konkurrenz, Prädation und Bestäubung verändern Bestände. Das System ist offen für solare Primärproduktion und Verluste an die Umwelt, kein vollständiges Energie-, Nährstoff- oder Stoffbilanzmodell.
-- Alle Dichten, Kohortenraten, Fraßmengen, saisonalen Kurven und Schwellen sind **hypothetische Modellparameter**, keine gemessenen Bestände einer realen Region. Die Altersklassen sind statistische Kohorten und bilden keine individuellen Lebensläufe ab; Lebensdauer und Fortpflanzung der späteren Menschen sind davon unabhängig. Migration bei Fischen bildet nur benachbarte geeignete Gewässerzellen ab, nicht die tatsächliche Netztopologie. Krankheiten, konkrete Arten, individuelle Fortpflanzungspartner und regionale Genetik fehlen noch. Der Jahreskalender hat 365 Tage.
+- Alle Dichten, Kohortenraten, Fraßmengen, saisonalen Kurven und Schwellen sind **hypothetische Modellparameter**, keine gemessenen Bestände einer realen Region. Die Altersklassen sind statistische Kohorten und bilden keine individuellen Lebensläufe ab; Lebensdauer und Fortpflanzung der späteren Menschen sind davon unabhängig. Migration bei Fischen bildet nur benachbarte geeignete Gewässerzellen ab, nicht die tatsächliche Netztopologie. Krankheiten, konkrete Arten, individuelle Fortpflanzungspartner und regionale Genetik fehlen noch. Der Jahreskalender hat entsprechend dem gregorianischen Kalender 365 oder 366 Tage.
 
 ### Auswertung
 
 Jeder Lauf speichert getrennt unter `output/ecosystem/<UTC-Lauf-ID>/`:
 
-- `ecosystem_report.json`: Start-/Endzustand, wöchentliche Bestands- und Nahrungsentwicklung des Kontinents sowie der vorgesehenen Startzelle, Süßwasser-Zellabstand zur Startzelle, Geburten, Todesursachen und Aussterbeereignisse.
+- `ecosystem_report.json`: Start-/Endzustand, wöchentliche Bestands- und Nahrungsentwicklung des Kontinents sowie der vorgesehenen Startzelle, Daten zum Startgebiet einschließlich modellierter Fluss- und Höhlendistanz, Süßwasser-Zellabstand, Geburten, Todesursachen und Aussterbeereignisse.
 - `ecosystem_state.npz`: die numerischen Bestände und Umweltzustände je Rasterzelle zum Laufende. Der analytische Schnappschuss ist noch kein fortsetzbarer Spielstand.
 
-Ziel des ersten Modells ist das Erkennen instabiler Nahrungsnetze, nicht das Erzwingen eines konstanten Bestandes. Vor der Integration der KI-Bewohner muss das lokale, begehbare Gebiet mit tatsächlich platzierten Pflanzen, Wasser und Tieren verbunden und das Modell anhand weiterer Läufe überprüft werden. Die Nachbarzelle mit Wasser ist nicht gleichbedeutend mit einer für die Figur erreichbaren Wasserstelle im bisherigen 512-m-Gebiet.
+Ziel des ersten Modells ist das Erkennen instabiler Nahrungsnetze, nicht das Erzwingen eines konstanten Bestandes. Vor der Integration der KI-Bewohner müssen die aggregierten Bestände in lokale, individuell interaktive Ressourcen und Tiere überführt werden. Die geometrische Wasserstelle und das Höhlenhabitat sind bereits vorhanden; die Trinkbarkeit, tatsächliche Wasserentnahme und eigenständige Tierinteraktion sind noch nicht als lokale KI-Aktionen implementiert.
 
-Wissenschaftliche Grundlagen (Mechanismen, nicht Zahlenparameter): [OpenStax Biology 2e – Energiefluss](https://openstax.org/books/biology-2e/pages/46-2-energy-flow-through-ecosystems), [USGS – Wasserkreislauf](https://www.usgs.gov/special-topics/water-science-school/water-cycle), [Van Leeuwen et al. – Beutedichte und Räuberreaktion](https://pubmed.ncbi.nlm.nih.gov/17601148/), [Predator type influences the frequency of functional responses to prey](https://pmc.ncbi.nlm.nih.gov/articles/PMC7013479/). Tests: `python -m unittest discover -s tests -p test_ecosystem.py -v`.
+Wissenschaftliche Grundlagen (Mechanismen, nicht Zahlenparameter): [OpenStax Biology 2e – Energiefluss](https://openstax.org/books/biology-2e/pages/46-2-energy-flow-through-ecosystems), [USGS – Wasserkreislauf](https://www.usgs.gov/special-topics/water-science-school/water-cycle), [Van Leeuwen et al. – Beutedichte und Räuberreaktion](https://pubmed.ncbi.nlm.nih.gov/17601148/), [Predator type influences the frequency of functional responses to prey](https://pmc.ncbi.nlm.nih.gov/articles/PMC7013479/). Astronomische Grundlagen: [NOAA – Solar Position Calculations](https://www.gml.noaa.gov/grad/solcalc/solareqns.PDF), [US Naval Observatory – Leap Years](https://aa.usno.navy.mil/faq/leap_years). Tests: `python -m unittest discover -s tests -p test_ecosystem.py -v` und `python -m unittest discover -s tests -p test_habitat.py -v`.
 
 ## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 21
 

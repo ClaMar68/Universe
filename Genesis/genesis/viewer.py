@@ -392,6 +392,14 @@ class ContinentViewer(ShowBase):
         near=max(.0006,min(20.,altitude*.0025))
         self.camLens.setNearFar(near, max(self.terrain.extent_km)*3+altitude*2+30)
 
+    def destroy(self):
+        if hasattr(self,"taskMgr"):
+            self.taskMgr.remove("genesis-observer")
+        super().destroy()
+
+    def movement_speed(self,altitude):
+        return max(.0015,min(300.,.10*altitude))*self.speed_factor
+
     def update(self,task):
         dt=min(.10,max(0.,globalClock.getDt()))
         x,y,z=self.camera.getPos()
@@ -403,7 +411,7 @@ class ContinentViewer(ShowBase):
         lateral=("d" in self.keys)-("a" in self.keys)
         vertical=("e" in self.keys)-("q" in self.keys)
         heading=radians(self.heading)
-        speed=max(.0015,min(300.,.10*altitude))*self.speed_factor
+        speed=self.movement_speed(altitude)
         if forward or lateral or vertical:
             length=max(1.,hypot(forward,lateral,vertical))
             x+=dt*speed*(lateral*cos(heading)-forward*sin(heading))/length
