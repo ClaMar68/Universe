@@ -18,6 +18,7 @@ from .comfort_trial import MaterialObject, SECOND_CHAIR_CELL, pedestrian_offset
 from .humans import HumanMesh
 from .fauna import MEAT, SHELTER
 from .water_trial import VESSEL, Vessel
+from .innovation_trial import NaturalVessel, NaturalPart, MaterialAssembly
 from .anticipation_trial import injury_band
 from .background_jobs import ReportWorker
 from .life_seeds import select_life_seeds, create_run_directory
@@ -459,6 +460,23 @@ class Arena:
                 angle = n*2*pi/4
                 self.ball(root, (.14*cos(angle), .14*sin(angle), .07),
                           (.115, .085, .07), (.45, .20, .16, 1)).setName(f"meat-{n}")
+        elif isinstance(obj,NaturalVessel):
+            colour = (.40,.25,.13,1) if obj.material=="shell" else (.55,.44,.28,1) if obj.material=="gourd" else (.56,.39,.30,1)
+            raw = self.ball(root,(0,0,.085),(.10,.091,.085),colour)
+            raw.setName("raw-container")
+            shell = root.attachNewNode(shell_mesh())
+            shell.setName("open-container")
+            shell.setColor(*colour)
+            shell.setTwoSided(True)
+            surface = self.ball(root,(0,0,.05),(.08,.08,.003),(.26,.51,.65,1))
+            surface.setName("water-surface")
+            surface.hide()
+            cover = self.ball(root,(0,0,.105),(.105,.10,.009),(.25,.42,.13,1))
+            cover.setName("natural-cover")
+            cover.hide()
+        elif isinstance(obj,NaturalPart):
+            self.ball(root,(0,0,.025),(.12,.06,.012) if obj.kind==12 else (.09,.027,.02),
+                      (.26,.47,.14,1) if obj.kind==12 else (.68,.51,.27,1))
         elif obj.kind == VESSEL:
             shell = root.attachNewNode(shell_mesh())
             shell.setColor(.39, .23, .12, 1)
@@ -482,6 +500,8 @@ class Arena:
         return root
 
     def update_objects(self, env):
+        for oid in self.object_nodes.keys()-env.objects.keys():
+            self.object_nodes.pop(oid).removeNode()
         for oid, obj in env.objects.items():
             if oid not in self.object_nodes:
                 self.object_nodes[oid] = self.make_object(obj)
@@ -532,6 +552,22 @@ class Arena:
                 for n in range(3):
                     node = root.find(f"fruit-{n}")
                     node.show() if n < obj.portions else node.hide()
+            elif isinstance(obj,NaturalVessel):
+                opened = obj.capacity_ml>0
+                root.find("raw-container").hide() if opened else root.find("raw-container").show()
+                root.find("open-container").show() if opened else root.find("open-container").hide()
+                fraction = obj.water_ml/max(1,obj.capacity_ml)
+                surface = root.find("water-surface")
+                radius = .096*max(.15,fraction**.35)
+                surface.setScale(radius,radius,.003)
+                surface.setZ(.009+.093*fraction**.65)
+                surface.show() if obj.water_ml else surface.hide()
+                root.find("natural-cover").show() if obj.components and opened else root.find("natural-cover").hide()
+                size = max(.65,(obj.potential_ml/500)**(1/3))
+                root.setScale(size)
+                root.setR(55 if obj.fractured else 0)
+            elif isinstance(obj,NaturalPart):
+                root.setScale(.71 if obj.folded else 1.)
             elif obj.kind == VESSEL:
                 surface = root.find("water-surface")
                 fraction = obj.water_ml/obj.capacity_ml
@@ -541,6 +577,19 @@ class Arena:
                 surface.show() if obj.water_ml else surface.hide()
                 root.setR(55 if obj.fractured else 0)
             elif isinstance(obj,MaterialObject):
+                if isinstance(obj,MaterialAssembly):
+                    signature = ",".join(str(p.id) for p in obj.components)
+                    if root.getTag("assembly_signature")!=signature:
+                        old=root.find("assembly-parts")
+                        if not old.isEmpty():
+                            old.removeNode()
+                        group=root.attachNewNode("assembly-parts")
+                        for n,part in enumerate(obj.components):
+                            if isinstance(part,NaturalPart):
+                                self.ball(group,(.03+n*.055,0,.065),(.042,.065,.045),(.66,.49,.25,1))
+                            else:
+                                self.ball(group,(.07+n*.065,.075,.09),(.12,.06,.065),(.44,.45,.43,1))
+                        root.setTag("assembly_signature",signature)
                 if obj.kind == STICK:
                     root.setScale(obj.length_m/.68,obj.width_m/.07,obj.width_m/.07)
                 elif obj.kind == ROCK:
@@ -587,19 +636,19 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v31 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v32 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V31 | preparing world and 3D geometry before opening the window...",flush=True)
+        print("Genesis V32 | preparing world and 3D geometry before opening the window...",flush=True)
         pair = BenchmarkPair(gravity=gravity,seeds=seeds)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V31 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V32 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V31 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V32 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
@@ -624,7 +673,7 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V31 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V32 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -715,6 +764,10 @@ class LifeViewer(ShowBase):
             def label(obj):
                 if obj is None:
                     return "-"
+                if isinstance(obj,NaturalVessel):
+                    return f"{obj.material} {obj.water_ml}/{obj.capacity_ml} ml" if obj.capacity_ml else f"{obj.material} raw"
+                if isinstance(obj,MaterialAssembly):
+                    return f"{KINDS[obj.kind]} +{len(obj.components)} parts ({obj.mass:.2f} kg)"
                 return KINDS[obj.kind]+(f" {obj.length_m:.2f}m" if isinstance(obj,MaterialObject) else "")+(f" {obj.water_ml}ml" if isinstance(obj, Vessel) else "")+(" / broken" if obj.fractured else " / sealed" if obj.sealed else " / high" if obj.height > 1.5 and obj.holder is None else "")
             response = env.response_counters[i]
             effects = env.experiments[i]
@@ -737,7 +790,10 @@ class LifeViewer(ShowBase):
                          f" | {e.resting_on or 'active'} | sleep {env.rest_counters[i]['sleep_ticks']*METABOLIC_MINUTES_PER_TICK} min\n"
                          f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%} | acute fear {fear['level']:.0%}\n"
                          f"Expected fear {plan.anticipated:.0%} | felt safety {plan.safety:.0%} | relief {plan.relief:.0%}\n"
-                         f"Social invitations {plan.stats['social_invitations']} | shown {plan.stats['social_successful_demonstrations']} | observed {plan.stats['social_invited_observations']} | body comparisons {plan.stats['body_comparisons']}\n"
+                         f"Joy {plan.emotions['joy']:.0%} | satisfaction {plan.emotions['satisfaction']:.0%} | frustration {plan.emotions['frustration']:.0%} | sadness {plan.emotions['sadness']:.0%}\n"
+                         f"Confidence {plan.emotions['confidence']:.0%} | hope {plan.emotions['hope']:.0%} | surprise {plan.emotions['surprise']:.0%}\n"
+                         f"Invites {plan.stats['social_invitations']} | shown {plan.stats['social_successful_demonstrations']} | imitation {plan.stats['learning_possible_first_imitation']} | later use {plan.stats['learning_later_independent_application']}\n"
+                         f"Material cavities {plan.stats['technology_self_created_cavity']} | tested {plan.stats['technology_self_worked_container_validated']} | joins {plan.stats['technology_self_joined_material']}\n"
                          f"Threat: {fear['threat_species'] or '-'} ({fear['source']}) | " 
                          f"learned {', '.join(fear['learned_associations']) or 'none'} | flight decisions {plan.stats['flight_decisions']}\n"
                          f"Intimacy {e.intimacy_need:.0%} | offspring {e.offspring_need:.0%} | attachment {e.attachment_need:.0%}\n"
@@ -859,7 +915,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V31 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print("Genesis V32 | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -871,7 +927,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V31 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V32 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -924,7 +980,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V31 | window closed | finishing report in console...",flush=True)
+                print("Genesis V32 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()

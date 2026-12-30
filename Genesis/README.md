@@ -138,6 +138,23 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### V32 – individuelle Emotionen, Werkstoffe und technische Erfahrungen
+
+V32 behält die gemeinsame V31-Testwelt, die getrennten Lernmodelle, die Nahrungsregeneration und die bisherigen körperlichen Bedürfnisse bei. Es gibt keine vorgeschriebene Abfolge von Erfindungen.
+
+- Sechs vorhandene Kokosnussschalen haben unterschiedliche Fassungsvermögen (220, 350 oder 500 ml). Drei zunächst geschlossene Hohlkörper (950, 1.400 oder 1.800 ml möglich), zwei bearbeitbare Tonkörper, fünf Blätter und drei Pflanzenfasern ergänzen die erreichbaren natürlichen Materialien. Die Werte sind Modellannahmen, keine gemessenen Materialdaten.
+- Neue allgemeine Handlungen erlauben Bearbeiten, Verbinden und Trennen erreichbarer Materialien. Ein geschlossener Hohlkörper kann vor der Bearbeitung kein Wasser aufnehmen; Ton kann Wasser verlieren. Eine Abdeckung reduziert je nach Material und Fläche den Bewegungsverlust von Wasser. Feste Materialstücke können über begrenzt belastbare flexible Verbindungen zusammengesetzt werden. Materialmasse und Wasser werden bilanziert; Trennungen erzeugen keine neuen Ressourcen.
+- Die individuellen Modelle erhalten keine Liste funktionierender Rezepte oder unbekannter Fassungsvermögen. Erst tatsächliche Erfolge und Verluste beeinflussen die Einschätzung. Eine selbst bearbeitete Höhlung wird erst nach selbst beobachtetem Wasserfüllen als funktionierendes Gefäß gezählt.
+- Beobachtung, mögliche erstmalige Nachahmung, bereits zuvor bekannte Handlung, spätere selbstständige Anwendung und Transfer auf einen anderen Kontext werden getrennt protokolliert. Eine zeitliche Übereinstimmung ist kein Beweis, dass eine Handlung ursächlich durch Nachahmung erlernt wurde. Unbeobachtete Handlungen des anderen Individuums werden nicht übermittelt.
+- Freude, Zufriedenheit, Hoffnung, Zuversicht, Überraschung, Frustration und Traurigkeit sind individuelle, dimensionslose und zeitlich abklingende Modellzustände. Erfolg und Misserfolg beeinflussen das Lernen, erneute Versuche und die Neugier. Tatsächlich wahrgenommener Verlust des anderen Individuums kann Traurigkeit auslösen. Diese Zustände simulieren funktionale Rückmeldungen, nicht nachgewiesenes Bewusstsein oder menschliche Gefühle.
+- Das 3D-Testfeld zeigt die neuen Materialien und zusammengesetzten Gegenstände; das Beobachtungsfenster und die JSON-Berichte zeigen die individuellen Emotions- und Lernwerte. Die Gestaltungs- und Flüssigkeitsmodelle sind vereinfachte diskrete Mechanismen, keine vollständige Materialphysik oder freie 3D-Konstruktion. Das Erfinden eines Werkzeugs oder das Überleben ist nicht garantiert.
+
+Start unter Windows aus dem Verzeichnis Genesis:
+
+```powershell
+cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --life-test --output output-v32 2>&1"
+```
+
 ### V31 – körperliche Folgen, soziale Neugier und gemeinsames Lernen
 
 Die V30-Welt einschließlich der endlichen Tischvorräte, der beiden Ausgänge und der Tiere bleibt erhalten. V31 ergänzt das individuelle Selbstmodell; es gibt weiterhin keine gemeinsam benutzte KI und keinen gemeinsamen Wissensspeicher.

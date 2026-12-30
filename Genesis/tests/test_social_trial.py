@@ -14,7 +14,7 @@ from genesis.social_trial import SocialHabitat, SocialLearner
 
 class SocialTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair()
+        self.pair = BenchmarkPair(version=31)
         self.env = self.pair.env
         self.bot = self.pair.subjects[0].bot
         self.session = self.bot.session
