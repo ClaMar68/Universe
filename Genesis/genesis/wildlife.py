@@ -7,8 +7,11 @@ VISUAL_GUILDS = (0, 2, 3, 4, 5, 6)
 LIMITS = {0:24, 2:24, 3:24, 4:12, 5:32, 6:8}
 TICK = 900.
 SENSE = np.array([14, 0, 40, 65, 75, 22, 75.])
+HOME_RANGE = np.array([18., 0., 48., 80., 110., 110., 140.])
+WATER_SENSE = np.array([14., 0., 100., 135., 120., 0., 110.])
 SPEED = np.array([.25, 0, .8, 2.8, 1.15, .55, 1.7])
 DIETS = {0:(0,1,2,8), 2:(0,2,3,4), 3:(0,1,2,3), 4:(0,1,2,4), 5:(6,9), 6:()}
+RIPARIAN = {0:1.6,2:3.0,3:2.6,4:2.0,5:1.0,6:1.5}
 GESTATION = {0:12, 2:30, 3:21, 4:180, 5:25, 6:63}
 ACTIONS = ("rest", "explore", "forage", "drink", "flee", "hunt")
 
@@ -69,17 +72,48 @@ class LocalWildlife:
         self.patches={}
         self.patch_weights={}
         self.boundaries={}
+        self.food_sites=tuple(p for p in self.region.food_sites if self._land_at(p.x,p.y))
+        self.site_count=len(self.food_sites)
         for g in (0,5):
             points=self.water_points if g==5 else self.land_points
-            size=min(len(points),max(1,int(self.area[g]*550)))
-            self.patches[g]=points[self.rng.choice(len(points),size,replace=False)] if len(points) else np.empty((0,2))
+            size=min(len(points),max(1,int(self.area[g]*350)))
+            random_points=points[self.rng.choice(len(points),size,replace=False)] if len(points) else np.empty((0,2))
+            if g==0:
+                marked=np.array([(p.x,p.y) for p in self.food_sites],dtype=float).reshape(-1,2)
+                self.patches[g]=np.concatenate((marked,random_points))
+            else:
+                self.patches[g]=random_points
             weights=self.rng.uniform(.25,1.75,(len(self.patches[g]),11))
+            if g==0:
+                weights[:,1:5]=0.
+                for j,site in enumerate(self.food_sites):
+                    weights[j,site.food]=site.radius**2
+                for food in range(1,5):
+                    if weights[:,food].sum()==0. and len(weights):
+                        weights[:,food]=1.
             self.patch_weights[g]=weights/np.maximum(1e-12,weights.sum(axis=0))
             self.boundaries[g]=points[np.max(np.abs(points),axis=1)>self.radius-18.] if len(points) else points
+        self.food_budget={}
+        self.food_reference={}
+        self.habitat_weights={}
+        for g in VISUAL_GUILDS:
+            points=self.water_points if g==5 else self.land_points
+            if len(points):
+                bank=self.region.river_distance(*points.T)
+                near=np.linalg.norm(points,axis=1)
+                if g==5:
+                    weights=.3+np.exp(-near/115.)
+                else:
+                    food_density=np.zeros(len(points))
+                    for site in self.food_sites:
+                        if site.food in DIETS[g] or g==6:
+                            food_density+=np.exp(-((points[:,0]-site.x)**2+(points[:,1]-site.y)**2)/(2*15.**2))
+                    weights=.08+1.1*np.exp(-np.maximum(0.,bank-half)/40.)+6.5*food_density
+                self.habitat_weights[g]=weights/weights.sum()
         self.agents=[]
         for g in VISUAL_GUILDS:
             i=self.home[g]
-            expected=float(model.animals[g,:,i].sum())*self.share[g]
+            expected=float(model.animals[g,:,i].sum())*self.share[g]*RIPARIAN[g]
             count=min(LIMITS[g],int(expected+self.rng.random()))
             points=self.water_points if g==5 else self.land_points
             if not len(points):
@@ -93,12 +127,23 @@ class LocalWildlife:
                 model.animals[g,age,i]-=1
                 spec=SPECS[g]
                 age_days=float(self.rng.uniform(0,(spec.juvenile_days,spec.adult_days,spec.old_days)[age]))+sum((spec.juvenile_days,spec.adult_days,spec.old_days)[:age])
-                self._add(g,points[self.rng.integers(len(points))],age_days)
+                self._add(g,points[self.rng.choice(len(points),p=self.habitat_weights[g])],age_days)
         self.initial=self.counts()
         self.start_day()
 
+    def _land_at(self,x,y):
+        ix=int(round((x+self.radius)/self.resolution))
+        iy=int(round((y+self.radius)/self.resolution))
+        return 0<=ix<len(self.axis) and 0<=iy<len(self.axis) and bool(self.land[iy,ix])
+
+    def plant_frame(self):
+        stock=self.food_budget.get(0)
+        if stock is None:
+            return ()
+        return tuple(float(stock[j,p.food]) for j,p in enumerate(self.food_sites))
+
     def _add(self,g,pos,age):
-        self.agents.append({"id":self.next_id,"g":g,"pos":np.array(pos,float),"age":age,
+        self.agents.append({"id":self.next_id,"g":g,"pos":np.array(pos,float),"age":age,"range_center":np.array(pos,float),
             "sex":int(self.rng.integers(2)),"hunger":float(self.rng.uniform(.25,.68)),
             "thirst":float(self.rng.uniform(.1,.55)) if g!=5 else 0.,
             "fatigue":float(self.rng.uniform(.05,.4)),"health":1.,"food":None,"water":None,
@@ -117,11 +162,21 @@ class LocalWildlife:
         self.time=0.
         self.end=0.
         self.plan=None
-        self.food_budget={}
         self.water_budget={}
         for g in (0,5):
             i=self.home[g]
-            self.food_budget[g]=self.patch_weights[g]*self.model.food[:,i][None,:]*self.share[g]
+            current=self.model.food[:,i].copy()
+            if g not in self.food_budget:
+                self.food_budget[g]=self.patch_weights[g]*current[None,:]*self.share[g]
+            else:
+                budget=self.food_budget[g]
+                delta=(current-self.food_reference[g])*self.share[g]
+                budget+=self.patch_weights[g]*np.maximum(delta,0.)[None,:]
+                totals=budget.sum(axis=0)
+                remaining=np.minimum(current,np.maximum(0.,totals+np.minimum(delta,0.)))
+                ratio=np.divide(remaining,totals,out=np.zeros_like(totals),where=totals>0)
+                budget*=ratio[None,:]
+            self.food_reference[g]=current
         self.water_budget=self.model.surface_water[self.home[5]]*self.share[5]
         self._plan()
 
@@ -167,12 +222,13 @@ class LocalWildlife:
                 target=p[j]-v["danger"]
                 goals[j]=p[j]+target/max(1.,np.linalg.norm(target))*40
                 action="flee"
-            elif k!=5 and v["thirst"]>(.80 if k==0 else .45):
+            elif k!=5 and v["thirst"]>(.80 if k==0 else .33):
                 points=self.bank_points
                 if len(points):
                     distances=np.linalg.norm(points-p[j],axis=1)
-                    if distances.min()<sense or v["water"] is not None:
-                        goals[j]=points[distances.argmin()] if distances.min()<sense else v["water"]
+                    water_sense=max(sense,WATER_SENSE[k])
+                    if distances.min()<water_sense or v["water"] is not None:
+                        goals[j]=points[distances.argmin()] if distances.min()<water_sense else v["water"]
                         action="drink"
                     else:
                         action="explore"
@@ -192,7 +248,11 @@ class LocalWildlife:
                     sensed=available&(distances<sense)
                     ix=int(np.argmin(np.where(sensed,distances,np.inf))) if sensed.any() else -1
                     if ix<0 and v["food"] is not None:
-                        ix=int(np.argmin(np.linalg.norm(points-v["food"],axis=1)))
+                        remembered=int(np.argmin(np.linalg.norm(points-v["food"],axis=1)))
+                        if available[remembered]:
+                            ix=remembered
+                        else:
+                            v["food"]=None
                     if ix>=0:
                         goals[j]=points[ix]
                         chosen_patch[j]=ix
@@ -209,7 +269,19 @@ class LocalWildlife:
                 action="explore"
             if action=="explore":
                 angle=self.rng.uniform(0,2*np.pi)
-                goals[j]=p[j]+np.array([np.cos(angle),np.sin(angle)])*self.rng.uniform(12,65)
+                offset=np.array([np.cos(angle),np.sin(angle)])*self.rng.uniform(8,min(65.,HOME_RANGE[k]))
+                home=v["range_center"]
+                if v["food"] is not None and np.linalg.norm(v["food"]-home)>HOME_RANGE[k]:
+                    v["range_center"]=home=home+.20*(v["food"]-home)
+                extent=HOME_RANGE[k]*(1+min(2.,2.*max(0.,max(v["hunger"],v["thirst"])-.6)))
+                if np.linalg.norm(p[j]-home)>extent:
+                    goals[j]=home+offset*.35
+                else:
+                    goals[j]=p[j]+offset
+                    delta=goals[j]-home
+                    radius=np.linalg.norm(delta)
+                    if radius>extent:
+                        goals[j]=home+delta*(extent/radius)
             actions.append(action)
         vec=goals-p
         distance=np.linalg.norm(vec,axis=1)
@@ -251,7 +323,10 @@ class LocalWildlife:
             return
         self.food_budget[group][patch,food]-=taken
         self.model.food[food,i]-=taken
-        self.model.food[9 if g==5 else 8,i]+=taken*.18
+        self.food_reference[group][food]-=taken
+        waste=9 if g==5 else 8
+        self.model.food[waste,i]+=taken*.18
+        self.food_reference[group][waste]+=taken*.18
         v["hunger"]=max(0.,v["hunger"]-taken/need)
         if g==0:
             hydration=min(self.model.surface_water[i],self.specs[g].water*taken/need)
@@ -380,7 +455,7 @@ class LocalWildlife:
             i=self.home[g]
             spec=self.specs[g]
             stock=self.model.animals[g,:,i]
-            expected=stock.sum()*self.share[g]
+            expected=stock.sum()*self.share[g]*RIPARIAN[g]
             rate=expected*spec.move_per_week/7.
             arrivals=min(max(0,LIMITS[g]-int(counts[g])),int(self.rng.poisson(min(10.,rate))))
             points=self.boundaries[5 if g==5 else 0]
@@ -408,5 +483,6 @@ class LocalWildlife:
 
     def report(self):
         return {"initial":self.initial.tolist(),"living":self.counts().tolist(),"events":dict(self.events),"completed_local_seconds":self.time,
-                "scope":"Bounded individual sample reserved from continental cohorts; exchange across region boundary; guild-level biology",
+                "scope":"Riparian-weighted sample reserved from continental cohorts; flexible home ranges and water/food perception; exchange across boundary; guild-level biology",
+                "food_sites":[{"x":p.x,"y":p.y,"food":p.food,"kg_dry":v} for p,v in zip(self.food_sites,self.plant_frame())],
                 "agents":[{k:(v.tolist() if isinstance(v,np.ndarray) else v) for k,v in a.items()} for a in self.agents]}

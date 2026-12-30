@@ -10,6 +10,7 @@ from .viewer import ContinentViewer
 from .habitat import HabitatRegion
 from .inhabitant_viewer import prepare_geography, SceneryBatch, terrain_season_shader, cave_rock_shader
 from .habitat_fauna import HabitatFauna
+from .habitat_plants import HabitatPlants, FOOD_NAMES
 from .nature_render import water_shader, make_cloud_layer
 from .weather import atmosphere, river_speed
 from .solar import calendar_time, sun_state, season_name, light_colors, year_phase, DAY_SECONDS
@@ -34,11 +35,17 @@ class EcosystemWorker:
         self.clock=(0,0.)
         self.snapshot=self.model.snapshot()
         self.wildlife_frame=self.model.wildlife.frame(0.) if self.model.wildlife else ()
+        self.plant_frame=self.model.wildlife.plant_frame() if self.model.wildlife else ()
         self.error=None
         self.path=None
         self.elapsed=0.
         self.actual_rate=0.
         self.thread=Thread(target=self._run,name="genesis-ecosystem",daemon=True)
+
+    def _view_ground(self,x,y):
+        if max(abs(x),abs(y))<=self.region.radius:
+            return float(self.region.ground(x,y))
+        return float(self.region.elevation(x,y))
 
     def start(self):
         self.thread.start()
@@ -90,6 +97,7 @@ class EcosystemWorker:
                         published_day=self.model.day
                 if self.model.wildlife is not None:
                     self.wildlife_frame=self.model.wildlife.advance(fraction*DAY_SECONDS)
+                    self.plant_frame=self.model.wildlife.plant_frame()
                 self.clock=(self.model.day,fraction)
                 with self.condition:
                     if not self.stopping and not self.paused:
@@ -155,9 +163,14 @@ class EcosystemViewer(ContinentViewer):
         self.local_mode=False
         self.local_scene=None
         self.region=self.worker.model.wildlife.region if self.worker.model.wildlife else None
+        started=perf_counter()
+        print("Genesis | Preparing connected river valley, cave and living habitat...",flush=True)
         geography=prepare_geography(self.region) if self.region is not None else None
+        print(f"Genesis | Habitat geometry prepared in {perf_counter()-started:.2f} s | opening window",flush=True)
         self.wildlife_index=0
         self.inspected_animal=None
+        self.inspected_plant=None
+        self.plant_index=0
         self.last_seek=-1.
         super().__init__(world)
         self.sunlight=.8
@@ -217,13 +230,15 @@ class EcosystemViewer(ContinentViewer):
                 self.local_water.setShaderInput("sunDirection",0.,0.,1.)
                 self.local_water.setShaderInput("skyColor",.5,.65,.76)
             self.fauna=HabitatFauna(self.local_scene,self.region,self.worker.model)
+            self.food_plants=HabitatPlants(self.local_scene,self.region,self.worker.model.wildlife.food_sites)
+            self.food_plants.update(self.worker.plant_frame,.25,0.)
             self.local_scene.hide()
 
         props=WindowProperties()
         props.setTitle("Genesis | Ecosystem "+VERSION+" - Continent without humans")
         if hasattr(self.win,"requestProperties"):
             self.win.requestProperties(props)
-        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | Wheel +/- | G habitat | C cave | R river | T wildlife | HOME continent\nSPACE pause | F time acceleration | N next day | 1-8 map layer | H HUD | ESC save and exit")
+        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | Wheel +/- | G habitat | C cave | R river | T wildlife | P food | HOME continent\nSPACE pause | F time acceleration | N next day | 1-8 map layer | H HUD | ESC save and exit")
         self.overview=OnscreenText(text="",parent=self.a2dTopRight,pos=(-.055,-.065),scale=.031,
                                   align=TextNode.ARight,fg=(.96,.98,.95,1),shadow=(0,0,0,.94),mayChange=True)
         self.map_legend=OnscreenText(text="",parent=self.a2dTopRight,pos=(-.055,-.84),scale=.028,
@@ -246,6 +261,7 @@ class EcosystemViewer(ContinentViewer):
         self.accept("c",self.cave)
         self.accept("r",self.river)
         self.accept("t",self.wildlife)
+        self.accept("p",self.food_site)
         self.accept("space",self.worker.pause)
         self.accept("f",self.worker.faster)
         self.accept("n",self.worker.next_day)
@@ -292,7 +308,7 @@ class EcosystemViewer(ContinentViewer):
 
     def _position_at(self,x,y,above,target=None):
         wx,wy=self.region.global_xy(x,y)
-        z=self.region.origin_elevation+float(self.region.ground(x,y))+above
+        z=self.region.origin_elevation+self._view_ground(x,y)+above
         self.camera.setPos(float(wx),float(wy),z/1000.)
         if target is not None:
             tx,ty,tz=target
@@ -301,12 +317,17 @@ class EcosystemViewer(ContinentViewer):
             self.heading=float(self.camera.getH())
             self.pitch=float(self.camera.getP())
 
+    def _view_ground(self,x,y):
+        if max(abs(x),abs(y))<=self.region.radius:
+            return float(self.region.ground(x,y))
+        return float(self.region.elevation(x,y))
+
     def start(self):
         if not self._enter_local():
             return super().start()
-        x,y=map(float,self.region.xy(35.,-137.))
-        tx,ty=map(float,self.region.xy(0.,-35.))
-        self._position_at(x,y,62.,(tx,ty,float(self.region.ground(tx,ty))+1.))
+        x,y=map(float,self.region.xy(33.,-10.))
+        tx,ty=map(float,self.region.xy(-25.,-37.))
+        self._position_at(x,y,14.,(tx,ty,float(self.region.ground(tx,ty))+1.))
 
     def cave(self):
         if not self._enter_local():
@@ -328,8 +349,8 @@ class EcosystemViewer(ContinentViewer):
                 break
         n=float(self.region.river_center(choice)+self.region.site.river_width_m/2+5.)
         x,y=map(float,self.region.xy(choice,n))
-        tx,ty=map(float,self.region.xy(choice+3.,self.region.river_center(choice+3.)))
-        self._position_at(x,y,2.15,(tx,ty,float(self.region.water_level(choice+3.))))
+        tx,ty=map(float,self.region.xy(choice+85.,self.region.river_center(choice+85.)))
+        self._position_at(x,y,2.15,(tx,ty,float(self.region.water_level(choice+85.))+1.1))
 
     def wildlife(self):
         if not self._enter_local():
@@ -339,6 +360,7 @@ class EcosystemViewer(ContinentViewer):
         if not animals:
             self.last_seek=perf_counter()
             return
+        animals.sort(key=lambda node:hypot(float(node.getX()),float(node.getY())))
         node=animals[self.wildlife_index%len(animals)]
         self.wildlife_index+=1
         self.inspected_animal=next((i for i,n in self.fauna.animals.items() if n==node),None)
@@ -347,6 +369,20 @@ class EcosystemViewer(ContinentViewer):
         px=float(np.clip(x+3.3,-r,r))
         py=float(np.clip(y+3.,-r,r))
         self._position_at(px,py,1.55,(x,y,z+.23))
+
+    def food_site(self):
+        if not self._enter_local():
+            return
+        stock=self.worker.plant_frame
+        candidates=[(i,p) for i,p in enumerate(self.food_plants.sites) if i<len(stock) and stock[i]>.002]
+        if not candidates:
+            self.inspected_plant=None
+            return
+        candidates.sort(key=lambda v:hypot(v[1].x,v[1].y))
+        index,p=candidates[self.plant_index%len(candidates)]
+        self.plant_index+=1
+        self.inspected_plant=index
+        self._position_at(p.x+2.7,p.y+2.7,1.65,(p.x,p.y,self._view_ground(p.x,p.y)+.65))
 
     def near_ground(self):
         if not self.local_mode:
@@ -362,7 +398,7 @@ class EcosystemViewer(ContinentViewer):
         x,y,z=map(float,self.camera.getPos())
         mx,my=(x-self.region.origin_km[0])*1000,(y-self.region.origin_km[1])*1000
         mz=z*1000-self.region.origin_elevation
-        clearance=max(.18,mz-float(self.region.ground(mx,my)))
+        clearance=max(.18,mz-self._view_ground(mx,my))
         self.heading+=65*dt*(("arrow_left" in self.keys)-("arrow_right" in self.keys))
         self.pitch=max(-89.,min(88.,self.pitch+65*dt*(("arrow_up" in self.keys)-("arrow_down" in self.keys))))
         forward=("w" in self.keys)-("s" in self.keys)
@@ -376,10 +412,10 @@ class EcosystemViewer(ContinentViewer):
         mx+=dt*speed*(lateral*cos(angle)-forward*sin(angle))/length
         my+=dt*speed*(forward*cos(angle)+lateral*sin(angle))/length
         mz+=dt*speed*vertical/length
-        r=self.region.radius-.2
+        r=min(2048.,self.region.far_radius*.48)-.2
         mx,my=float(np.clip(mx,-r,r)),float(np.clip(my,-r,r))
-        ground=float(self.region.ground(mx,my))
-        mz=max(ground+.18,min(mz,ground+250.))
+        ground=self._view_ground(mx,my)
+        mz=max(ground+.18,min(mz,ground+600.))
         wx,wy=self.region.global_xy(mx,my)
         self.camera.setPos(float(wx),float(wy),(self.region.origin_elevation+mz)/1000.)
         self.camera.setHpr(self.heading,self.pitch,0.)
@@ -440,6 +476,7 @@ class EcosystemViewer(ContinentViewer):
                 self.local_water.setShaderInput("waterPhase",((day+fraction)*DAY_SECONDS*self.river_velocity/3.7)%220.)
             for ground in self.local_grounds:
                 ground.setShaderInput("snowCover",float(np.clip(snow/18.,0,1)))
+            self.food_plants.update(self.worker.plant_frame,foliage,snow)
             if self.local_grass is not None:
                 self.local_grass.show() if snow<10 else self.local_grass.hide()
                 self.local_grass.setColorScale(1.,.72+.28*foliage,.75+.25*foliage,1.)
@@ -493,7 +530,13 @@ class EcosystemViewer(ContinentViewer):
             if self.local_mode:
                 lines.append(f"Flight {self.local_flight_speed:.1f} m/s | Individual animals: mammals {self.fauna.visible.get(2,0)+self.fauna.visible.get(4,0)+self.fauna.visible.get(6,0)}, birds {self.fauna.visible.get(3,0)}, fish {self.fauna.visible.get(5,0)}, insects {self.fauna.visible.get(0,0)}")
                 lines.append(f"River {self.river_velocity:.2f} m/s estimated | Wind {self.wind_speed:.1f} m/s | Cloud index {self.cloud_cover:.0%}")
-                lines.append("C cave | R river | T find a living land animal")
+                plant_count=sum(1 for p,q in zip(self.food_plants.sites,self.worker.plant_frame) if hypot(p.x,p.y)<100. and q>.002)
+                near_animals=sum(1 for v in self.worker.wildlife_frame if v.guild in (2,3,4,6) and hypot(v.x,v.y)<100.)
+                lines.append(f"Within 100 m of habitat: {plant_count} food plants with stock | {near_animals} land animals")
+                lines.append("C cave | R river | T wildlife | P food plant")
+                if self.inspected_plant is not None and self.inspected_plant<len(self.worker.plant_frame):
+                    p=self.food_plants.sites[self.inspected_plant]
+                    lines.append(f"Plant: {FOOD_NAMES[p.food]} | {self.worker.plant_frame[self.inspected_plant]:.3f} kg dry matter")
                 v=self.fauna.frames.get(self.inspected_animal)
                 if v is not None:
                     lines.append(f"Animal {v.identity} | {GUILDS[v.guild]} | {v.action} | hunger {v.hunger:.2f} | thirst {v.thirst:.2f} | health {v.health:.0%}")

@@ -15,27 +15,75 @@ from .solar import calendar_time, sun_state, season_name, light_colors, DAY_SECO
 
 
 def terrain_geometry(region,radius,step,inner=0.):
-    vertices,colors = region.grid(radius,step)
+    vertices,colors=region.grid(radius,step)
     rows,cols=vertices.shape[:2]
+    dx=float(vertices[0,1,0]-vertices[0,0,0])
+    x=vertices[:-1,:-1,0]+dx/2
+    y=vertices[:-1,:-1,1]+dx/2
+    omit=(abs(x)<inner)&(abs(y)<inner) if inner else np.zeros(x.shape,bool)
+    refine=np.zeros(x.shape,bool)
+    subdivisions=1
+    if isinstance(region,HabitatRegion) and dx>4.:
+        s,n=region.coordinates_sn(x,y)
+        d=region.river_distance(x,y)
+        refine=(d<region.site.river_width_m/2+dx*2.2+16.)&~omit
+        subdivisions=int(np.ceil(dx/min(4.,max(2.,region.site.river_width_m/6.))))
+    ry,rx=np.nonzero(refine)
+    n=len(ry)
+    count=(subdivisions+1)**2
+    fine_points=np.empty((0,3))
+    fine_colors=np.empty((0,3))
+    if n:
+        uv=np.linspace(0.,1.,subdivisions+1)
+        u,v=np.meshgrid(uv,uv)
+        xx=vertices[ry,rx,0,None,None]+u*dx
+        yy=vertices[ry,rx,1,None,None]+v*dx
+        zz=region.elevation(xx,yy)
+        h00=vertices[ry,rx,2,None,None]
+        h10=vertices[ry,rx+1,2,None,None]
+        h01=vertices[ry+1,rx,2,None,None]
+        h11=vertices[ry+1,rx+1,2,None,None]
+        for j,(iy,ix) in enumerate(zip(ry,rx)):
+            if ix>0 and not refine[iy,ix-1] and not omit[iy,ix-1]:
+                zz[j,:,0]=(1-uv)*h00[j,0,0]+uv*h01[j,0,0]
+            if ix+1<cols-1 and not refine[iy,ix+1] and not omit[iy,ix+1]:
+                zz[j,:,-1]=(1-uv)*h10[j,0,0]+uv*h11[j,0,0]
+            if iy>0 and not refine[iy-1,ix] and not omit[iy-1,ix]:
+                zz[j,0,:]=(1-uv)*h00[j,0,0]+uv*h10[j,0,0]
+            if iy+1<rows-1 and not refine[iy+1,ix] and not omit[iy+1,ix]:
+                zz[j,-1,:]=(1-uv)*h01[j,0,0]+uv*h11[j,0,0]
+        fine_points=np.stack((xx,yy,zz),axis=-1).reshape(-1,3)
+        uc,vc=u[None,:,:,None],v[None,:,:,None]
+        fine_colors=(colors[ry,rx,None,None,:]*(1-uc)*(1-vc)+colors[ry,rx+1,None,None,:]*uc*(1-vc)+colors[ry+1,rx,None,None,:]*(1-uc)*vc+colors[ry+1,rx+1,None,None,:]*uc*vc)
+        sediment=region.river_distance(xx,yy)<region.site.river_width_m/2+5.
+        fine_colors[sediment]=np.array((.43,.37,.27))
+        fine_colors=fine_colors.reshape(-1,3)
+    all_points=np.concatenate((vertices.reshape(-1,3),fine_points))
+    all_colors=np.concatenate((colors.reshape(-1,3),fine_colors))
     data=GeomVertexData('local terrain',GeomVertexFormat.getV3c4t2(),Geom.UHStatic)
-    data.setNumRows(rows*cols)
+    data.setNumRows(len(all_points))
     pos=GeomVertexWriter(data,'vertex')
     col=GeomVertexWriter(data,'color')
     tex=GeomVertexWriter(data,'texcoord')
-    for p,c in zip(vertices.reshape(-1,3),colors.reshape(-1,3)):
+    for p,c in zip(all_points,all_colors):
         pos.addData3f(*map(float,p))
         col.addData4f(*map(float,c),1.)
         tex.addData2f(float(p[0])*.65,float(p[1])*.65)
     faces=GeomTriangles(Geom.UHStatic)
-    if rows*cols>65535:
+    if len(all_points)>65535:
         faces.setIndexType(Geom.NTUint32)
-    for y in range(rows-1):
-        for x in range(cols-1):
-            if inner and abs(float(vertices[y,x,0])+step/2)<inner and abs(float(vertices[y,x,1])+step/2)<inner:
-                continue
-            a=y*cols+x
-            faces.addVertices(a,a+1,a+cols)
-            faces.addVertices(a+1,a+cols+1,a+cols)
+    for iy,ix in zip(*np.nonzero(~omit&~refine)):
+        a=int(iy*cols+ix)
+        faces.addVertices(a,a+1,a+cols)
+        faces.addVertices(a+1,a+cols+1,a+cols)
+    side=subdivisions+1
+    for j in range(n):
+        base=rows*cols+j*count
+        for iy in range(subdivisions):
+            for ix in range(subdivisions):
+                a=base+iy*side+ix
+                faces.addVertices(a,a+1,a+side)
+                faces.addVertices(a+1,a+side+1,a+side)
     geom=Geom(data)
     geom.addPrimitive(faces)
     node=GeomNode('terrain')
@@ -176,6 +224,31 @@ def scenery_geometry(region):
                 trees.tube((x,y,z+h*.40),center,r*.44,r*.08,bark,5)
             leaves.ellipsoid(center,(width*.83,width*.72,h*.19),leaf,rng,8 if detail else 5,4 if detail else 3,rough=.27)
         leaves.ellipsoid((end[0],end[1],z+h*.91),(width*.73,width*.66,h*.16),leaf,rng,8 if detail else 5,4 if detail else 3,rough=.24)
+    if isinstance(region,HabitatRegion):
+        rng=np.random.default_rng(region.seed+442)
+        reach=min(2600.,region.far_radius*.48)
+        half=region.site.river_width_m/2
+        for s in np.arange(-reach,reach,27.):
+            if not region.river_active(s):
+                continue
+            for side in (-1,1):
+                for _ in range(2):
+                    n=float(region.river_center(s)+side*(half+rng.uniform(14.,100.)))
+                    x,y=map(float,region.xy(s+rng.uniform(-6.,6.),n))
+                    if max(abs(x),abs(y))<region.radius+12. or not region.dry(x,y):
+                        continue
+                    z=float(region.elevation(x,y))
+                    h=float(rng.uniform(5.5,12.))
+                    r=float(rng.uniform(.19,.36))
+                    trees.tube((x,y,z-.15),(x,y,z+h*.82),r,r*.13,(.31,.24,.15),5)
+                    leaf=tuple(np.array((.23,.33,.13))*rng.uniform(.8,1.15))
+                    for layer in (0,1,2):
+                        f=.54+layer*.15
+                        a=rng.uniform(0,2*pi)
+                        width=h*(.25-.045*layer)
+                        q=(x+cos(a)*width*.36,y+sin(a)*width*.36,z+h*f)
+                        trees.tube((x,y,z+h*(f-.15)),q,r*.3,r*.04,(.31,.24,.15),4)
+                        (evergreen if (int(s)+side)%5==0 else deciduous).ellipsoid(q,(width,width*.82,h*.14),leaf,rng,6,3,.22)
     rng=np.random.default_rng(region.seed+317)
     for span,spacing,density in ((region.radius,3.,.78),(min(85.,region.radius),1.25,.78),(min(32.,region.radius),.60,.73)) if isinstance(region,HabitatRegion) else ((region.radius,4.,.70),(min(42.,region.radius),.9,.76)):
         axis=np.arange(-span+.5,span-.5,spacing)
@@ -358,21 +431,21 @@ def habitat_geometry(region):
     water=SceneryBatch()
     rng=np.random.default_rng(region.seed+1933)
     sides=36
-    depths=np.linspace(region.site.cave_mouth_m,region.site.cave_mouth_m+region.site.cave_depth_m,15)
+    depths=np.linspace(region.site.cave_mouth_m,region.site.cave_mouth_m+region.site.cave_depth_m,33)
     angles=np.linspace(0,pi,sides+1)
     def ring(n,inner):
-        width=float(region.cave_width(n)) if inner else 5.7+.55*sin((n-10)*.32)
-        height=float(region.cave_height(n)) if inner else 5.1+.65*sin((n-10)*.27)
+        width=float(region.cave_width(n) if inner else region.cave_outer_width(n))
+        height=float(region.cave_height(n) if inner else region.cave_outer_height(n))
         indices=[]
         for j,angle in enumerate(angles):
             rough=1.+(.025 if inner else .065)*sin(j*.61+n*.8)+(.018 if inner else .04)*sin(j*.24-n*.43)
-            lateral=width*cos(angle)*rough
+            lateral=float(region.cave_axis(n))+width*cos(angle)*rough
             x,y=map(float,region.xy(lateral,n))
             floor=float(region.ground(x,y))
             z=floor+height*sin(angle)*rough
             if j in (0,sides):
                 z-=.09
-            depthshade=1-.78*min(1,max(0,(n-depths[0])/9.)) if inner else .91+.09*sin(angle)
+            depthshade=1-.92*min(1,max(0,(n-depths[0])/17.)) if inner else .91+.09*sin(angle)
             layer=.84+.16*sin(z*3.1+n*.35)
             color=tuple(k*depthshade*layer*rng.uniform(.91,1.08) for k in (.49,.45,.39))
             indices.append(rock.vertex((x,y,z),color))
@@ -387,24 +460,35 @@ def habitat_geometry(region):
         bridge(inner[j+1],inner[j])
     bridge(outer[0],inner[0])
     bridge(inner[-1],outer[-1])
-    bx,by=map(float,region.xy(0.,depths[-1]+1.7))
+    bx,by=map(float,region.xy(region.cave_axis(depths[-1]),depths[-1]+1.7))
     back=rock.vertex((bx,by,float(region.ground(bx,by))+.5),(.10,.09,.08))
     for j in range(sides):
         rock.faces.append((inner[-1][j],inner[-1][j+1],back))
-    ux,uy=map(float,region.xy(0.,depths[-1]+2.7))
+    ux,uy=map(float,region.xy(region.cave_axis(depths[-1]),depths[-1]+2.7))
     back_outer=rock.vertex((ux,uy,float(region.ground(ux,uy))+.1),(.39,.36,.31))
     for j in range(sides):
         rock.faces.append((outer[-1][j+1],outer[-1][j],back_outer))
-    for sign in (-1,1):
-        x,y=map(float,region.xy(sign*5.1,10.6))
-        z=float(region.ground(x,y))
-        rock.ellipsoid((x,y,z+.48),(1.2,1.5,1.1),(.40,.37,.31),rng,9,5,.24)
+    for side in (-1,1):
+        for d in (1.,7.,15.,23.,31.):
+            n=region.site.cave_mouth_m+d
+            lateral=float(region.cave_axis(n)+side*(region.cave_outer_width(n)-.65))
+            x,y=map(float,region.xy(lateral,n))
+            z=float(region.ground(x,y))
+            rock.ellipsoid((x,y,z+1.1),(2.6,3.8,2.4),(.40,.37,.31),rng,11,7,.22)
     half=region.site.river_width_m/2
     previous=None
-    for s in np.linspace(-region.radius*1.45,region.radius*1.45,421):
+    far=region.radius
+    while far*2<=region.far_radius:
+        far*=2
+    extent=far*1.47+100.
+    lo=max(-extent,region.river_extent[0])
+    hi=min(extent,region.river_extent[1])
+    near=np.arange(max(lo,-360.),min(hi,360.)+.1,2.)
+    stations=np.unique(np.concatenate((np.arange(lo,min(hi,-360.),8.),near,np.arange(max(lo,360.),hi+.1,8.))))
+    for s in stations:
         center=float(region.river_center(s))
         coords=[tuple(map(float,region.xy(s,center+offset))) for offset in np.linspace(-half,half,13)]
-        if any(max(abs(x),abs(y))>region.radius+1 for x,y in coords):
+        if any(max(abs(x),abs(y))>far+2 for x,y in coords):
             previous=None
             continue
         row=[]

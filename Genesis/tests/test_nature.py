@@ -66,11 +66,50 @@ class NatureTests(unittest.TestCase):
         w._add(2,p,100.)
         w._add(6,p+np.array([2.,0.]),100.)
         w.agents[1]["hunger"]=.8
+        w.agents[1]["thirst"]=.1
         w.start_day()
         frames=w.frame(0.)
         self.assertEqual(frames[0].action,"flee")
         self.assertEqual(frames[1].action,"hunt")
         self.assertIsNotNone(w.agents[0]["danger"])
+
+    def test_land_animals_detect_water_and_explore_home_range(self):
+        e=Ecosystem(self.world,22)
+        w=e.wildlife
+        w.agents=[]
+        distance=w.region.river_distance(*w.land_points.T)
+        idx=int(np.argmin(np.abs(distance-(w.region.site.river_width_m/2+65))))
+        p=w.land_points[idx]
+        w._add(2,p,100.)
+        v=w.agents[0]
+        v["thirst"]=.6
+        w.start_day()
+        self.assertEqual(w.frame(0.)[0].action,"drink")
+        v["thirst"]=.0
+        v["hunger"]=.0
+        v["fatigue"]=.0
+        w.start_day()
+        self.assertTrue(np.array_equal(v["range_center"],p))
+
+    def test_food_patch_depletion_and_no_automatic_refill(self):
+        e=Ecosystem(self.world,22)
+        w=e.wildlife
+        i=w.home[0]
+        self.assertGreater(len(w.food_sites),30)
+        idx=next(j for j,p in enumerate(w.food_sites) if p.food==2 and w.food_budget[0][j,2]>0.)
+        v=next(v for v in w.agents if v["g"]==2)
+        v["hunger"]=1.
+        before=float(w.food_budget[0][idx,2])
+        total=float(e.food[2,i])
+        w._consume(v,2,idx)
+        after=float(w.food_budget[0][idx,2])
+        self.assertLess(after,before)
+        self.assertAlmostEqual(total-e.food[2,i],before-after,places=7)
+        w.start_day()
+        self.assertAlmostEqual(w.food_budget[0][idx,2],after,places=10)
+        e.food[2,i]=0.
+        w.start_day()
+        self.assertEqual(float(w.food_budget[0][:,2].sum()),0.)
 
     def test_flow_and_cloud_advection(self):
         self.assertAlmostEqual(river_speed(130.272,45.6547),1.3588,places=3)

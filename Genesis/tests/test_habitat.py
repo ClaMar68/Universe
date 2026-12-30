@@ -57,10 +57,32 @@ class HabitatTests(unittest.TestCase):
         for n in np.linspace(2,22,25):
             self.assertTrue(r.can_stand(*r.xy(0,n)),n)
         self.assertFalse(r.can_stand(*r.xy(5.,17.)))
-        self.assertFalse(r.can_stand(*r.xy(0.,25.)))
+        self.assertTrue(r.can_stand(*r.xy(r.cave_axis(25.),25.)))
+        self.assertTrue(r.can_stand(*r.xy(r.cave_axis(39.),39.)))
+        self.assertFalse(r.can_stand(*r.xy(r.cave_axis(43.),43.)))
         self.assertFalse(r.can_stand(*r.xy(0,r.river_center(0))))
         self.assertLess(float(r.ground(*r.xy(0,r.river_center(0)))),float(r.water_level(0)))
         self.assertEqual(before,fingerprint(w))
+
+    def test_river_reaches_beyond_habitat_and_has_downstream_slope(self):
+        r=self.region
+        self.assertLess(r.river_extent[0],-1000.)
+        self.assertGreater(r.river_extent[1],1000.)
+        s=np.linspace(-1800.,1800.,201)
+        x,y=r.xy(s,r.river_center(s))
+        self.assertTrue(np.all(r.river_active(s)))
+        self.assertTrue(np.all(r.elevation(x,y)<r.water_level(s)-1.5))
+        self.assertTrue(np.all(np.diff(r.water_level(s))<=1e-10))
+        self.assertIn(self.site.river_cell,r.river_cells)
+        self.assertIn(self.site.downstream_cell,r.river_cells)
+
+    def test_food_plants_are_distributed_on_dry_land(self):
+        r=self.region
+        self.assertGreaterEqual(sum(np.hypot(p.x,p.y)<60 for p in r.food_sites),16)
+        self.assertEqual(set(p.food for p in r.food_sites),{1,2,3,4})
+        for p in r.food_sites:
+            self.assertTrue(r.surface_mask(p.x,p.y))
+            self.assertTrue(r.can_stand(p.x,p.y))
 
     def test_ecosystem_and_local_site_are_linked(self):
         e=Ecosystem(self.world)
@@ -97,7 +119,7 @@ class HabitatViewerTests(unittest.TestCase):
                 viewer.worker.clock=(0,4/24)
                 self.assertTrue(viewer.local_mode)
                 self.assertGreater(viewer.movement_speed(.005),.0015)
-                for action in (viewer.start,viewer.cave,viewer.river,viewer.wildlife):
+                for action in (viewer.start,viewer.cave,viewer.river,viewer.wildlife,viewer.food_site):
                     action()
                     for _ in range(3):
                         viewer.taskMgr.step()

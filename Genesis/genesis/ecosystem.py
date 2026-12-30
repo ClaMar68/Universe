@@ -10,7 +10,7 @@ import numpy as np
 from .solar import calendar_time, year_phase, daylight_energy, TROPICAL_YEAR
 from .habitat import select_habitat
 
-VERSION = "2.0"
+VERSION = "2.1"
 YEAR = TROPICAL_YEAR
 PLANTS = ("grass_leaves", "fruit", "berries", "nuts_seeds", "roots_tubers", "toxic_plants", "aquatic_producers")
 FOODS = PLANTS + ("mushrooms", "land_detritus", "water_detritus", "eggs")
@@ -106,6 +106,11 @@ class Ecosystem:
         self.food[6] = self.plants[6]*.25
         self.food[8] = self.plants[:6].sum(axis=0)*.10
         self.food[9] = self.plants[6]*.2
+        if self.site is not None:
+            for i,fraction in ((2,.0012),(3,.012)):
+                carry=self.plants[i,self.start]*fraction
+                self.plants[i,self.start]-=carry
+                self.food[i,self.start]+=carry
         self.fungi = self.food[8]*.008
         self.animals = np.empty((len(GUILDS),3,self.n))
         for i,spec in enumerate(SPECS):
