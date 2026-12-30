@@ -14,7 +14,7 @@ from genesis.rest_trial import REST
 
 class AffectTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair()
+        self.pair = BenchmarkPair(version=30)
         self.env = self.pair.env
         self.bot = self.pair.subjects[0].bot
         self.session = self.bot.session

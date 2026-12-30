@@ -138,6 +138,34 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Seit V15 regenerieren ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage; alle anderen Ressourcen bleiben endlich. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### V31 – körperliche Folgen, soziale Neugier und gemeinsames Lernen
+
+Die V30-Welt einschließlich der endlichen Tischvorräte, der beiden Ausgänge und der Tiere bleibt erhalten. V31 ergänzt das individuelle Selbstmodell; es gibt weiterhin keine gemeinsam benutzte KI und keinen gemeinsamen Wissensspeicher.
+
+- Hunger, Durst und Müdigkeit gehen in dieselbe 24-Schritte-Abwägung ein. Eigene beobachtete Bewegungs- und Ruhekosten, Erholung auf tatsächlich erprobten Oberflächen, Weggefahr sowie beobachtete Gesundheitsverluste ergänzen die Vorhersage. Müdigkeit wird auch dann berücksichtigt, wenn noch keine Verletzung erlebt wurde. Die Energie ist weiterhin 1 minus Müdigkeit, kein zusätzliches Bedürfnis. Die Bewertung ist eine begrenzte heuristische Prognose, keine exakte biologische Rechnung.
+- Soziale Motivation nutzt die vorhandenen individuellen Bindungs- und Neugierwerte. Bei geringem unmittelbarem Druck kann eine Person einen zuletzt wahrgenommenen Begleiter auf einem kurzen, bekannten Weg suchen. Der Zielort ist die letzte eigene Sichtung, nicht dessen aktuelle verborgene Position. Akute Gefahr und hohe körperliche Bedürfnisse unterbrechen die soziale Suche.
+- Eine Person kann nach einer eigenen erfolgreichen Erfahrung mit Essen, Trinken, Sammeln oder Gefäßbefüllen die Aufmerksamkeit einer wahrgenommenen zweiten Person durch ein Signal suchen. Diese kann freiwillig schauen, sich zum Geräusch drehen oder das Signal ignorieren. Nur bei beobachteter Aufmerksamkeit und weiterhin passendem Handlungskontext wird der bereits erprobte Vorgang ausgeführt. Tatsächlich wahrgenommene Handlungsfolgen werden mit den bestehenden Beobachtungs- und Lernmechanismen erfasst. Kein Erfolg, kein Wissensübertrag ohne Beobachtung und keine automatische Übernahme der privaten Erinnerung. Auch Handlungen, die nach einem gewöhnlichen Signal beobachtet werden, können gelernt werden.
+- Die Zähler unterscheiden gesendete Einladungen, angenommene Signale, absichtliche Demonstrationsversuche, erfolgreiche eigene Ausführung, Aufmerksamkeit vor und nach Ausführung, Beobachtungen nach einem angenommenen Signal und spätere eigene erfolgreiche Wiederholung im beobachteten Kontext. Eine zeitliche Folge beweist noch nicht, dass die Beobachtung die Ursache für die Wiederholung war.
+- Der objektive Beobachter erfasst zusätzlich gemeinsame Lebenszeit, tatsächliche Abstandsdaten in Zellen, gemeinsame Zeit im Schutzraum, Nähe (höchstens zwei Zellen), Wiederannäherungen nach mindestens sechs getrennten Schritten und längste Trennung. Diese objektiven Daten stehen den KI-Bots nicht zur Verfügung. Die Beobachtungs- und Modelldateien enthalten `social_v31`; die Kontaktstatistik führt `social_group_observer`. Die 3D-Anzeige zeigt Einladungen, Demonstrationen, Beobachtungen und körperliche Abwägungen. 
+
+Die neue Architektur ist eine Kombination aus individueller Merkmals-Q-Lernarchitektur, erfahrungsbasierten Modellen und begrenzten Handlungsheuristiken. Sie ist kein Beweis für Bewusstsein, Sprache oder ein menschliches Sozialverhalten. Eine eigenständige Vorratsanlage, soziale Verständigung und Überlebensfähigkeit sind weiterhin offen; keine Ergebnisse werden erzwungen.
+
+**Kopflose Wiederholung mit drei V30-Master-Seeds** (288 Schritte pro Tag):
+
+| Master-Seed | V30 Schritte Adam / Eva | V31 Schritte Adam / Eva | V31 Portionen im Schutzraum abgelegt | V31 maximaler Wasservorrat im Raum |
+|---|---:|---:|---:|---:|
+| 4030971610170659569 | 3052 / 1884 | 2922 / 2066 | 0 | 500 ml |
+| 4348154927920183942 | 2986 / 2233 | 2385 / 3710 | 3 | 997 ml |
+| 12853729618954454245 | 2978 / 1741 | 2787 / 3820 | 9 | 1480 ml |
+
+Die durchschnittliche Lebensdauer stieg in genau diesen drei Vergleichen von 8,61 auf 10,24 Tage. Alle sechs Personen starben weiterhin. Nahrung und Wasser blieben bilanziert. Die abgelegten Portionen sind kumulierte Handlungen, keine gleichzeitig vorhandenen Bestände. Protokolliert wurden 2978 körperliche Alternativenvergleiche, 41 Suchen nach dem zuletzt gesehenen Begleiter, 98 objektive Wiederannäherungen, 11 absichtliche Einladungen, zwei erfolgreiche absichtliche Ausführungen (eine bei vor und nach der Aktion wahrgenommener Aufmerksamkeit) und zwei Beobachtungen nach angenommenen Signalen. Keine spätere eigene erfolgreiche Wiederholung im beobachteten Kontext wurde in diesen drei freien Läufen gezählt. Der kontrollierte Welt-Test bestätigt jedoch den möglichen vollständigen Ablauf vom Signal über die sichtbare Handlung bis zur selbst ausgeführten Wiederholung. Eine verlässlich funktionierende soziale Weitergabe ist damit noch nicht nachgewiesen. Die drei Durchläufe sind keine statistisch belastbare Aussage; mehrere Mechanismen wurden gleichzeitig geändert.
+
+302 Tests der gesamten Regression liefen erfolgreich (300 bestanden, zwei übersprungen; die teuren Auswertungsaufrufe der Tests wurden auf eine Episode begrenzt). Nach den letzten Korrekturen liefen alle neun gezielten V31-Tests erfolgreich, einschließlich des zusätzlichen kontrollierten Welt-Tests. Der Windows-Panda3D-Viewer muss auf dem Zielrechner geprüft werden.
+
+```powershell
+..\.venv\Scripts\python.exe -m genesis --life-test --output output-v31
+```
+
 ### V30 – Erwartungsangst, Sicherheitsgefühl und Handlungsfolgen
 
 V30 baut auf der V29-Geometrie auf. Beide Personen starten weiterhin im gemeinsamen Schutzraum. Löwe, Katze, Bewegung, Heilung, Anfangsressourcen und die natürliche siebentägige Regeneration der fünf Außenfutterstellen bleiben unverändert. **Der vorhandene Nahrungsvorrat auf dem Tisch ist jetzt endlich:** Er wird verbraucht und kann nur durch Handlungen neu ergänzt werden, nicht durch automatische Regeneration. Ältere interne Versuchsversionen behalten ihre bisherige Tischregeneration.

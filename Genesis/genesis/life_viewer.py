@@ -587,19 +587,19 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v30 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v31 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V30 | preparing world and 3D geometry before opening the window...",flush=True)
+        print("Genesis V31 | preparing world and 3D geometry before opening the window...",flush=True)
         pair = BenchmarkPair(gravity=gravity,seeds=seeds)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V30 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V31 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V30 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V31 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
@@ -624,7 +624,7 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V30 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V31 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -737,6 +737,7 @@ class LifeViewer(ShowBase):
                          f" | {e.resting_on or 'active'} | sleep {env.rest_counters[i]['sleep_ticks']*METABOLIC_MINUTES_PER_TICK} min\n"
                          f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%} | acute fear {fear['level']:.0%}\n"
                          f"Expected fear {plan.anticipated:.0%} | felt safety {plan.safety:.0%} | relief {plan.relief:.0%}\n"
+                         f"Social invitations {plan.stats['social_invitations']} | shown {plan.stats['social_successful_demonstrations']} | observed {plan.stats['social_invited_observations']} | body comparisons {plan.stats['body_comparisons']}\n"
                          f"Threat: {fear['threat_species'] or '-'} ({fear['source']}) | " 
                          f"learned {', '.join(fear['learned_associations']) or 'none'} | flight decisions {plan.stats['flight_decisions']}\n"
                          f"Intimacy {e.intimacy_need:.0%} | offspring {e.offspring_need:.0%} | attachment {e.attachment_need:.0%}\n"
@@ -858,7 +859,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V30 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print("Genesis V31 | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -870,7 +871,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V30 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V31 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -923,7 +924,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V30 | window closed | finishing report in console...",flush=True)
+                print("Genesis V31 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()
