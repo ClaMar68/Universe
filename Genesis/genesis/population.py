@@ -1,0 +1,940 @@
+from collections import Counter, deque
+from dataclasses import dataclass, field
+from functools import lru_cache
+from heapq import heappop, heappush
+from math import hypot, exp
+from pathlib import Path
+from random import Random
+import json
+import time
+import numpy as np
+
+from .learning import (ACTIONS, DIRECTIONS, Body, Drives, Learner, SharedHabitat,
+                       CUE_NONE, CUE_SEEN, CUE_SMELLED, CUE_REMEMBERED, need_band, clip,
+                       TURN_LEFT, TURN_RIGHT, ORIENT, SIGNAL, BOND, OFFSPRING)
+from .solar import calendar_time, sun_state, DAY_SECONDS
+from .ecosystem import Ecosystem, FOOD_DECAY, new_run_directory
+
+VERSION = "1.0"
+STEP = 30.
+CELL = 2.
+WALK_SPEED = 1.15
+MAX_STRIDE = 5
+GATHER, DROP, WATCH = range(len(ACTIONS), len(ACTIONS)+3)
+POP_ACTIONS = (*ACTIONS, "gather", "drop", "watch")
+FOOD_KG = .55
+WATER_L = 2.3
+CARRY_KG = .65
+MAX_AGE_DAYS = 120*365.2422
+
+
+def offset(cell, action, count=1):
+    dx,dy=DIRECTIONS[action]
+    return cell[0]+dx*count,cell[1]+dy*count
+
+
+def distance(a,b):
+    return CELL*hypot(a[0]-b[0],a[1]-b[1])
+
+
+class HabitatNavigation:
+    def __init__(self,region,sites):
+        self.region=region
+        self.r=int(region.radius)
+        axis=np.arange(-self.r,self.r+1,dtype=float)
+        x,y=np.meshgrid(axis,-axis)
+        z=region.ground(x,y)
+        s,n=region.coordinates_sn(x,y)
+        edge=region.river_distance(x,y)-region.site.river_width_m/2
+        footprint=region.cave_footprint(x,y)
+        inside=region.cave_walkable(x,y)
+        _,biome=region.sample(x,y)
+        opaque=footprint&~inside
+        stand=(edge>.34)&(biome>1)&~opaque&(abs(x)<self.r)&(abs(y)<self.r)
+        for obj in region.obstacles:
+            ix=int(round(obj.x+self.r)); iy=int(round(-obj.y+self.r))
+            lo=max(0,ix-4); hi=min(len(axis),ix+5)
+            top=max(0,iy-4); bottom=min(len(axis),iy+5)
+            d=(x[top:bottom,lo:hi]-obj.x)**2+(y[top:bottom,lo:hi]-obj.y)**2
+            stand[top:bottom,lo:hi]&=d>(obj.radius+.32)**2
+            if obj.kind=="tree":
+                opaque[top:bottom,lo:hi]|=d<max(.33,obj.radius)**2
+        self.stand=stand
+        self.opaque=opaque
+        self.z=z
+        self.water=stand&(edge<2.8)&(abs(z-region.water_level(s))<1.6)
+        self.shelter=inside&stand
+        self.plants={}
+        for i,p in enumerate(sites):
+            cell=self.cell(p.x,p.y)
+            if self.passable(cell):
+                self.plants.setdefault(cell,[]).append(i)
+        offsets=np.array([(i,j) for i in range(-13,14) for j in range(-13,14) if i*i+j*j<=13*13],dtype=int)
+        self.offsets=offsets
+        self.rays=np.rint(offsets[:,None,:]*np.linspace(0.,1.,16)[None,:,None]*CELL).astype(int)
+        self.offset_range=np.linalg.norm(offsets,axis=1)*CELL
+
+    @staticmethod
+    def xy(cell):
+        return float(cell[0]*CELL),float(-cell[1]*CELL)
+
+    @staticmethod
+    def cell(x,y):
+        return int(round(x/CELL)),int(round(-y/CELL))
+
+    def indices(self,cell):
+        return int(cell[0]*CELL+self.r),int(cell[1]*CELL+self.r)
+
+    def test(self,mask,cell):
+        ix,iy=self.indices(cell)
+        return 0<=ix<mask.shape[1] and 0<=iy<mask.shape[0] and bool(mask[iy,ix])
+
+    def passable(self,cell):
+        return self.test(self.stand,cell)
+
+    def sheltered(self,cell):
+        return self.test(self.shelter,cell)
+
+    def drinkable(self,cell):
+        return self.test(self.water,cell)
+
+    @lru_cache(maxsize=180000)
+    def edge(self,cell,action):
+        nxt=offset(cell,action)
+        if not self.passable(nxt) or not self.passable(cell):
+            return False
+        ix,iy=self.indices(cell)
+        jx,jy=self.indices(nxt)
+        mx,my=(ix+jx)//2,(iy+jy)//2
+        return bool(self.stand[my,mx] and abs(self.z[iy,ix]-self.z[my,mx])<=.75
+                    and abs(self.z[jy,jx]-self.z[my,mx])<=.75)
+
+    @lru_cache(maxsize=4096)
+    def visible(self,cell,heading,light_band):
+        r=(2.1,7.,26.)[light_band]
+        direction=np.array(DIRECTIONS[heading])
+        choose=(self.offset_range<=r)&((self.offsets@direction*CELL>=self.offset_range*.44)|(self.offset_range<=2.1))
+        offsets=self.offsets[choose]
+        rays=self.rays[choose]+np.array(self.indices(cell))
+        bounded=(rays>=0)&(rays<=2*self.r)
+        valid=bounded.all(axis=(1,2))
+        rays=np.clip(rays,0,2*self.r)
+        clear=~self.opaque[rays[:,:,1],rays[:,:,0]].any(axis=1)
+        cells=offsets[clear&valid]+np.asarray(cell)
+        return frozenset((int(a),int(b)) for a,b in cells if self.passable((int(a),int(b))))
+
+    def can_see(self,cell,heading,light_band,target):
+        if distance(cell,target)>(2.1,7.,26.)[light_band]:
+            return False
+        dx,dy=np.asarray(target)-cell
+        if hypot(dx,dy)>1.05 and dx*DIRECTIONS[heading][0]+dy*DIRECTIONS[heading][1]<.44*hypot(dx,dy):
+            return False
+        origin=np.asarray(self.indices(cell))
+        end=np.asarray(self.indices(target))
+        rays=np.rint(origin+(end-origin)*np.linspace(0,1,16)[:,None]).astype(int)
+        if (rays<0).any() or (rays>2*self.r).any():
+            return False
+        return not self.opaque[rays[:,1],rays[:,0]].any()
+
+    def spawn(self):
+        points=[]
+        for n in (13.,15.,17.,19.,21.):
+            for lateral in (-1.6,1.6,0.):
+                x,y=self.region.xy(self.region.cave_axis(n)+lateral,n)
+                c=self.cell(x,y)
+                if self.sheltered(c) and c not in points:
+                    points.append(c)
+        if len(points)<2:
+            raise ValueError("The mapped cave has no two valid starting places")
+        first=points[0]
+        second=next((c for c in points[1:] if distance(first,c)>=2.),None)
+        if second is None:
+            raise ValueError("The cave has insufficient room for two inhabitants")
+        return first,second
+
+
+@dataclass
+class Individual:
+    name: str
+    body: Body
+    bot: "WorldLearner"
+    number: int
+    age_days: float = 20*365.2422
+    carried: np.ndarray = field(default_factory=lambda:np.zeros(5))
+    known_cells: set = field(default_factory=set)
+    known_shelter: set = field(default_factory=set)
+    blocked: set = field(default_factory=set)
+    counters: Counter = field(default_factory=Counter)
+    visits: Counter = field(default_factory=Counter)
+    witnessed: Counter = field(default_factory=Counter)
+    mood: float = 0.
+    fear: float = 0.
+    sleep_ticks: int = 0
+    rest_ticks: int = 0
+    death: str | None = None
+    goal: tuple | None = None
+    route: tuple = ()
+    last_mode: str = "explore"
+    last_action: str = "observe"
+    light_band: int = 2
+    cold: float = 0.
+    thermal_load: float = 0.
+    threat: tuple | None = None
+    shared_place: tuple | None = None
+    known_peer: tuple | None = None
+    last_visible: frozenset = frozenset()
+    state: tuple | None = None
+    skill_trials: Counter = field(default_factory=Counter)
+    skill_relief: dict = field(default_factory=dict)
+    last_peer_seen: int = -1
+    demonstration: tuple | None = None
+
+
+class WorldLearner(Learner):
+    action_names=POP_ACTIONS
+
+    @staticmethod
+    @lru_cache(maxsize=40000)
+    def features(state,action):
+        basic=state[:20]
+        cave,light,carrying,cold,fear,mood,cache,peer_demo=state[20:]
+        if action<len(ACTIONS):
+            result=Learner.features(basic,action)
+        else:
+            group=POP_ACTIONS[action]
+            result=((group,"bias"),(group,"hunger",basic[0]),(group,"thirst",basic[1]),
+                    (group,"food",basic[3]),(group,"peer",basic[7]!=4))
+        group="move" if action<4 else POP_ACTIONS[action]
+        return result+((group,"light",light),(group,"shelter",cave,cold),
+                       (group,"inventory",carrying,cache),(group,"fear",fear),
+                       (group,"affect",mood),(group,"demonstration",peer_demo))
+
+    def action_weights(self,state):
+        weights=super().action_weights(state)
+        h,t,f=(v/4. for v in state[:3])
+        if state[3]:
+            weights[4]+=4*h
+            weights[GATHER]+=self.drives.curiosity*1.6
+        if state[4]:
+            weights[5]+=6*t
+        weights[6]+=4*f
+        if state[7]!=4:
+            weights[WATCH]+=2*self.drives.curiosity
+            weights[SIGNAL]+=self.drives.attachment
+        if state[22]:
+            weights[DROP]+=(.3+state[20]) * self.drives.curiosity
+        for action in range(4):
+            if state[19]&(1<<action):
+                weights[action]*=.10
+        return weights
+
+    def snapshot(self):
+        return super().snapshot() | {"schema":"genesis-world-feature-q-v1"}
+
+
+@dataclass(frozen=True)
+class HumanFrame:
+    name: str
+    x: float
+    y: float
+    heading: float
+    action: str
+    moving: bool
+    alive: bool
+    health: float
+    hunger: float
+    thirst: float
+    fatigue: float
+    sleeping: bool
+    mood: float
+    fear: float
+    thermal_load: float
+    shelter: bool
+    food_kg: float
+    decisions: int
+    goals: str
+    learned_cells: int
+    age_days: float
+
+
+class Population:
+    def __init__(self,model):
+        if model.wildlife is None:
+            raise ValueError("Population requires a mapped starting habitat with a river and cave")
+        self.model=model
+        self.wildlife=model.wildlife
+        self.region=self.wildlife.region
+        self.nav=HabitatNavigation(self.region,self.wildlife.food_sites)
+        self.rng=Random(model.seed^0x905E51)
+        self.people=[]
+        entrance=tuple(map(float,self.region.xy(0.,0.)))
+        out=self.nav.cell(*entrance)
+        for index,(name,cell) in enumerate(zip(("Adam","Eva"),self.nav.spawn())):
+            seed=self.rng.getrandbits(63)
+            traits=Random(seed^0xAA513)
+            drives=Drives(*(traits.choice((.35,.55,.75)) for _ in range(5)))
+            body=Body(cell,heading=SharedHabitat.bearing(cell,out),drives=drives)
+            self.people.append(Individual(name,body,WorldLearner(name,seed,drives),index))
+        self.bodies=[p.body for p in self.people]
+        self.cache={}
+        self.events=deque(maxlen=400)
+        self.ledger=Counter()
+        self.ticks=0
+        self.time=0.
+        self.end=0.
+        self.plan=None
+        self.frame_time=0.
+        self.bond_agreements=0
+        self.offspring_agreements=0
+        self.contacts=[p.counters for p in self.people]
+        self.history=[]
+        self._begin()
+        self.history.append(self.summary())
+
+    @property
+    def all_dead(self):
+        return not any(p.body.alive for p in self.people)
+
+    def event(self,kind,actor=None,target=None):
+        self.events.append(dict(tick=self.ticks,day=self.model.day,second=self.time,kind=kind,actor=actor,target=target))
+
+    def _plant_stock(self,cell):
+        budget=self.wildlife.food_budget[0]
+        return sum(float(budget[j,self.wildlife.food_sites[j].food]) for j in self.nav.plants.get(cell,()))
+
+    def _food_at(self,cell):
+        return self._plant_stock(cell)+(float(self.cache[cell].sum()) if cell in self.cache else 0.)
+
+    def _light(self,p,sun):
+        x,y=self.nav.xy(p.body.position)
+        _,n=self.region.coordinates_sn(x,y)
+        if self.nav.sheltered(p.body.position) and n>self.region.site.cave_mouth_m+7.:
+            return 0
+        if sun<-8:
+            return 0
+        if sun<2 or self.nav.sheltered(p.body.position):
+            return 1
+        return 2
+
+    def _contact(self,p):
+        peer=self.people[1-p.number]
+        if not peer.body.alive or not p.body.alive or p.sleep_ticks>0:
+            return 4,3,4
+        a,b=p.body.position,peer.body.position
+        d=distance(a,b)
+        direction=SharedHabitat.bearing(a,b)
+        if direction==4:
+            direction=1 if p.number==0 else 3
+        visible=d<2.1 or self.nav.can_see(a,p.body.heading,p.light_band,b)
+        heard=peer.body.signaling and d<=28. and not (self.nav.sheltered(a) != self.nav.sheltered(b) and d>9.)
+        if visible:
+            p.known_peer=b
+            p.last_peer_seen=self.ticks
+            if d<=5.:
+                p.shared_place=a
+        elif p.known_peer==a:
+            p.known_peer=None
+        return direction if visible else 4,(0 if d<=3 else 1 if d<=8 else 2) if visible else 3,direction if heard else 4
+
+    def _water_sound(self,p):
+        x,y=self.nav.xy(p.body.position)
+        if self.nav.sheltered(p.body.position):
+            return 4
+        s,n=self.region.coordinates_sn(x,y)
+        if float(self.region.river_distance(x,y))>self.region.site.river_width_m/2+72.:
+            return 4
+        gx,gy=self.region.xy(s,self.region.river_center(s))
+        return SharedHabitat.bearing(p.body.position,self.nav.cell(float(gx),float(gy)))
+
+    def _sense(self,p,sun,animals):
+        b=p.body
+        p.light_band=self._light(p,sun)
+        visible=self.nav.visible(b.position,b.heading,p.light_band)
+        p.last_visible=visible
+        p.known_cells.update(visible)
+        p.known_cells.add(b.position)
+        b.memory.remember(b.position,self._food_at(b.position)>.0005,self.nav.drinkable(b.position),self.ticks)
+        for cell in visible:
+            food=self._food_at(cell)>.0005
+            water=self.nav.drinkable(cell)
+            b.memory.remember(cell,food,water,self.ticks)
+            if self.nav.sheltered(cell):
+                p.known_shelter.add(cell)
+        walls=0
+        for action in range(4):
+            edge=(b.position,offset(b.position,action))
+            if not self.nav.edge(b.position,action):
+                p.blocked.add(edge); p.blocked.add(edge[::-1])
+                walls|=1<<action
+            else:
+                p.known_cells.add(edge[1])
+        def cue(known,here):
+            if here:
+                return 4,0,CUE_SEEN
+            if not known:
+                return 4,4,CUE_NONE
+            cell=min(known,key=lambda c:(c not in visible,distance(b.position,c),c))
+            d=distance(b.position,cell)
+            return SharedHabitat.bearing(b.position,cell),1 if d<=4 else 2 if d<=12 else 3,CUE_SEEN if cell in visible else CUE_REMEMBERED
+        food_here=bool(p.carried.sum()>.0005 or self._food_at(b.position)>.0005)
+        water_here=self.nav.drinkable(b.position)
+        food=cue(b.memory.food,food_here)
+        water=cue(b.memory.water,water_here)
+        if water[2]==CUE_NONE:
+            sound=self._water_sound(p)
+            if sound!=4:
+                water=(sound,3,CUE_SMELLED)
+        b.resource_cues=food,water
+        contact=self._contact(p)
+        offer=self.people[1-p.number].body.offer if contact[0]!=4 or contact[2]!=4 else 0
+        danger=0.
+        p.threat=None
+        for v in animals:
+            if v.guild==6:
+                target=self.nav.cell(v.x,v.y)
+                if self.nav.can_see(b.position,b.heading,p.light_band,target):
+                    severity=1.-min(1.,distance(b.position,target)/30.)
+                    if severity>danger:
+                        danger=severity
+                        p.threat=target
+        p.fear=max(p.fear*.985,danger)
+        temp=float(self.model.temperature[self.model.start])
+        sheltered=self.nav.sheltered(b.position)
+        if sheltered:
+            temp=.55*temp+.45*float(self.model.mean_temp[self.model.start])+3.
+        elif sun<0:
+            temp-=3.
+        p.cold=clip((10.-temp)/22.)
+        p.state=(need_band(b.hunger),need_band(b.thirst),need_band(b.fatigue),
+                 int(food_here),int(water_here),food[0],water[0],*contact,
+                 need_band(b.intimacy_need),need_band(b.offspring_need),need_band(b.attachment_need),
+                 offer,food[1],water[1],food[2],water[2],need_band(1-b.health),walls,
+                 int(sheltered),p.light_band,int(min(4,p.carried.sum()/CARRY_KG*4+.99)),need_band(p.cold),
+                 need_band(p.fear),int((p.mood+1)*2),int(b.position in self.cache),
+                 int(bool(p.witnessed)))
+        return p.state
+
+    def _path(self,p,target):
+        start=p.body.position
+        if start==target:
+            return ()
+        if target not in p.known_cells:
+            return None
+        heap=[(distance(start,target),0,start)]
+        parent={start:None}
+        cost={start:0}
+        while heap and len(cost)<2000:
+            _,g,cell=heappop(heap)
+            if g!=cost[cell]:
+                continue
+            if cell==target:
+                result=[]
+                while parent[cell] is not None:
+                    cell,action=parent[cell]
+                    result.append(action)
+                return tuple(result[::-1])
+            for action in range(4):
+                nxt=offset(cell,action)
+                if nxt not in p.known_cells or (cell,nxt) in p.blocked:
+                    continue
+                new=g+1
+                if new<cost.get(nxt,1e9):
+                    cost[nxt]=new
+                    parent[nxt]=cell,action
+                    heappush(heap,(new+distance(nxt,target)/CELL,new,nxt))
+        return None
+
+    def _choose(self,p,state):
+        b=p.body
+        if p.sleep_ticks>0 or b.fatigue>.985:
+            if p.sleep_ticks<=0:
+                p.sleep_ticks=30
+                p.counters["involuntary_sleep"]+=1
+            p.last_mode="sleep"
+            return 6,1
+        options=[]
+        if p.threat is not None and p.bot.rng.random()<p.fear*p.bot.drives.survival:
+            direction=SharedHabitat.bearing(p.threat,b.position)
+            if direction<4 and not state[19]&(1<<direction):
+                p.goal=None
+                p.route=()
+                p.last_mode="avoid_perceived_animal"
+                return direction,MAX_STRIDE
+        if p.demonstration is not None:
+            action,seen_cell,tick=p.demonstration
+            if self.ticks-tick<=120:
+                if b.position==seen_cell and self.rng.random()<.30*p.bot.drives.curiosity:
+                    p.counters["imitation_attempts"]+=1
+                    p.last_mode="imitate_observed_action"
+                    return action,1
+            else:
+                p.demonstration=None
+        for kind,need,sites,act in (("food",b.hunger,b.memory.food,4),
+                                    ("water",b.thirst,b.memory.water,5),
+                                    ("shelter",max(.5*b.fatigue,p.cold*.8,p.thermal_load*.85),p.known_shelter,6)):
+            if kind=="food" and state[3] or kind=="water" and state[4] or kind=="shelter" and state[20]:
+                destinations=[b.position]
+            else:
+                destinations=sorted(sites,key=lambda c:(distance(b.position,c),c))[:3]
+            attempts=p.skill_trials[kind,act]
+            relief=p.skill_relief.get((kind,act),0.)
+            evidence=min(1.,relief/(.12*max(1,attempts)))
+            for target in destinations:
+                d=distance(b.position,target)
+                score=max(0.,need-.13)*(.69+.31*evidence)/(1+d/63.)
+                if not attempts:
+                    score*=.84+.16*p.bot.drives.curiosity
+                if kind=="shelter" and target==b.position:
+                    score*=max(b.fatigue,p.thermal_load)
+                if target==b.position:
+                    direct=act
+                    if act==4 and not state[3] or act==5 and not state[4]:
+                        continue
+                else:
+                    direct=SharedHabitat.bearing(b.position,target)
+                options.append((score,kind,target,direct,act))
+        if state[6]!=4 and state[17]==CUE_SMELLED:
+            options.append((max(0.,b.thirst-.08)*.55,"water_sound",None,state[6],5))
+        if p.known_peer is not None and self.ticks-p.last_peer_seen<720 and distance(b.position,p.known_peer)>3.:
+            social=(.30+.7*b.attachment_need)*p.bot.drives.attachment
+            d=distance(b.position,p.known_peer)
+            options.append((social/(1+d/65.),"peer",p.known_peer,SharedHabitat.bearing(b.position,p.known_peer),WATCH))
+        elif state[9]!=4:
+            options.append(((.25+.6*b.attachment_need)*p.bot.drives.attachment,"peer_sound",None,state[9],ORIENT))
+        elif p.shared_place is not None and b.attachment_need>.25 and distance(b.position,p.shared_place)>5. and self.ticks%20==0:
+            options.append((b.attachment_need*.55,"shared_place",p.shared_place,SharedHabitat.bearing(b.position,p.shared_place),WATCH))
+        options.sort(key=lambda v:v[0],reverse=True)
+        for score,kind,target,direct,act in options:
+            if score<.035:
+                continue
+            if p.bot.rng.random()>min(.96,score*1.8):
+                break
+            if target==b.position:
+                p.goal=None; p.route=()
+                p.last_mode="experienced_"+kind if p.skill_relief.get((kind,act),0)>0 else "probe_"+kind
+                return direct,1
+            if target is not None:
+                if p.goal!=target or not p.route:
+                    p.route=self._path(p,target) or ()
+                    p.goal=target
+                if not p.route:
+                    continue
+                action=p.route[0]
+                stride=1
+                while stride<min(MAX_STRIDE,len(p.route)) and p.route[stride]==action:
+                    stride+=1
+                p.last_mode="seek_"+kind
+                return action,stride
+            if direct<4 and not state[19]&(1<<direct):
+                p.last_mode="investigate_"+kind
+                p.goal=None; p.route=()
+                return direct,MAX_STRIDE
+        p.goal=None; p.route=()
+        p.last_mode="learned_choice"
+        if p.bot.rng.random()<max(.10,.65*p.bot.epsilon):
+            weights=p.bot.action_weights(state)
+            for a in range(4):
+                nxt=offset(b.position,a)
+                weights[a]*=(1.0+p.bot.drives.curiosity)/(1+.05*p.visits[nxt])
+                if a==b.heading:
+                    weights[a]*=1.5
+            action=p.bot.rng.choices(range(len(POP_ACTIONS)),weights=weights,k=1)[0]
+            p.last_mode="explore"
+        else:
+            action=p.bot.action(state)
+        return action,MAX_STRIDE if action<4 else 1
+
+    def _begin(self):
+        if self.time>=DAY_SECONDS:
+            self.plan=None
+            self.end=DAY_SECONDS
+            return
+        _,sun,_,_=sun_state(calendar_time(self.model.day+self.time/DAY_SECONDS),float(self.model.latitude[self.model.start]))
+        animals=self.wildlife.frame(self.time)
+        planned=[]
+        for p in self.people:
+            b=p.body
+            if not b.alive:
+                planned.append((None,0,b.position,b.position,p.state,False))
+                continue
+            state=self._sense(p,sun,animals) if p.sleep_ticks<=0 else p.state
+            if state is None:
+                state=self._sense(p,sun,animals)
+            action,stride=self._choose(p,state)
+            origin=b.position
+            dest=origin
+            count=0
+            if action<4:
+                for _ in range(stride):
+                    nxt=offset(dest,action)
+                    if not self.nav.edge(dest,action):
+                        p.blocked.add((dest,nxt)); p.blocked.add((nxt,dest))
+                        p.route=()
+                        break
+                    dest=nxt
+                    count+=1
+                if p.route and p.route[0]==action:
+                    p.route=p.route[count:] if count else ()
+            mandatory=p.sleep_ticks>0
+            planned.append((action,count,origin,dest,state,mandatory))
+            p.last_action=POP_ACTIONS[action]
+        self.plan=tuple(planned)
+        self.end=min(DAY_SECONDS,self.time+STEP)
+
+    def _take(self,cell,amount):
+        result=np.zeros(5)
+        if cell in self.cache:
+            stored=self.cache[cell]
+            for f in range(1,5):
+                take=min(amount,float(stored[f]))
+                stored[f]-=take
+                result[f]+=take
+                amount-=take
+            if stored.sum()<1e-10:
+                del self.cache[cell]
+        budget=self.wildlife.food_budget[0]
+        i=self.wildlife.home[0]
+        for j in self.nav.plants.get(cell,()):
+            f=self.wildlife.food_sites[j].food
+            taken=min(amount,float(budget[j,f]),float(self.model.food[f,i]))
+            if taken>0:
+                budget[j,f]-=taken
+                self.model.food[f,i]-=taken
+                self.wildlife.food_reference[0][f]-=taken
+                self.ledger["plant_kg_removed"]+=taken
+                result[f]+=taken
+                amount-=taken
+        return result
+
+    def _eat(self,p):
+        amount=min(.12,p.body.hunger*FOOD_KG)
+        if amount<.002:
+            return 0.
+        total=0.
+        for f in range(1,5):
+            n=min(amount,float(p.carried[f]))
+            p.carried[f]-=n; amount-=n; total+=n
+        if amount>0:
+            total+=float(self._take(p.body.position,amount).sum())
+        if total>0:
+            p.body.hunger=max(0.,p.body.hunger-total/FOOD_KG)
+            self.ledger["food_kg_eaten"]+=total
+            p.counters["food_kg_eaten"]+=total
+            p.counters["food_eaten"]+=1
+            self.event("ate",p.name,list(p.body.position))
+        return total
+
+    def _drink(self,p):
+        if not self.nav.drinkable(p.body.position) or p.body.thirst<.01:
+            return 0.
+        i=self.wildlife.home[5]
+        amount=min(.42,p.body.thirst*WATER_L,self.wildlife.water_budget,float(self.model.surface_water[i]))
+        if amount<=0:
+            return 0.
+        self.wildlife.water_budget-=amount
+        self.model.surface_water[i]-=amount
+        self.model.puddles[i]=max(0.,self.model.puddles[i]-amount)
+        p.body.thirst=max(0.,p.body.thirst-amount/WATER_L)
+        self.ledger["water_l_drunk"]+=amount
+        p.counters["water_l_drunk"]+=amount
+        p.counters["water_drunk"]+=1
+        self.event("drank",p.name,list(p.body.position))
+        return amount
+
+    def _death(self,p,cause):
+        p.body.health=0.
+        p.body.signaling=False
+        p.body.offer=0
+        p.death=cause
+        p.sleep_ticks=0
+        self.event("death",p.name,cause)
+
+    def _complete(self):
+        elapsed=self.end-self.time
+        if self.plan is None:
+            return
+        before_contacts=[self._contact(p) for p in self.people]
+        prior_offers=[b.offer for b in self.bodies]
+        actions=[v[0] for v in self.plan]
+        outcomes=[]
+        for p,(action,count,origin,dest,state,mandatory) in zip(self.people,self.plan):
+            b=p.body
+            if action is None or not b.alive:
+                outcomes.append(None)
+                continue
+            before=(b.hunger,b.thirst,b.fatigue)
+            old_health=b.health
+            old_load=p.thermal_load
+            old_attachment=b.attachment_need
+            old_deficit=b.deficit()
+            b.signaling=False
+            b.offer=0
+            p.age_days+=elapsed/DAY_SECONDS
+            b.ticks+=1
+            p.counters["action_"+POP_ACTIONS[action]]+=1
+            b.hunger=clip(b.hunger+elapsed/DAY_SECONDS*(1+.35*p.cold)+count*.00020)
+            b.thirst=clip(b.thirst+elapsed/DAY_SECONDS*(1+.12*count))
+            b.fatigue=clip(b.fatigue+elapsed/(18*3600.)+count*.00024)
+            for name,strength,rate in (("intimacy_need",b.drives.sexual_drive,.001),("offspring_need",b.drives.desire_for_children,.0005),("attachment_need",b.drives.attachment,.0008)):
+                setattr(b,name,min(strength,getattr(b,name)+rate*strength*elapsed/300.))
+            amount=0.
+            kind="local"
+            novelty=0.
+            if action<4:
+                b.heading=action
+                b.position=dest
+                p.visits[dest]+=1
+                novelty=.008/(1+p.visits[dest]) if count else 0.
+                p.counters["distance_m"]+=count*CELL
+                if not count:
+                    p.counters["blocked_moves"]+=1
+                p.rest_ticks=0
+            elif action==4:
+                kind="food"
+                p.counters["eat_attempts"]+=1
+                amount=self._eat(p)
+            elif action==5:
+                kind="water"
+                p.counters["drink_attempts"]+=1
+                amount=self._drink(p)
+            elif action==6:
+                kind="shelter" if self.nav.sheltered(b.position) else "rest"
+                p.rest_ticks+=1
+                if b.fatigue>.47 and p.rest_ticks>=2 and p.sleep_ticks==0:
+                    p.sleep_ticks=30
+                    p.counters["sleep_started"]+=1
+                if p.sleep_ticks:
+                    b.fatigue=clip(b.fatigue-elapsed/(8*3600.)-elapsed/(18*3600.))
+                    p.sleep_ticks-=1
+                    if b.fatigue>.20 and p.sleep_ticks==0:
+                        p.sleep_ticks=30
+                    if b.fatigue<=.20:
+                        p.sleep_ticks=0
+                    p.counters["sleep_seconds"]+=elapsed
+                else:
+                    b.fatigue=clip(b.fatigue-elapsed/(26*3600.)-elapsed/(18*3600.))
+                    p.counters["rest_seconds"]+=elapsed
+            elif action==TURN_LEFT:
+                b.heading=(b.heading-1)%4
+            elif action==TURN_RIGHT:
+                b.heading=(b.heading+1)%4
+            elif action in (ORIENT,WATCH):
+                direction=before_contacts[p.number][0]
+                if direction==4:
+                    direction=before_contacts[p.number][2]
+                if direction!=4:
+                    b.heading=direction
+                    p.counters["peer_attention"]+=1
+            elif action in (SIGNAL,BOND,OFFSPRING):
+                b.signaling=True
+                b.offer=1 if action==BOND else 2 if action==OFFSPRING else 0
+            elif action==GATHER:
+                taken=self._take(b.position,max(0.,min(.18,CARRY_KG-float(p.carried.sum()))))
+                p.carried+=taken
+                amount=float(taken.sum())
+                if amount:
+                    p.counters["gathered_kg"]+=amount
+                    novelty=.012/(1+p.counters["gather_success"])
+                    p.counters["gather_success"]+=1
+                    self.event("gather",p.name,amount)
+            elif action==DROP:
+                amount=float(p.carried.sum())
+                if amount:
+                    self.cache.setdefault(b.position,np.zeros(5))[:] += p.carried
+                    p.carried[:]=0.
+                    p.counters["stored_kg"]+=amount
+                    novelty=.009/(1+p.counters["drop_success"])
+                    p.counters["drop_success"]+=1
+                    self.event("drop",p.name,amount)
+            if p.last_mode=="imitate_observed_action" and amount>0:
+                p.counters["imitation_successes"]+=1
+            if action!=6:
+                p.rest_ticks=0
+            sheltered=self.nav.sheltered(b.position)
+            heat_balance=p.cold*(.95 if p.sleep_ticks else .45)-(.15 if count else 0.)-(.18 if sheltered else 0.)
+            p.thermal_load=clip(p.thermal_load+elapsed/3600.*heat_balance*.35)
+            if before_contacts[p.number][0]!=4 and before_contacts[p.number][1]==0:
+                b.attachment_need=max(0.,b.attachment_need-elapsed/10800.*b.drives.attachment)
+            damage={"hunger":elapsed/DAY_SECONDS*.16*max(0.,(b.hunger-.83)/.17),
+                    "thirst":elapsed/DAY_SECONDS*.68*max(0.,(b.thirst-.82)/.18),
+                    "fatigue":elapsed/DAY_SECONDS*.08*max(0.,(b.fatigue-.94)/.06),
+                    "cold":elapsed/DAY_SECONDS*(.12*p.cold*p.cold+.40*p.thermal_load*p.thermal_load)}
+            b.cumulative_damage.update(damage)
+            recovery=elapsed/DAY_SECONDS*(.05 if p.sleep_ticks else .02)*(1-p.thermal_load) if max(b.hunger,b.thirst,b.fatigue)<.65 else 0.
+            b.health=clip(b.health-sum(damage.values())+recovery)
+            relief=max(0.,before[0]-b.hunger,before[1]-b.thirst,before[2]-b.fatigue)
+            p.mood=float(np.clip(p.mood*.998+relief*.7-max(0.,old_health-b.health)*3-(.004 if action in (4,5) and amount==0 else 0.),-1.,1.))
+            if action in (4,5,6):
+                p.skill_trials[kind,action]+=1
+                p.skill_relief[kind,action]=p.skill_relief.get((kind,action),0.)+relief
+            if self.nav.sheltered(b.position):
+                p.counters["sheltered_seconds"]+=elapsed
+            if b.health<=0:
+                self._death(p,max(damage,key=damage.get))
+            elif p.age_days>=MAX_AGE_DAYS:
+                self._death(p,"natural_age_limit")
+            outcomes.append((old_deficit-b.deficit()+2*(b.health-old_health)+.25*(old_load-p.thermal_load)+.16*(old_attachment-b.attachment_need),novelty,amount,mandatory))
+        self.ticks+=1
+        reward=(SharedHabitat.resolve_offers(self,actions,prior_offers,before_contacts)
+                if not any(p.sleep_ticks or plan[-1] for p,plan in zip(self.people,self.plan)) else (0.,0.))
+        self.time=self.end
+        _,sun,_,_=sun_state(calendar_time(self.model.day+self.time/DAY_SECONDS),float(self.model.latitude[self.model.start]))
+        animals=self.wildlife.frame(self.time)
+        for p,plan,outcome in zip(self.people,self.plan,outcomes):
+            action,count,origin,dest,state,mandatory=plan
+            if outcome is None:
+                continue
+            b=p.body
+            peer=self.people[1-p.number]
+            other_outcome=outcomes[1-p.number]
+            other_action=actions[1-p.number]
+            if b.alive and not p.sleep_ticks and before_contacts[p.number][0]!=4 and other_outcome and other_outcome[2]>0 and other_action in (4,5,GATHER):
+                p.witnessed[POP_ACTIONS[other_action]]+=1
+                p.demonstration=(other_action,peer.body.position,self.ticks)
+                p.counters["observed_successes"]+=1
+                self.event("witnessed",p.name,POP_ACTIONS[other_action])
+            after=self._sense(p,sun,animals) if b.alive and not p.sleep_ticks else state
+            if not mandatory:
+                p.bot.learn(state,action,outcome[0],after,not b.alive or bool(p.sleep_ticks),
+                            reproduction_reward=reward[p.number],sensory_bonus=outcome[1])
+            else:
+                p.bot.traces.clear()
+        if self.people[0].body.alive and self.people[1].body.alive:
+            d=distance(self.bodies[0].position,self.bodies[1].position)
+            self.ledger["both_alive_seconds"]+=elapsed
+            if d<5.:
+                self.ledger["near_peer_seconds"]+=elapsed
+
+    def advance(self,seconds):
+        target=float(np.clip(seconds,0.,DAY_SECONDS))
+        while self.end<=target and self.time<DAY_SECONDS and not self.all_dead:
+            self.wildlife.human_positions=tuple((f.x,f.y) for f in self.frame(self.time) if f.alive)
+            self.wildlife.advance(self.end)
+            self._complete()
+            if self.time>=DAY_SECONDS:
+                self.plan=None
+                break
+            self._begin()
+        if self.all_dead:
+            target=self.time
+        self.frame_time=target
+        self.wildlife.human_positions=tuple((f.x,f.y) for f in self.frame(target) if f.alive)
+        self.wildlife.advance(target)
+        return self.frame(target)
+
+    def new_day(self):
+        spoiled=0.
+        for cell,stock in list(self.cache.items()):
+            loss=stock*np.r_[0.,FOOD_DECAY[1:5]]
+            stock-=loss
+            spoiled+=float(loss.sum())
+            if stock.sum()<1e-9:
+                del self.cache[cell]
+        for p in self.people:
+            loss=p.carried*np.r_[0.,FOOD_DECAY[1:5]]
+            p.carried-=loss
+            spoiled+=float(loss.sum())
+        self.ledger["food_kg_spoiled"]+=spoiled
+        self.model.food[8,self.wildlife.home[0]]+=spoiled
+        self.wildlife.food_reference[0][8]+=spoiled
+        self.time=0.
+        self.frame_time=0.
+        self.end=0.
+        self.plan=None
+        self._begin()
+        self.history.append(self.summary())
+
+    def frame(self,seconds=None):
+        seconds=self.frame_time if seconds is None else seconds
+        result=[]
+        for idx,p in enumerate(self.people):
+            b=p.body
+            x,y=self.nav.xy(b.position)
+            heading=b.heading
+            moving=False
+            if self.plan is not None and b.alive:
+                action,count,origin,dest,state,mandatory=self.plan[idx]
+                if action is not None and action<4 and count:
+                    length=count*CELL
+                    f=float(np.clip((seconds-self.time)*WALK_SPEED/length,0.,1.))
+                    a=self.nav.xy(origin); z=self.nav.xy(dest)
+                    x,y=a[0]+(z[0]-a[0])*f,a[1]+(z[1]-a[1])*f
+                    heading=action
+                    moving=f<1.
+            result.append(HumanFrame(p.name,x,y,-90.*heading,p.last_action,moving,b.alive,b.health,b.hunger,b.thirst,b.fatigue,
+                                     p.sleep_ticks>0,p.mood,p.fear,p.thermal_load,self.nav.sheltered(b.position),float(p.carried.sum()),
+                                     p.bot.decisions,p.last_mode,len(p.known_cells),p.age_days))
+        return tuple(result)
+
+    def summary(self):
+        return {"day":self.model.day,"local_second":self.frame_time,
+                "people":[{"name":p.name,"alive":p.body.alive,"health":p.body.health,"hunger":p.body.hunger,
+                           "thirst":p.body.thirst,"fatigue":p.body.fatigue,"x_m":self.nav.xy(p.body.position)[0],
+                           "y_m":self.nav.xy(p.body.position)[1],"decisions":p.bot.decisions,
+                           "food_kg_eaten":p.counters["food_kg_eaten"],"water_l_drunk":p.counters["water_l_drunk"],
+                           "distance_m":p.counters["distance_m"]} for p in self.people],
+                "cached_food_kg":sum(float(v.sum()) for v in self.cache.values())}
+
+    def report(self):
+        result=self.summary() | {"version":VERSION,"seed":self.model.seed,"world_fingerprint":self.model.world["meta"]["fingerprint"],
+                                "step_seconds":STEP,"grid_m":CELL,"ledger":dict(self.ledger),"history":self.history,
+                                "mutual_bond_offers":self.bond_agreements,"mutual_offspring_offers":self.offspring_agreements,
+                                "events":list(self.events)}
+        result["food_caches"]=[{"x_m":self.nav.xy(cell)[0],"y_m":self.nav.xy(cell)[1],
+                                "kg_by_food":{str(f):float(stock[f]) for f in range(1,5)}} for cell,stock in sorted(self.cache.items())]
+        result["food_balance_error_kg"]=float(self.ledger["plant_kg_removed"]-self.ledger["food_kg_eaten"]-
+                                              self.ledger["food_kg_spoiled"]-result["cached_food_kg"]-
+                                              sum(float(p.carried.sum()) for p in self.people))
+        result["individuals"]=[{"name":p.name,"seed":p.bot.seed,"drives":vars(p.bot.drives),"age_days":p.age_days,
+                                "death":p.death,"learned_features":len(p.bot.weights),"known_cells":len(p.known_cells),
+                                "remembered_food_cells":len(p.body.memory.food),"remembered_water_cells":len(p.body.memory.water),
+                                "mood_signal":p.mood,"fear_signal":p.fear,"cold_stress":p.thermal_load,"counters":dict(p.counters),
+                                "observed_peer_successes":dict(p.witnessed),"damage":dict(p.body.cumulative_damage),
+                                "carried_food_kg":float(p.carried.sum()),"skills":[{"cue":k[0],"action":POP_ACTIONS[k[1]],"trials":n,
+                                                                              "relief":p.skill_relief[k]} for k,n in sorted(p.skill_trials.items())]}
+                               for p in self.people]
+        return result
+
+    def save(self,directory,elapsed_seconds=None):
+        directory=Path(directory)
+        directory.mkdir(parents=True,exist_ok=True)
+        path=directory/"population_report.json"
+        report=self.report()
+        if elapsed_seconds is not None:
+            report["elapsed_wall_seconds"]=round(elapsed_seconds,3)
+        path.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
+        for p in self.people:
+            snapshot=p.bot.snapshot() | {"spatial_memory":p.body.memory.snapshot(),"known_cells":[list(c) for c in sorted(p.known_cells)],
+                                         "known_shelter":[list(c) for c in sorted(p.known_shelter)],"observed_peer_successes":dict(p.witnessed)}
+            (directory/(p.name.lower()+"-world-model.json")).write_text(json.dumps(snapshot,allow_nan=False),encoding="utf-8")
+        return path
+
+
+def population_directory(output):
+    return Path(output)/"population"/new_run_directory(output).name
+
+
+def run_headless(world,output,days,seed=None):
+    model=Ecosystem(world,seed)
+    population=Population(model)
+    directory=population_directory(output)
+    start=time.perf_counter()
+    print(f"Genesis Population {VERSION} | seed {model.seed} | Adam and Eva in shared habitat",flush=True)
+    try:
+        for _ in range(days):
+            population.advance(DAY_SECONDS)
+            if population.all_dead:
+                print(json.dumps(population.summary(),ensure_ascii=False),flush=True)
+                break
+            model.step()
+            population.new_day()
+            print(json.dumps(population.summary(),ensure_ascii=False),flush=True)
+            if population.all_dead:
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        model.save(directory,time.perf_counter()-start)
+        path=population.save(directory,time.perf_counter()-start)
+        print("Final observation:",path,flush=True)
+    return path

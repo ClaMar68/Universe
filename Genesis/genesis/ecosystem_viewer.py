@@ -154,8 +154,10 @@ def heatmap(snapshot,layer,selected):
 
 
 class EcosystemViewer(ContinentViewer):
+    worker_type=EcosystemWorker
+
     def __init__(self,world,output,days,seed):
-        self.worker=EcosystemWorker(world,output,days,seed)
+        self.worker=self.worker_type(world,output,days,seed)
         self.layer=0
         self.last_ecology=-100.
         self.last_map_key=None
@@ -235,7 +237,7 @@ class EcosystemViewer(ContinentViewer):
             self.local_scene.hide()
 
         props=WindowProperties()
-        props.setTitle("Genesis | Ecosystem "+VERSION+" - Continent without humans")
+        props.setTitle("Genesis | Ecosystem "+VERSION+(" - Shared living habitat" if hasattr(self.worker,"population") else " - Continent without humans"))
         if hasattr(self.win,"requestProperties"):
             self.win.requestProperties(props)
         self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | Wheel +/- | G habitat | C cave | R river | T wildlife | P food | HOME continent\nSPACE pause | F time acceleration | N next day | 1-8 map layer | H HUD | ESC save and exit")
@@ -270,7 +272,7 @@ class EcosystemViewer(ContinentViewer):
         if self.region is not None:
             self.start()
         self.worker.start()
-        print(f"Genesis Ecosystem {VERSION} | {self.worker.model.n:,} habitat cells | no humans | seed {self.worker.model.seed}",flush=True)
+        print(f"Genesis Ecosystem {VERSION} | {self.worker.model.n:,} habitat cells | {'two inhabitants' if hasattr(self.worker,'population') else 'no humans'} | seed {self.worker.model.seed}",flush=True)
 
     def movement_speed(self,altitude):
         boost=5. if "shift" in self.keys else .20 if "control" in self.keys else 1.
@@ -429,7 +431,7 @@ class EcosystemViewer(ContinentViewer):
         anchor=self.region.origin_km[0] if self.region else 0.
         lon_offset=(float(x)-anchor)/(111.2*max(.15,cos(radians(lat))))/15
         date=calendar_time(day+fraction,lon_offset)
-        preview=SPEEDS[self.worker.speed_index]>=DAY_SECONDS and not self.worker.paused and not self.worker.done
+        preview=SPEEDS[self.worker.speed_index]>=DAY_SECONDS and not self.worker.paused and not self.worker.done and not hasattr(self.worker,'population')
         display_date=date.replace(hour=12,minute=0,second=0,microsecond=0) if preview else date
         vector,elevation,azimuth,hours=sun_state(display_date,lat)
         color,sky=light_colors(elevation)

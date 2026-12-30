@@ -111,6 +111,7 @@ class LocalWildlife:
                     weights=.08+1.1*np.exp(-np.maximum(0.,bank-half)/40.)+6.5*food_density
                 self.habitat_weights[g]=weights/weights.sum()
         self.agents=[]
+        self.human_positions=()
         for g in VISUAL_GUILDS:
             i=self.home[g]
             expected=float(model.animals[g,:,i].sum())*self.share[g]*RIPARIAN[g]
@@ -212,7 +213,16 @@ class LocalWildlife:
             danger=np.where((g==6)&(d[j]<sense)&(k in (2,3,4,0)),d[j],np.inf)
             hunt=(np.isin(g,(0,2,3)) if k==6 else (g==0) if k==3 else np.zeros(n,bool))
             prey=np.where(hunt&(d[j]<sense)&(d[j]>0),d[j],np.inf)
-            if np.isfinite(danger).any():
+            humans=np.asarray(self.human_positions,dtype=float).reshape(-1,2)
+            human_dist=np.linalg.norm(humans-p[j],axis=1) if len(humans) and k in (2,3,4) else np.empty(0)
+            if len(human_dist) and human_dist.min()<(6. if k==2 else 9.):
+                threat=humans[human_dist.argmin()]
+                away=p[j]-threat
+                goals[j]=p[j]+away/max(1.,np.linalg.norm(away))*35.
+                v["fear"]=1.
+                v["danger"]=threat.copy()
+                action="flee"
+            elif np.isfinite(danger).any():
                 target=p[j]-p[np.argmin(danger)]
                 goals[j]=p[j]+target/max(1.,np.linalg.norm(target))*60
                 v["fear"]=1.

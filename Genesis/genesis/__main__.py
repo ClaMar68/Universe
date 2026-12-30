@@ -13,6 +13,7 @@ def main():
     mode.add_argument("--world", action="store_true", help="Generate the continent and open the local observer map")
     mode.add_argument("--view", action="store_true", help="Open the saved continent in the native 3D observer")
     mode.add_argument("--inhabitant", action="store_true", help="Walk as a manually controlled inhabitant in the saved continent")
+    mode.add_argument("--population", action="store_true", help="Run Adam and Eva in the shared living continent")
     mode.add_argument("--ecosystem", action="store_true", help="Simulate the continent ecosystem without humans")
     mode.add_argument("--life-test", action="store_true", help="Benchmark two independent learning agents in 3D (--no-open for headless)")
     parser.add_argument("--world-config", default=str(Path(__file__).resolve().parents[1]/"config"/"continent.json"))
@@ -26,12 +27,12 @@ def main():
     args = parser.parse_args()
     if args.reference and not args.life_test:
         parser.error("--reference requires --life-test")
-    if args.seed is not None and not (args.life_test or args.ecosystem):
-        parser.error("--seed requires --life-test or --ecosystem")
-    if args.days is not None and not args.ecosystem:
-        parser.error("--days requires --ecosystem")
+    if args.seed is not None and not (args.life_test or args.ecosystem or args.population):
+        parser.error("--seed requires --life-test, --ecosystem or --population")
+    if args.days is not None and not (args.ecosystem or args.population):
+        parser.error("--days requires --ecosystem or --population")
     days=730 if args.days is None else args.days
-    if args.ecosystem and not 1<=days<=36500:
+    if (args.ecosystem or args.population) and not 1<=days<=36500:
         parser.error("--days must be between 1 and 36500")
     if args.prophet and (not args.life_test or args.no_open):
         parser.error("--prophet requires the graphical --life-test")
@@ -51,7 +52,7 @@ def main():
                     parser.error(f"3D benchmark requires Panda3D and NumPy: {error}")
                 run_graphical_benchmark(args.output, before, gravity=gravity, seeds=seeds, prophet=args.prophet)
             return
-        if args.view or args.inhabitant or args.ecosystem:
+        if args.view or args.inhabitant or args.ecosystem or args.population:
             saved=Path(args.output)/"continent.json"
             if saved.exists():
                 world=load_saved_world(saved)
@@ -60,7 +61,17 @@ def main():
                 profile=PhysicsProfile.load(args.profile)
                 world=generate_world(WorldSettings.load(args.world_config),profile)
                 save_world(world,args.output)
-            if args.ecosystem:
+            if args.population:
+                if args.no_open:
+                    from .population import run_headless
+                    run_headless(world,args.output,days,args.seed)
+                    return
+                try:
+                    from .population_viewer import PopulationViewer
+                except ImportError as error:
+                    parser.error(f"Population viewer requires Panda3D and NumPy: {error}")
+                observer=PopulationViewer(world,args.output,days,args.seed)
+            elif args.ecosystem:
                 if args.no_open:
                     from .ecosystem import run_headless
                     run_headless(world,args.output,days,args.seed)

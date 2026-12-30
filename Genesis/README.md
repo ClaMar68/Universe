@@ -2,6 +2,8 @@
 
 Eigenständiges Forschungsprojekt zur Entstehung und Entwicklung einer künstlichen Population in einer simulierten Umgebung.
 
+**Erster gemeinsamer Weltversuch:** [Genesis Population 1.0 – Adam und Eva im lebenden Ökosystem](POPULATION.md). Der bisherige Laborversuch und das Ökosystem ohne Menschen bleiben separat verfügbar.
+
 ## Ziele
 
 - Individuelles Lernen ohne vortrainiertes menschliches Fachwissen
