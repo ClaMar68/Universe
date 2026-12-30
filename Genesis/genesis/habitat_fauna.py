@@ -3,8 +3,7 @@ import numpy as np
 from .inhabitant_viewer import SceneryBatch
 
 
-VISUAL_GUILDS=(0,2,3,4,5,6)
-LIMITS={0:24,2:24,3:24,4:12,5:32,6:8}
+from .wildlife import VISUAL_GUILDS, LIMITS
 
 
 def local_counts(region,snapshot,model):
@@ -46,8 +45,6 @@ def animal_geometry(guild):
         for side in (-1,1):
             ell((side*.04,.167,.335),(.026,.038,.113),fur)
             ell((side*.043,.19,.337),(.013,.012,.075),(.51,.32,.28))
-            ell((side*.082,-.09,.076),(.056,.116,.061),fur)
-            ell((side*.057,.126,.041),(.025,.079,.032),light)
             ell((side*.07,.203,.239),(.012,.012,.012),(.045,.037,.026))
         ell((0,-.213,.153),(.063,.058,.063),(.58,.52,.42))
     elif guild==3:
@@ -56,7 +53,6 @@ def animal_geometry(guild):
         ell((0,.113,.255),(.051,.054,.06),(.47,.43,.33))
         limb((0,.151,.249),(0,.207,.235),.023,.001,(.55,.39,.18))
         for side in (-1,1):
-            ell((side*.063,-.012,.179),(.031,.122,.066),wings)
             ell((side*.042,.145,.269),(.009,.009,.009),(.02,.02,.02))
             limb((side*.032,.017,.127),(side*.037,.023,.018),.009,.006,(.52,.40,.22))
         limb((0,-.09,.19),(0,-.237,.22),.045,.009,wings)
@@ -67,10 +63,6 @@ def animal_geometry(guild):
         ell((0,.67,1.31),(.133,.235,.127),fur)
         ell((0,.835,1.26),(.106,.13,.099),(.53,.43,.31))
         for side in (-1,1):
-            for y in (-.37,.37):
-                limb((side*.15,y,.81),(side*.16,y+.045,.33),.069,.043,leg)
-                limb((side*.16,y+.045,.33),(side*.16,y+.015,.035),.044,.03,leg)
-                ell((side*.16,y+.015,.028),(.046,.070,.032),(.18,.15,.13))
             ell((side*.15,.61,1.43),(.057,.12,.08),fur)
             ell((side*.117,.74,1.34),(.018,.021,.018),(.04,.04,.03))
         ell((0,-.65,.91),(.065,.13,.07),(.56,.46,.34))
@@ -82,92 +74,119 @@ def animal_geometry(guild):
         for side in (-1,1):
             ell((side*.067,.28,.552),(.044,.045,.099),fur)
             ell((side*.082,.353,.449),(.013,.015,.013),(.03,.03,.02))
-            for y in (-.19,.20):
-                limb((side*.08,y,.32),(side*.09,y,.026),.043,.022,dark)
         limb((0,-.28,.36),(0,-.61,.28),.10,.049,fur)
         ell((0,-.67,.275),(.049,.10,.045),(.66,.62,.53))
     elif guild==5:
         ell((0,0,0),(.055,.175,.064),(.33,.42,.29))
         ell((0,.133,0),(.047,.06,.044),(.36,.44,.33))
-        limb((0,-.14,0),(0,-.25,0),.026,.010,(.34,.40,.32))
-        for j in (-1,1):
-            k=b.vertex((0,-.20,0),(.34,.38,.28))
-            b.vertex((0,-.31,j*.077),(.36,.42,.34))
-            b.vertex((0,-.27,0),(.36,.42,.34))
-            b.faces.append((k,k+1,k+2))
         for side in (-1,1):
             ell((side*.044,.16,.012),(.007,.009,.009),(.04,.04,.03))
     else:
         ell((0,0,.011),(.005,.012,.006),(.21,.17,.08))
         ell((0,.012,.012),(.004,.006,.004),(.32,.23,.09))
-        for side in (-1,1):
-            ell((side*.010,-.002,.016),(.011,.013,.0015),(.58,.49,.32))
     return b.node("local wildlife "+str(guild))
+
+
+def articulated_parts(guild):
+    rng=np.random.default_rng(433+guild)
+    parts=[]
+    if guild in (2,4,6):
+        for side in (-1,1):
+            for fore in (-1,1):
+                b=SceneryBatch()
+                if guild==2:
+                    pivot=(side*.075,-.09 if fore<0 else .115,.12)
+                    b.ellipsoid((0,0,-.045),(.052 if fore<0 else .023,.10 if fore<0 else .067,.060 if fore<0 else .035),(.46,.37,.25),rng,10,6,.03)
+                elif guild==4:
+                    pivot=(side*.15,fore*.37,.81)
+                    b.tube((0,0,0),(side*.01,.045,-.48),.069,.043,(.35,.24,.16),8)
+                    b.tube((side*.01,.045,-.48),(side*.01,.015,-.775),.044,.03,(.35,.24,.16),8)
+                    b.ellipsoid((side*.01,.015,-.782),(.046,.070,.032),(.18,.15,.13),rng,10,6,.03)
+                else:
+                    pivot=(side*.08,-.19 if fore<0 else .20,.32)
+                    b.tube((0,0,0),(side*.01,0,-.294),.043,.022,(.22,.16,.13),8)
+                parts.append((pivot,b.node("leg"),"P",side*fore,18. if guild==4 else 23.))
+    elif guild==3:
+        for side in (-1,1):
+            b=SceneryBatch()
+            b.ellipsoid((side*.080,-.025,0),(.092,.123,.020),(.29,.30,.24),rng,12,7,.035)
+            parts.append(((side*.052,.006,.192),b.node("wing"),"R",side,58.))
+    elif guild==5:
+        b=SceneryBatch()
+        b.tube((0,0,0),(0,-.11,0),.026,.010,(.34,.40,.32),8)
+        for side in (-1,1):
+            k=b.vertex((0,-.04,0),(.34,.38,.28))
+            b.vertex((0,-.17,side*.077),(.36,.42,.34))
+            b.vertex((0,-.13,0),(.36,.42,.34))
+            b.faces.append((k,k+1,k+2))
+        parts.append(((0,-.14,0),b.node("tail"),"H",1,22.))
+    else:
+        for side in (-1,1):
+            b=SceneryBatch()
+            b.ellipsoid((side*.007,-.002,0),(.011,.013,.0015),(.58,.49,.32),rng,10,5,.02)
+            parts.append(((side*.004,0,.016),b.node("wing"),"R",side,64.))
+    return parts
 
 
 class HabitatFauna:
     def __init__(self,parent,region,model):
         self.region=region
-        self.model=model
-        self.root=parent.attachNewNode("population-linked wildlife samples")
+        self.root=parent.attachNewNode("individual wildlife")
         self.prototypes={g:animal_geometry(g) for g in VISUAL_GUILDS}
         self.animals={}
-        rng=np.random.default_rng(region.seed+34129)
-        self.thresholds={g:float(rng.random()) for g in VISUAL_GUILDS}
-        for g in VISUAL_GUILDS:
-            entries=[]
-            for j in range(LIMITS[g]):
-                if g==5:
-                    s=float(rng.uniform(-170,170))
-                    n=float(region.river_center(s)+rng.uniform(-.35,.35)*region.site.river_width_m)
-                    x,y=map(float,region.xy(s,n))
-                else:
-                    for _ in range(100):
-                        x,y=map(float,rng.uniform(-.91*region.radius,.91*region.radius,2))
-                        if region.can_stand(x,y) and region.surface_mask(x,y):
-                            break
-                    else:
-                        continue
-                node=self.root.attachNewNode("animal")
-                node.attachNewNode(self.prototypes[g].makeCopy()).setTwoSided(True)
-                node.hide()
-                entries.append((node,x,y,float(rng.uniform(0,2*pi))))
-            self.animals[g]=entries
+        self.parts={}
+        self.part_templates={g:articulated_parts(g) for g in VISUAL_GUILDS}
         self.visible={}
-        self.expected=np.zeros(7)
-        self.last_day=None
+        self.frames={}
         self.motion=0.
 
-    def update(self,snapshot,dt,daylight):
-        day=snapshot["summary"]["day"]
-        if day!=self.last_day:
-            self.last_day=day
-            self.expected=local_counts(self.region,snapshot,self.model)
-            for g,entries in self.animals.items():
-                target=visual_count(self.expected[g],self.thresholds[g],len(entries))
-                self.visible[g]=target
-                for j,(node,*_) in enumerate(entries):
-                    node.show() if j<target else node.hide()
+    def update(self,frames,dt,daylight):
         self.motion+=max(0.,min(.1,dt))
-        for g,entries in self.animals.items():
-            for node,x,y,phase in entries[:self.visible.get(g,0)]:
-                speed=(.70 if g in (2,3,6) else .26 if g==4 else .55)
-                phase+=self.motion*speed*(.25+.75*daylight)
-                ax=x+(1.4 if g!=5 else 3.)*cos(phase)
-                ay=y+(1.4 if g!=5 else 3.)*sin(phase)
-                if g==5:
-                    s,n=self.region.coordinates_sn(ax,ay)
-                    n=float(np.clip(n,self.region.river_center(s)-self.region.site.river_width_m*.42,self.region.river_center(s)+self.region.site.river_width_m*.42))
-                    ax,ay=map(float,self.region.xy(s,n))
-                    z=float(self.region.water_level(s))-.19
+        current={v.identity for v in frames}
+        for identity in set(self.animals)-current:
+            self.animals.pop(identity).removeNode()
+            self.parts.pop(identity,None)
+        self.visible={g:0 for g in VISUAL_GUILDS}
+        self.frames={v.identity:v for v in frames}
+        for v in frames:
+            g=v.guild
+            if v.identity not in self.animals:
+                node=self.root.attachNewNode("animal %d"%v.identity)
+                node.attachNewNode(self.prototypes[g].makeCopy()).setTwoSided(True)
+                self.animals[v.identity]=node
+                pieces=[]
+                for pivot,mesh,axis,phase,amplitude in self.part_templates[g]:
+                    part=node.attachNewNode("joint")
+                    part.setPos(*pivot)
+                    part.attachNewNode(mesh.makeCopy()).setTwoSided(True)
+                    pieces.append((part,axis,phase,amplitude))
+                self.parts[v.identity]=pieces
+            node=self.animals[v.identity]
+            if g==5:
+                s,_=self.region.coordinates_sn(v.x,v.y)
+                z=float(self.region.water_level(s))-.19
+            else:
+                z=float(self.region.ground(v.x,v.y))
+                if g==0:
+                    z+=.45+.12*sin(self.motion*8+v.identity)
+                elif g==3 and v.moving:
+                    z+=.6+.12*sin(self.motion*5+v.identity)
+            if v.moving and g in (2,4,6):
+                z+=.022*abs(sin(self.motion*8+v.identity))
+            node.setPos(v.x,v.y,z)
+            node.setH(v.heading)
+            node.setR(3*sin(self.motion*7+v.identity) if g==5 and v.moving else 0)
+            for part,axis,phase,amplitude in self.parts[v.identity]:
+                frequency=30. if g==0 else 15. if g==3 else 10. if g==5 else 7.
+                angle=amplitude*phase*sin(self.motion*frequency+v.identity) if v.moving else (65.*phase if g==3 else 0.)
+                if axis=="P":
+                    part.setP(angle)
+                elif axis=="R":
+                    part.setR(angle)
                 else:
-                    if not self.region.can_stand(ax,ay) or not self.region.surface_mask(ax,ay):
-                        ax,ay=x,y
-                    z=float(self.region.ground(ax,ay))
-                    if g==0:
-                        z+=.55+.25*sin(phase*3)
-                node.setPos(ax,ay,z)
-                node.setH(degrees(atan2(sin(phase),-cos(phase))))
+                    part.setH(angle)
+
+            self.visible[g]+=1
 
     def visible_land(self):
-        return [node for g in (2,3,4,6) for node,*_ in self.animals[g][:self.visible.get(g,0)]]
+        return [self.animals[i] for i,v in self.frames.items() if v.guild in (2,3,4,6)]

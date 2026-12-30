@@ -1,0 +1,412 @@
+from dataclasses import dataclass
+import numpy as np
+from .habitat import HabitatRegion
+from .solar import calendar_time, sun_state, DAY_SECONDS
+
+VISUAL_GUILDS = (0, 2, 3, 4, 5, 6)
+LIMITS = {0:24, 2:24, 3:24, 4:12, 5:32, 6:8}
+TICK = 900.
+SENSE = np.array([14, 0, 40, 65, 75, 22, 75.])
+SPEED = np.array([.25, 0, .8, 2.8, 1.15, .55, 1.7])
+DIETS = {0:(0,1,2,8), 2:(0,2,3,4), 3:(0,1,2,3), 4:(0,1,2,4), 5:(6,9), 6:()}
+GESTATION = {0:12, 2:30, 3:21, 4:180, 5:25, 6:63}
+ACTIONS = ("rest", "explore", "forage", "drink", "flee", "hunt")
+
+
+@dataclass(frozen=True)
+class WildlifeFrame:
+    identity: int
+    guild: int
+    x: float
+    y: float
+    heading: float
+    action: str
+    hunger: float
+    thirst: float
+    health: float
+    fatigue: float
+    moving: bool
+    age_days: float
+
+
+class LocalWildlife:
+    def __init__(self, model):
+        from .ecosystem import SPECS, AGE_MASS
+        self.model = model
+        self.specs = SPECS
+        self.age_mass = AGE_MASS
+        self.region = HabitatRegion(model.world, model.site)
+        self.rng = np.random.default_rng(model.seed ^ 0x7C0985)
+        self.time = 0.
+        self.end = 0.
+        self.plan = None
+        self.next_id = 1
+        self.events = {name:0 for name in (*ACTIONS,"fed","water_found","birth","death","learned_food","learned_water","immigration","emigration")}
+        self.radius = self.region.radius
+        self.resolution = 2.
+        axis = np.arange(-self.radius, self.radius+1, self.resolution)
+        self.axis = axis
+        x,y = np.meshgrid(axis,axis)
+        dist = self.region.river_distance(x,y)
+        half = self.region.site.river_width_m/2
+        land = (dist>half+1.6)&~self.region.cave_footprint(x,y)&(abs(x)<self.radius-2)&(abs(y)<self.radius-2)
+        _,biome = self.region.sample(x,y)
+        land &= biome>1
+        for obj in self.region.obstacles:
+            lo=np.maximum(0,np.floor((np.array([obj.x,obj.y])-obj.radius-3+self.radius)/self.resolution).astype(int))
+            hi=np.minimum(len(axis),np.ceil((np.array([obj.x,obj.y])+obj.radius+3+self.radius)/self.resolution).astype(int)+1)
+            xs,ys=np.meshgrid(axis[lo[0]:hi[0]],axis[lo[1]:hi[1]])
+            land[lo[1]:hi[1],lo[0]:hi[0]] &= (xs-obj.x)**2+(ys-obj.y)**2>(obj.radius+1.6)**2
+        water=(dist<half-1.6)&(abs(x)<self.radius-2)&(abs(y)<self.radius-2)
+        self.land=land
+        self.water=water
+        self.land_points=np.column_stack((x[land],y[land]))
+        self.water_points=np.column_stack((x[water],y[water]))
+        self.bank_points=self.land_points[self.region.river_distance(*self.land_points.T)<half+5.] if len(self.land_points) else np.empty((0,2))
+        self.home = {g:int(model.inverse[model.site.river_cell]) if g==5 else model.start for g in VISUAL_GUILDS}
+        self.area = {g:float(np.count_nonzero(water if g==5 else land))*self.resolution**2/1e6 for g in VISUAL_GUILDS}
+        self.share = {g:min(1.,self.area[g]/max(1e-12,float((model.water_area if g==5 else model.land_area)[self.home[g]]))) for g in VISUAL_GUILDS}
+        self.patches={}
+        self.patch_weights={}
+        self.boundaries={}
+        for g in (0,5):
+            points=self.water_points if g==5 else self.land_points
+            size=min(len(points),max(1,int(self.area[g]*550)))
+            self.patches[g]=points[self.rng.choice(len(points),size,replace=False)] if len(points) else np.empty((0,2))
+            weights=self.rng.uniform(.25,1.75,(len(self.patches[g]),11))
+            self.patch_weights[g]=weights/np.maximum(1e-12,weights.sum(axis=0))
+            self.boundaries[g]=points[np.max(np.abs(points),axis=1)>self.radius-18.] if len(points) else points
+        self.agents=[]
+        for g in VISUAL_GUILDS:
+            i=self.home[g]
+            expected=float(model.animals[g,:,i].sum())*self.share[g]
+            count=min(LIMITS[g],int(expected+self.rng.random()))
+            points=self.water_points if g==5 else self.land_points
+            if not len(points):
+                continue
+            for _ in range(count):
+                available=model.animals[g,:,i]>=1.
+                if not available.any():
+                    break
+                weights=model.animals[g,:,i]*available
+                age=int(self.rng.choice(3,p=weights/weights.sum()))
+                model.animals[g,age,i]-=1
+                spec=SPECS[g]
+                age_days=float(self.rng.uniform(0,(spec.juvenile_days,spec.adult_days,spec.old_days)[age]))+sum((spec.juvenile_days,spec.adult_days,spec.old_days)[:age])
+                self._add(g,points[self.rng.integers(len(points))],age_days)
+        self.initial=self.counts()
+        self.start_day()
+
+    def _add(self,g,pos,age):
+        self.agents.append({"id":self.next_id,"g":g,"pos":np.array(pos,float),"age":age,
+            "sex":int(self.rng.integers(2)),"hunger":float(self.rng.uniform(.25,.68)),
+            "thirst":float(self.rng.uniform(.1,.55)) if g!=5 else 0.,
+            "fatigue":float(self.rng.uniform(.05,.4)),"health":1.,"food":None,"water":None,
+            "fear":0.,"danger":None,"heading":float(self.rng.uniform(0,360)),"pregnant":0.,"action":"explore"})
+        self.next_id+=1
+
+    def counts(self):
+        return np.bincount([a["g"] for a in self.agents],minlength=7).astype(float)
+
+    def add_counts(self, counts):
+        for a in self.agents:
+            counts[a["g"],self.home[a["g"]]]+=1
+        return counts
+
+    def start_day(self):
+        self.time=0.
+        self.end=0.
+        self.plan=None
+        self.food_budget={}
+        self.water_budget={}
+        for g in (0,5):
+            i=self.home[g]
+            self.food_budget[g]=self.patch_weights[g]*self.model.food[:,i][None,:]*self.share[g]
+        self.water_budget=self.model.surface_water[self.home[5]]*self.share[5]
+        self._plan()
+
+    def _valid(self, paths, aquatic):
+        ix=np.rint((paths[...,0]+self.radius)/self.resolution).astype(int)
+        iy=np.rint((paths[...,1]+self.radius)/self.resolution).astype(int)
+        n=len(self.axis)
+        inside=(ix>=0)&(ix<n)&(iy>=0)&(iy<n)
+        ix=np.clip(ix,0,n-1)
+        iy=np.clip(iy,0,n-1)
+        return (inside&np.where(aquatic[:,None,None],self.water[iy,ix],self.land[iy,ix])).all(axis=-1)
+
+    def _plan(self):
+        if not self.agents:
+            self.plan=None
+            self.end=DAY_SECONDS
+            return
+        a=self.agents
+        g=np.array([v["g"] for v in a],int)
+        p=np.array([v["pos"] for v in a])
+        n=len(a)
+        now=calendar_time(self.model.day+self.time/DAY_SECONDS)
+        _,sun,_az,_hours=sun_state(now,float(self.model.latitude[self.model.start]))
+        active=(sun>-8)|(np.isin(g,(2,6)))|(g==5)
+        d=np.linalg.norm(p[:,None]-p[None,:],axis=2)
+        goals=p.copy()
+        actions=[]
+        chosen_food=np.full(n,-1,int)
+        chosen_patch=np.full(n,-1,int)
+        for j,v in enumerate(a):
+            k=g[j]
+            sense=SENSE[k]*(.5 if sun<-8 and k not in (2,5,6) else 1.)
+            danger=np.where((g==6)&(d[j]<sense)&(k in (2,3,4,0)),d[j],np.inf)
+            hunt=(np.isin(g,(0,2,3)) if k==6 else (g==0) if k==3 else np.zeros(n,bool))
+            prey=np.where(hunt&(d[j]<sense)&(d[j]>0),d[j],np.inf)
+            if np.isfinite(danger).any():
+                target=p[j]-p[np.argmin(danger)]
+                goals[j]=p[j]+target/max(1.,np.linalg.norm(target))*60
+                v["fear"]=1.
+                v["danger"]=p[np.argmin(danger)].copy()
+                action="flee"
+            elif v["fear"]>.25 and v["danger"] is not None and np.linalg.norm(p[j]-v["danger"])<sense*.7:
+                target=p[j]-v["danger"]
+                goals[j]=p[j]+target/max(1.,np.linalg.norm(target))*40
+                action="flee"
+            elif k!=5 and v["thirst"]>(.80 if k==0 else .45):
+                points=self.bank_points
+                if len(points):
+                    distances=np.linalg.norm(points-p[j],axis=1)
+                    if distances.min()<sense or v["water"] is not None:
+                        goals[j]=points[distances.argmin()] if distances.min()<sense else v["water"]
+                        action="drink"
+                    else:
+                        action="explore"
+                else:
+                    action="explore"
+            elif v["hunger"]>.34 and np.isfinite(prey).any():
+                goals[j]=p[np.argmin(prey)]
+                action="hunt"
+            elif v["hunger"]>.28 and DIETS[k]:
+                group=5 if k==5 else 0
+                stock=self.food_budget[group]
+                options=np.array(DIETS[k],int)
+                points=self.patches[group]
+                if len(points):
+                    available=stock[:,options].sum(axis=1)>1e-12
+                    distances=np.linalg.norm(points-p[j],axis=1)
+                    sensed=available&(distances<sense)
+                    ix=int(np.argmin(np.where(sensed,distances,np.inf))) if sensed.any() else -1
+                    if ix<0 and v["food"] is not None:
+                        ix=int(np.argmin(np.linalg.norm(points-v["food"],axis=1)))
+                    if ix>=0:
+                        goals[j]=points[ix]
+                        chosen_patch[j]=ix
+                        chosen_food[j]=int(options[np.argmax(stock[ix,options])])
+                        action="forage"
+                    else:
+                        action="explore"
+                else:
+                    v["food"]=None
+                    action="explore"
+            elif v["fatigue"]>.76 or not active[j] or (v["hunger"]<.26 and self.rng.random()<.30):
+                action="rest"
+            else:
+                action="explore"
+            if action=="explore":
+                angle=self.rng.uniform(0,2*np.pi)
+                goals[j]=p[j]+np.array([np.cos(angle),np.sin(angle)])*self.rng.uniform(12,65)
+            actions.append(action)
+        vec=goals-p
+        distance=np.linalg.norm(vec,axis=1)
+        direction=np.arctan2(vec[:,1],vec[:,0])
+        urgent=any(v["g"]==6 and action=="hunt" or action=="flee" for v,action in zip(a,actions))
+        duration_step=min(60. if urgent else TICK,DAY_SECONDS-self.time)
+        speed=SPEED[g]*np.where(np.array(actions)=="flee",2.5,1.)
+        max_move=np.minimum(np.minimum(distance,np.where(g==5,35.,np.where(g==0,18.,55.))),speed*duration_step)
+        max_move=np.maximum(0.,max_move)
+        offsets=np.array([0.,.42,-.42,.85,-.85,1.5,-1.5,2.4,-2.4,np.pi])
+        angles=direction[:,None]+offsets
+        directions=np.stack((np.cos(angles),np.sin(angles)),axis=-1)
+        candidates=np.concatenate((p[:,None]+directions*max_move[:,None,None],
+                                  p[:,None]+directions*(max_move*.35)[:,None,None],p[:,None]),axis=1)
+        fractions=np.linspace(0,1,29)
+        paths=p[:,None,None]+(candidates-p[:,None])[:,:,None]*fractions[None,None,:,None]
+        valid=self._valid(paths,g==5)
+        scores=np.linalg.norm(candidates-goals[:,None],axis=2)+np.where(valid,0.,1e8)
+        end=candidates[np.arange(n),np.argmin(scores,axis=1)]
+        end[np.array(actions)=="rest"]=p[np.array(actions)=="rest"]
+        delta=end-p
+        length=np.linalg.norm(delta,axis=1)
+        moving=length>.05
+        heading=np.where(moving,np.degrees(np.arctan2(-delta[:,0],delta[:,1])),[v["heading"] for v in a])
+        duration=np.maximum(.01,length/speed)
+        self.plan=(p,end,heading,actions,chosen_food,chosen_patch,duration)
+        self.end=self.time+duration_step
+
+    def _consume(self,v,food,patch):
+        g=v["g"]
+        group=5 if g==5 else 0
+        i=self.home[g]
+        if food<0:
+            return
+        need=self.specs[g].intake
+        taken=min(need*v["hunger"],self.food_budget[group][patch,food],self.model.food[food,i])
+        if taken<=0:
+            v["food"]=None
+            return
+        self.food_budget[group][patch,food]-=taken
+        self.model.food[food,i]-=taken
+        self.model.food[9 if g==5 else 8,i]+=taken*.18
+        v["hunger"]=max(0.,v["hunger"]-taken/need)
+        if g==0:
+            hydration=min(self.model.surface_water[i],self.specs[g].water*taken/need)
+            self.model.surface_water[i]-=hydration
+            self.model.puddles[i]=max(0.,self.model.puddles[i]-hydration)
+            v["thirst"]=max(0.,v["thirst"]-hydration/max(self.specs[g].water,1e-12))
+        if v["food"] is None:
+            self.events["learned_food"]+=1
+        v["food"]=v["pos"].copy()
+        self.events["fed"]+=1
+
+    def _die(self,v,cause,carcass=True):
+        g=v["g"]
+        self.model.deaths[cause][g]+=1
+        if carcass:
+            self.model.food[9 if g==5 else 8,self.home[g]]+=self.specs[g].mass*.7
+        self.events["death"]+=1
+
+    def _complete(self):
+        if self.plan is None:
+            return
+        p,end,heading,actions,food,patch,duration=self.plan
+        a=self.agents
+        elapsed=(self.end-self.time)/DAY_SECONDS
+        half=self.region.site.river_width_m/2
+        for j,v in enumerate(a):
+            g=v["g"]
+            v["pos"]=end[j].copy()
+            v["heading"]=float(heading[j])
+            v["action"]=action=actions[j]
+            v["age"]+=elapsed
+            v["hunger"]+=elapsed
+            v["thirst"]+=elapsed*(.25 if g==0 else 1.6) if g!=5 else 0.
+            v["fatigue"]=float(np.clip(v["fatigue"]+elapsed*(1.9 if action!="rest" else -4.),0,1))
+            v["fear"]=max(0.,v["fear"]-elapsed*3)
+            self.events[action]+=1
+            if action=="forage" and patch[j]>=0 and np.linalg.norm(self.patches[5 if g==5 else 0][patch[j]]-v["pos"])<3.:
+                self._consume(v,int(food[j]),int(patch[j]))
+            if action=="drink" and self.region.river_distance(*v["pos"])<half+5.5:
+                i=self.home[5]
+                need=self.specs[g].water
+                taken=min(need*v["thirst"],self.water_budget,self.model.surface_water[i])
+                if taken>0:
+                    self.model.surface_water[i]-=taken
+                    self.model.puddles[i]=max(0.,self.model.puddles[i]-taken)
+                    self.water_budget-=taken
+                    v["thirst"]=max(0.,v["thirst"]-taken/max(need,1e-12))
+                    if v["water"] is None:
+                        self.events["learned_water"]+=1
+                    v["water"]=v["pos"].copy()
+                    self.events["water_found"]+=1
+        killed=set()
+        pos=np.array([v["pos"] for v in a])
+        for j,v in enumerate(a):
+            if actions[j]!="hunt" or j in killed:
+                continue
+            eligible=(0,2,3) if v["g"]==6 else (0,)
+            distances=np.linalg.norm(pos-v["pos"],axis=1)
+            choices=[i for i,b in enumerate(a) if i not in killed and i!=j and b["g"] in eligible and distances[i]<2.5]
+            if choices and self.rng.random()<.65:
+                i=min(choices,key=lambda index:distances[index])
+                prey=a[i]
+                killed.add(i)
+                bite=min(v["hunger"]*self.specs[v["g"]].intake,self.specs[prey["g"]].mass*.7)
+                v["hunger"]=max(0.,v["hunger"]-bite/self.specs[v["g"]].intake)
+                self.model.food[8,self.home[prey["g"]]]+=max(0.,self.specs[prey["g"]].mass*.7-bite)
+                self._die(prey,"predation",False)
+        survivors=[]
+        for j,v in enumerate(a):
+            if j in killed:
+                continue
+            g=v["g"]
+            spec=self.specs[g]
+            stress=max(0.,v["hunger"]-1.)*.3+max(0.,v["thirst"]-1.)*.65
+            cold=max(0.,-float(self.model.temperature[self.home[g]])-6)/35
+            v["health"]=float(np.clip(v["health"]+elapsed*(.10 if stress==0 else -stress)-elapsed*cold*.03,0.,1.))
+            if v["health"]<=0:
+                self._die(v,"thirst" if v["thirst"]>v["hunger"] else "hunger")
+            elif v["age"]>spec.juvenile_days+spec.adult_days+spec.old_days:
+                self._die(v,"natural")
+            else:
+                survivors.append(v)
+        self.agents=survivors
+
+    def advance(self,seconds):
+        seconds=float(np.clip(seconds,0,DAY_SECONDS))
+        while self.end<=seconds and self.time<DAY_SECONDS:
+            self._complete()
+            self.time=self.end
+            if self.time>=DAY_SECONDS:
+                self.plan=None
+                break
+            self._plan()
+        return self.frame(seconds)
+
+    def finish_day(self):
+        self.advance(DAY_SECONDS)
+        counts=self.counts()
+        for v in list(self.agents):
+            g=v["g"]
+            spec=self.specs[g]
+            if v["pregnant"]>0:
+                v["pregnant"]-=1
+                if v["pregnant"]<=0 and counts[g]<LIMITS[g] and v["health"]>.6:
+                    self._add(g,v["pos"],0.)
+                    counts[g]+=1
+                    self.model.births[g]+=1
+                    self.events["birth"]+=1
+            elif v["sex"]==0 and v["age"]>=spec.juvenile_days and v["health"]>.8 and v["hunger"]<.55 and v["thirst"]<.65:
+                mate=any(b["g"]==g and b["sex"]==1 and b["age"]>=spec.juvenile_days and b["health"]>.7 and np.linalg.norm(b["pos"]-v["pos"])<SENSE[g] for b in self.agents)
+                if mate and counts[g]<LIMITS[g] and self.model.temperature[self.home[g]]>0 and self.rng.random()<min(.5,spec.offspring_per_adult_year/365*2):
+                    v["pregnant"]=float(GESTATION[g])
+
+    def exchange(self):
+        counts=self.counts()
+        for v in list(self.agents):
+            g=v["g"]
+            if np.max(np.abs(v["pos"]))>self.radius-18 and self.rng.random()<self.specs[g].move_per_week/7:
+                spec=self.specs[g]
+                age=0 if v["age"]<spec.juvenile_days else 1 if v["age"]<spec.juvenile_days+spec.adult_days else 2
+                self.model.animals[g,age,self.home[g]]+=1
+                self.agents=[b for b in self.agents if b is not v]
+                self.events["emigration"]+=1
+                counts[g]-=1
+        for g in VISUAL_GUILDS:
+            i=self.home[g]
+            spec=self.specs[g]
+            stock=self.model.animals[g,:,i]
+            expected=stock.sum()*self.share[g]
+            rate=expected*spec.move_per_week/7.
+            arrivals=min(max(0,LIMITS[g]-int(counts[g])),int(self.rng.poisson(min(10.,rate))))
+            points=self.boundaries[5 if g==5 else 0]
+            if not len(points):
+                continue
+            for _ in range(arrivals):
+                weights=stock*(stock>=1.)
+                if weights.sum()<1:
+                    break
+                age=int(self.rng.choice(3,p=weights/weights.sum()))
+                stock[age]-=1
+                duration=(spec.juvenile_days,spec.adult_days,spec.old_days)
+                age_days=sum(duration[:age])+float(self.rng.uniform(0,duration[age]))
+                self._add(g,points[self.rng.integers(len(points))],age_days)
+                self.events["immigration"]+=1
+
+    def frame(self,seconds):
+        if self.plan is None:
+            return tuple(WildlifeFrame(v["id"],v["g"],*map(float,v["pos"]),v["heading"],v["action"],v["hunger"],v["thirst"],v["health"],v["fatigue"],False,v["age"]) for v in self.agents)
+        p,end,heading,actions,food,patch,duration=self.plan
+        f=np.clip((seconds-self.time)/duration,0.,1.)
+        xy=p+(end-p)*f[:,None]
+        moving=(np.linalg.norm(end-p,axis=1)>.05)&(f<1.)
+        return tuple(WildlifeFrame(v["id"],v["g"],*map(float,xy[j]),float(heading[j]),actions[j],v["hunger"],v["thirst"],v["health"],v["fatigue"],bool(moving[j]),v["age"]) for j,v in enumerate(self.agents))
+
+    def report(self):
+        return {"initial":self.initial.tolist(),"living":self.counts().tolist(),"events":dict(self.events),"completed_local_seconds":self.time,
+                "scope":"Bounded individual sample reserved from continental cohorts; exchange across region boundary; guild-level biology",
+                "agents":[{k:(v.tolist() if isinstance(v,np.ndarray) else v) for k,v in a.items()} for a in self.agents]}

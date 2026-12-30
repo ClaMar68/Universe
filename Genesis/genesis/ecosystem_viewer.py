@@ -10,6 +10,8 @@ from .viewer import ContinentViewer
 from .habitat import HabitatRegion
 from .inhabitant_viewer import prepare_geography, SceneryBatch, terrain_season_shader, cave_rock_shader
 from .habitat_fauna import HabitatFauna
+from .nature_render import water_shader, make_cloud_layer
+from .weather import atmosphere, river_speed
 from .solar import calendar_time, sun_state, season_name, light_colors, year_phase, DAY_SECONDS
 
 
@@ -31,6 +33,7 @@ class EcosystemWorker:
         self.speed_index=0
         self.clock=(0,0.)
         self.snapshot=self.model.snapshot()
+        self.wildlife_frame=self.model.wildlife.frame(0.) if self.model.wildlife else ()
         self.error=None
         self.path=None
         self.elapsed=0.
@@ -85,13 +88,15 @@ class EcosystemWorker:
                         self.actual_rate=(self.model.day-published_day)/max(.001,now-published)
                         published=now
                         published_day=self.model.day
+                if self.model.wildlife is not None:
+                    self.wildlife_frame=self.model.wildlife.advance(fraction*DAY_SECONDS)
                 self.clock=(self.model.day,fraction)
                 with self.condition:
                     if not self.stopping and not self.paused:
                         delay=.025 if rate<DAY_SECONDS else max(0.,DAY_SECONDS/rate-(perf_counter()-last))
                         self.condition.wait(timeout=min(.04,delay))
             self.snapshot=self.model.snapshot()
-            self.clock=(self.model.day,0.)
+            self.clock=(self.model.day,fraction)
         except Exception as error:
             self.error=str(error)
         finally:
@@ -149,9 +154,10 @@ class EcosystemViewer(ContinentViewer):
         self.eco_labels=[]
         self.local_mode=False
         self.local_scene=None
-        self.region=HabitatRegion(world,self.worker.model.site) if self.worker.model.site else None
+        self.region=self.worker.model.wildlife.region if self.worker.model.wildlife else None
         geography=prepare_geography(self.region) if self.region is not None else None
         self.wildlife_index=0
+        self.inspected_animal=None
         self.last_seek=-1.
         super().__init__(world)
         self.sunlight=.8
@@ -175,6 +181,9 @@ class EcosystemViewer(ContinentViewer):
             self.local_grounds=[]
             self.local_foliage=None
             self.local_grass=None
+            self.local_water=None
+            self.clouds=make_cloud_layer(self.local_scene)
+            self.river_velocity=river_speed(world["flow"][self.region.site.river_cell],self.region.site.river_width_m)
             seasonal_shader=terrain_season_shader()
             for mesh in grounds:
                 ground=self.local_scene.attachNewNode(mesh)
@@ -194,8 +203,19 @@ class EcosystemViewer(ContinentViewer):
                     self.local_grass=n
                 if mesh.getName()=="mapped river surface":
                     n.setTransparency(TransparencyAttrib.MAlpha)
-                    n.setColorScale(1,1,1,.72)
                     n.setDepthWrite(False)
+                    self.local_water=n
+                    n.setShader(water_shader())
+                    n.setShaderInput("downstream",*map(float,self.region.axis_s))
+            self.clouds.setShaderInput("cloudOffset",0.,0.)
+            self.clouds.setShaderInput("cloudCover",.4)
+            self.clouds.setShaderInput("sunDirection",0.,0.,1.)
+            self.clouds.setShaderInput("skyColor",.5,.65,.76)
+            if self.local_water is not None:
+                self.local_water.setShaderInput("waterPhase",0.)
+                self.local_water.setShaderInput("cameraLocal",0.,0.,5.)
+                self.local_water.setShaderInput("sunDirection",0.,0.,1.)
+                self.local_water.setShaderInput("skyColor",.5,.65,.76)
             self.fauna=HabitatFauna(self.local_scene,self.region,self.worker.model)
             self.local_scene.hide()
 
@@ -314,13 +334,14 @@ class EcosystemViewer(ContinentViewer):
     def wildlife(self):
         if not self._enter_local():
             return
-        self.fauna.update(self.worker.snapshot,0.,self.sunlight)
+        self.fauna.update(self.worker.wildlife_frame,0.,self.sunlight)
         animals=self.fauna.visible_land()
         if not animals:
             self.last_seek=perf_counter()
             return
         node=animals[self.wildlife_index%len(animals)]
         self.wildlife_index+=1
+        self.inspected_animal=next((i for i,n in self.fauna.animals.items() if n==node),None)
         x,y,z=map(float,node.getPos())
         r=self.region.radius-2
         px=float(np.clip(x+3.3,-r,r))
@@ -362,7 +383,7 @@ class EcosystemViewer(ContinentViewer):
         wx,wy=self.region.global_xy(mx,my)
         self.camera.setPos(float(wx),float(wy),(self.region.origin_elevation+mz)/1000.)
         self.camera.setHpr(self.heading,self.pitch,0.)
-        self.fauna.update(self.worker.snapshot,0. if self.worker.paused or self.worker.done else dt,self.sunlight)
+        self.fauna.update(self.worker.wildlife_frame,0. if self.worker.paused or self.worker.done else dt,self.sunlight)
         return task.cont
 
     def _solar_view(self):
@@ -398,7 +419,25 @@ class EcosystemViewer(ContinentViewer):
                 self.local_foliage.show() if foliage>.04 else self.local_foliage.hide()
                 self.local_foliage.setColorScale(1.,1-.40*autumn,1-.34*autumn,foliage)
             ic=int(self.worker.model.inverse[self.region.site.cell])
-            snow=float(self.worker.snapshot["snow"][ic]) if ic>=0 else 0.
+            snap=self.worker.snapshot
+            snow=float(snap["snow"][ic]) if ic>=0 else 0.
+            rain=float(snap["local_weather"][0])
+            soil=float(snap["local_weather"][1])
+            wind,offset,cover=atmosphere(day,fraction,rain,soil,self.worker.model.seed)
+            self.wind_speed=hypot(*wind)
+            self.cloud_cover=cover
+            shade=1.-.27*cover
+            self.local_scene.setColorScale(*(v*shade for v in color),1.)
+            self.clouds.setShaderInput("cloudOffset",float(offset[0]%3358720.),float(offset[1]%3358720.))
+            self.clouds.setShaderInput("cloudCover",cover)
+            self.clouds.setShaderInput("sunDirection",*vector)
+            self.clouds.setShaderInput("skyColor",*sky)
+            if self.local_water is not None:
+                camera_local=((float(x)-self.region.origin_km[0])*1000,(float(y)-self.region.origin_km[1])*1000,float(z)*1000-self.region.origin_elevation)
+                self.local_water.setShaderInput("cameraLocal",*camera_local)
+                self.local_water.setShaderInput("sunDirection",*vector)
+                self.local_water.setShaderInput("skyColor",*sky)
+                self.local_water.setShaderInput("waterPhase",((day+fraction)*DAY_SECONDS*self.river_velocity/3.7)%220.)
             for ground in self.local_grounds:
                 ground.setShaderInput("snowCover",float(np.clip(snow/18.,0,1)))
             if self.local_grass is not None:
@@ -452,10 +491,14 @@ class EcosystemViewer(ContinentViewer):
             else:
                 lines.append("Ocean: marine ecosystem not simulated")
             if self.local_mode:
-                lines.append(f"Flight {self.local_flight_speed:.1f} m/s | Wildlife samples: mammals {self.fauna.visible.get(2,0)+self.fauna.visible.get(4,0)+self.fauna.visible.get(6,0)}, birds {self.fauna.visible.get(3,0)}, fish {self.fauna.visible.get(5,0)}, insects {self.fauna.visible.get(0,0)}")
-                lines.append("C cave | R river | T find a visible land animal")
+                lines.append(f"Flight {self.local_flight_speed:.1f} m/s | Individual animals: mammals {self.fauna.visible.get(2,0)+self.fauna.visible.get(4,0)+self.fauna.visible.get(6,0)}, birds {self.fauna.visible.get(3,0)}, fish {self.fauna.visible.get(5,0)}, insects {self.fauna.visible.get(0,0)}")
+                lines.append(f"River {self.river_velocity:.2f} m/s estimated | Wind {self.wind_speed:.1f} m/s | Cloud index {self.cloud_cover:.0%}")
+                lines.append("C cave | R river | T find a living land animal")
+                v=self.fauna.frames.get(self.inspected_animal)
+                if v is not None:
+                    lines.append(f"Animal {v.identity} | {GUILDS[v.guild]} | {v.action} | hunger {v.hunger:.2f} | thirst {v.thirst:.2f} | health {v.health:.0%}")
                 if perf_counter()-self.last_seek<3. and self.last_seek>=0:
-                    lines.append("No representative land animal in this local sample")
+                    lines.append("No living land animal in this local sample")
             elif self.region is not None:
                 lines.append("G: visit the detailed habitat and visible wildlife")
             if self.worker.error:

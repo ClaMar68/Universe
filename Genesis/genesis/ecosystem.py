@@ -10,7 +10,7 @@ import numpy as np
 from .solar import calendar_time, year_phase, daylight_energy, TROPICAL_YEAR
 from .habitat import select_habitat
 
-VERSION = "1.1"
+VERSION = "2.0"
 YEAR = TROPICAL_YEAR
 PLANTS = ("grass_leaves", "fruit", "berries", "nuts_seeds", "roots_tubers", "toxic_plants", "aquatic_producers")
 FOODS = PLANTS + ("mushrooms", "land_detritus", "water_detritus", "eggs")
@@ -125,6 +125,10 @@ class Ecosystem:
         self.last_production = np.zeros(self.n)
         self.deaths = {k:np.zeros(len(GUILDS)) for k in ("natural","hunger","thirst","predation","extinction")}
         self.births = np.zeros(len(GUILDS))
+        self.wildlife = None
+        if self.site is not None:
+            from .wildlife import LocalWildlife
+            self.wildlife = LocalWildlife(self)
         self.history = [self.summary()]
         self.start_history = [self.summary(self.start)]
         self.extinctions = []
@@ -386,7 +390,7 @@ class Ecosystem:
                     self.animals[i,age]=self._spread(self.animals[i,age],self.animal_cap[i]>0,spec.move_per_week)
             total=float(self.animals[i].sum())
             eggs=float(self.eggs.sum()) if i==bird else 0
-            if 0<total+eggs<1:
+            if 0<total+eggs<1 and (self.wildlife is None or self.wildlife.counts()[i]==0):
                 self._kill(i,"extinction",1.)
                 if i==bird:
                     self.food[8]+=self.eggs.sum(axis=0)*EGG_MASS
@@ -395,20 +399,29 @@ class Ecosystem:
         self.food[10]=self.eggs.sum(axis=0)*EGG_MASS
 
     def step(self):
+        if self.wildlife is not None:
+            self.wildlife.finish_day()
         self.day+=1
         phase,sunlight=self._climate()
         warm,phase=self._grow(phase,sunlight)
         fed=self._eat()
         water=self._drink()
         self._demography(fed,water,warm,phase)
+        if self.wildlife is not None:
+            self.wildlife.exchange()
+            self.wildlife.start_day()
         date=calendar_time(self.day)
         if self.day%7==0 or (date.month==1 and date.day==1):
             self.history.append(self.summary())
             self.start_history.append(self.summary(self.start))
 
+    def population(self):
+        counts = self.animals.sum(axis=1)
+        return self.wildlife.add_counts(counts) if self.wildlife is not None else counts
+
     def summary(self,index=None):
         select=slice(None) if index is None else index
-        populations=self.animals[:,:,select].reshape(len(GUILDS),-1).sum(axis=1)
+        populations=self.population()[:,select].reshape(len(GUILDS),-1).sum(axis=1)
         foods=self.food[:,select].reshape(len(FOODS),-1).sum(axis=1)
         date=calendar_time(self.day)
         return {"day":self.day,"year":date.year-2025,"day_of_year":date.timetuple().tm_yday,"date":date.date().isoformat(),
@@ -425,12 +438,13 @@ class Ecosystem:
         return {"summary":self.summary(),"start":self.summary(self.start),
                 "indices":self.indices,"width":self.w,"height":self.h,
                 "food":self.food[list(EDIBLE)].sum(axis=0).copy(),
-                "animals":self.animals.sum(axis=1).copy(),
+                "animals":self.population(),
                 "water":self.surface_water.copy(),
                 "plants":self.plants.sum(axis=0).copy(),
                 "temperature":self.temperature.copy(),"snow":self.snow.copy(),
                 "food_groups":self.food[:8].copy(),
                 "eggs":self.eggs.sum(axis=0).copy(),
+                "local_weather":(float(self.recent_rain[self.start]),float(self.soil[self.start]/max(1.,self.soil_capacity[self.start]))),
                 "history":tuple(self.history)}
 
     def save(self,run_directory,elapsed_seconds):
@@ -445,7 +459,8 @@ class Ecosystem:
             start_history.append(self.summary(self.start))
         report={"model":"Genesis ecosystem "+VERSION,"world_fingerprint":self.world["meta"]["fingerprint"],
                 "seed":self.seed,"simulated_days":self.day,"elapsed_wall_seconds":round(elapsed_seconds,3),
-                "population_unit":"expected individuals, not individual agents",
+                "population_unit":"expected cohort counts plus reserved living individual wildlife agents",
+                "local_wildlife":self.wildlife.report() if self.wildlife else None,
                 "biomass_unit":"kg approximate dry matter",
                 "initial":initial,"final":final,"start_region":self.summary(self.start),
                 "nearest_mapped_freshwater_to_start":self.nearest_water,
@@ -462,7 +477,7 @@ class Ecosystem:
                             shape=(self.h,self.w),plants=self.plants,seeds=self.seeds,food=self.food,
                             fungi=self.fungi,animals=self.animals,eggs=self.eggs,soil=self.soil,
                             snow=self.snow,puddles=self.puddles,surface_water=self.surface_water,
-                            temperature=self.temperature)
+                            temperature=self.temperature,individual_counts=self.wildlife.add_counts(np.zeros((len(GUILDS),self.n))) if self.wildlife else np.zeros((len(GUILDS),self.n)))
         return path.resolve()
 
 

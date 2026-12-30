@@ -130,6 +130,44 @@ def scenery_geometry(region):
         end=(x+lean[0],y+lean[1],z+h*.77)
         trees.tube((x,y,z-.08),end,r,r*.25,bark,8 if detail else 6)
         width=h*rng.uniform(.20,.29)
+        if isinstance(region,HabitatRegion):
+            if leaves is evergreen:
+                for layer in range(5 if detail else 4):
+                    f=(layer+1)/6.
+                    rad=width*(1.12-.85*f)
+                    cz=z+h*(.37+.65*f)
+                    for j in range(5 if detail else 3):
+                        angle=j*2*pi/(5 if detail else 3)+layer*.71
+                        a,b=cos(angle),sin(angle)
+                        center=(x+a*rad*.70,y+b*rad*.70,cz-rad*.10)
+                        trees.tube((x,y,cz+.24),center,r*.22*(1.-f),r*.025,bark,5)
+                        leaves.ellipsoid(center,(rad*.69,rad*.58,h*.085),leaf,rng,8 if detail else 6,4,rough=.22)
+                leaves.ellipsoid((end[0],end[1],z+h*.90),(width*.36,width*.36,h*.16),leaf,rng,8,5,rough=.19)
+                continue
+            branch_count=7 if detail else 4
+            for i in range(branch_count):
+                angle=i*2*pi/branch_count+rng.uniform(-.31,.31)
+                a,b=cos(angle),sin(angle)
+                start=(x+lean[0]*.45,y+lean[1]*.45,z+h*rng.uniform(.40,.63))
+                tip=(x+a*width*rng.uniform(.57,.84),y+b*width*rng.uniform(.57,.84),z+h*rng.uniform(.67,.86))
+                trees.tube(start,tip,r*.42,r*.075,bark,6 if detail else 5)
+                for j in range(3 if detail else 2):
+                    f=(j+1)/(4 if detail else 3)
+                    junction=tuple((1.-f)*a0+f*b0 for a0,b0 in zip(start,tip))
+                    twig_angle=angle+(-1 if j%2 else 1)*rng.uniform(.32,.91)
+                    reach=width*(.72-.33*f)*rng.uniform(.65,1.05)
+                    twig=(junction[0]+cos(twig_angle)*reach,junction[1]+sin(twig_angle)*reach,junction[2]+h*rng.uniform(.09,.19))
+                    trees.tube(junction,twig,r*.15*(1.-.4*f),r*.023,bark,5)
+                    if detail:
+                        for k in (-1,1):
+                            start2=tuple(.35*a0+.65*b0 for a0,b0 in zip(junction,twig))
+                            end2=(twig[0]+cos(twig_angle+k*.70)*reach*.42,twig[1]+sin(twig_angle+k*.70)*reach*.42,twig[2]+h*.07)
+                            trees.tube(start2,end2,r*.05,r*.008,bark,4)
+                            leaves.ellipsoid(end2,(width*.33,width*.29,h*.087),leaf,rng,8,4,rough=.19)
+                    leaves.ellipsoid(twig,(width*.48,width*.42,h*.105),leaf,rng,8 if detail else 6,4,rough=.23)
+                leaves.ellipsoid(tip,(width*.43,width*.38,h*.12),leaf,rng,8 if detail else 6,5,rough=.20)
+            leaves.ellipsoid((end[0],end[1],z+h*.91),(width*.54,width*.44,h*.14),leaf,rng,10 if detail else 7,5,rough=.19)
+            continue
         for i in range(5 if detail else 3):
             angle=i*2*pi/(5 if detail else 3)+rng.uniform(-.4,.4)
             a,b=cos(angle),sin(angle)
@@ -139,7 +177,7 @@ def scenery_geometry(region):
             leaves.ellipsoid(center,(width*.83,width*.72,h*.19),leaf,rng,8 if detail else 5,4 if detail else 3,rough=.27)
         leaves.ellipsoid((end[0],end[1],z+h*.91),(width*.73,width*.66,h*.16),leaf,rng,8 if detail else 5,4 if detail else 3,rough=.24)
     rng=np.random.default_rng(region.seed+317)
-    for span,spacing,density in ((region.radius,4.,.70),(min(42.,region.radius),.9,.76)):
+    for span,spacing,density in ((region.radius,3.,.78),(min(85.,region.radius),1.25,.78),(min(32.,region.radius),.60,.73)) if isinstance(region,HabitatRegion) else ((region.radius,4.,.70),(min(42.,region.radius),.9,.76)):
         axis=np.arange(-span+.5,span-.5,spacing)
         x,y=np.meshgrid(axis,axis)
         x=x.ravel()+rng.uniform(-spacing*.40,spacing*.40,x.size)

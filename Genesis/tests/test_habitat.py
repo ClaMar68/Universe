@@ -80,6 +80,7 @@ class HabitatTests(unittest.TestCase):
         self.assertEqual(visual_count(0,.9,24),0)
         self.assertEqual(visual_count(1000,.4,24),24)
         e.animals[2]=0
+        e.wildlife.agents=[a for a in e.wildlife.agents if a["g"]!=2]
         self.assertEqual(local_counts(self.region,e.snapshot(),e)[2],0)
 
 
