@@ -334,6 +334,17 @@ class FoodChainHabitat(InnovationHabitat):
         zone = "clearing" if sheep.position in self.clearing else "forest"
         self.zone_counters[sheep.identity][zone+"_ticks"] += 1
 
+    def sheep_threat(self,sheep):
+        lion = self.lion
+        return (lion.position if lion.alive and self.distance(sheep.position,lion.position)<=3.
+                and self.line_clear(sheep.position,lion.position) else None)
+
+    def sheep_senses_site(self,sheep,cell,limit):
+        return self.distance(sheep.position,cell)<=limit and self.line_clear(sheep.position,cell)
+
+    def sheep_should_rest(self,sheep):
+        return sheep.fatigue>=.65
+
     def tick_sheep(self,sheep):
         if not sheep.alive:
             self.sheep_died(sheep,"other")
@@ -344,9 +355,7 @@ class FoodChainHabitat(InnovationHabitat):
         sheep.thirst = clip(sheep.thirst+.00145)
         sheep.fatigue = clip(sheep.fatigue+.0008)
         options = self.sheep_options(sheep)
-        lion = self.lion
-        threat = (lion.position if lion.alive and self.distance(sheep.position,lion.position)<=3.
-                  and self.line_clear(sheep.position,lion.position) else None)
+        threat = self.sheep_threat(sheep)
         if sheep.threat_until>=self.ticks and sheep.last_human_threat is not None:
             threat = sheep.last_human_threat if threat is None else threat
         mother = self.sheep_by_id.get(sheep.mother_id)
@@ -370,7 +379,7 @@ class FoodChainHabitat(InnovationHabitat):
             elif options and self.ticks%3==sheep.uid%3:
                 target = self.animal_water_target(sheep)
                 self.move_animal(sheep,target)
-        elif sheep.fatigue>=.65:
+        elif self.sheep_should_rest(sheep):
             sheep.behavior = "resting"
             sheep.fatigue = clip(sheep.fatigue-.026)
         elif sheep.age_ticks<NURSING_TICKS:
@@ -401,7 +410,7 @@ class FoodChainHabitat(InnovationHabitat):
             fed = True
         elif sheep.hunger>=.42 and options and (self.ticks+sheep.uid)%3==0:
             candidates = [cell for cell,amount in self.grass.items() if amount>0
-                          and self.distance(sheep.position,cell)<=4. and self.line_clear(sheep.position,cell)]
+                          and self.sheep_senses_site(sheep,cell,4.)]
             target = min(candidates,key=lambda c:(self.distance(sheep.position,c),c),default=sheep.last_grass_cell)
             if target is not None and target!=sheep.position:
                 sheep.behavior = "seeking_grass"
@@ -413,8 +422,7 @@ class FoodChainHabitat(InnovationHabitat):
             sheep.behavior = "resting"
             sheep.fatigue = clip(sheep.fatigue-.005)
             if (self.ticks+sheep.uid)%5==0 and options:
-                others = [s for s in self.sheep if s is not sheep and s.alive and self.distance(s.position,sheep.position)<=6.
-                          and self.line_clear(sheep.position,s.position)]
+                others = [s for s in self.sheep if s is not sheep and s.alive and self.sheep_senses_site(sheep,s.position,6.)]
                 center = (sum(s.position[0] for s in others)/len(others),sum(s.position[1] for s in others)/len(others)) if others else sheep.position
                 def score(cell):
                     dist = self.distance(cell,center)

@@ -242,13 +242,17 @@ class SharedHabitat:
     def peer_cue(self, index):
         return self.contact(index)[0]
 
+    def perceived_walls(self, index):
+        pos = self.bodies[index].position
+        return sum(1 << d for d in range(4) if self.neighbor(pos, d) == pos)
+
     def observe(self, index):
         body = self.bodies[index]
         pos = body.position
         food, water = self.sense_resources(index)
         contact = self.contact(index)
         peer_offer = self.bodies[1-index].offer if contact[0] != 4 or contact[2] != 4 else 0
-        walls = sum((1 << d) for d in range(4) if self.neighbor(pos, d) == pos)
+        walls = self.perceived_walls(index)
         return (need_band(body.hunger), need_band(body.thirst), need_band(body.fatigue),
                 int(self.food_here(index)), int(pos in self.water),
                 food[0], water[0], *contact,

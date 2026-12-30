@@ -13,7 +13,7 @@ from genesis.rest_trial import REST
 
 class ClimateTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair()
+        self.pair = BenchmarkPair(version=34)
         self.env = self.pair.env
         self.env.rain = 0.
         self.env.wind = .1

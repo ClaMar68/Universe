@@ -38,6 +38,7 @@ from .social_trial import SocialHabitat, SocialLearner, SocialSession
 from .innovation_trial import InnovationHabitat, InnovationLearner, InnovationSession
 from .food_chain_trial import FoodChainHabitat, FoodChainLearner, FoodChainSession
 from .climate_trial import ClimateHabitat, ClimateLearner, ClimateSession
+from .night_trial import NightHabitat, NightLearner
 from .life_seeds import LifeSeeds, select_life_seeds, create_run_directory
 
 DECISIONS_PER_BOT = 180
@@ -91,7 +92,7 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
     experiment_counts = [Counter(), Counter()]
     planning_habitat = (RestHabitat if rest_trial else ShelterFoodHabitat) if shelter_food else PlanningHabitat
     if shelter_food and rest_trial and fear_trial and isinstance(bots[0], FearLearner):
-        planning_habitat = ClimateHabitat if isinstance(bots[0], ClimateLearner) else FoodChainHabitat if isinstance(bots[0], FoodChainLearner) else InnovationHabitat if isinstance(bots[0], InnovationLearner) else SocialHabitat if isinstance(bots[0], SocialLearner) else AffectHabitat if isinstance(bots[0], AffectLearner) else StrategyHabitat if isinstance(bots[0], StrategyLearner) else ReflectionHabitat if isinstance(bots[0], ReflectionLearner) else HomeHabitat if isinstance(bots[0], HomeLearner) else ComfortHabitat if isinstance(bots[0], ComfortLearner) else ResponseHabitat if isinstance(bots[0], ResponseLearner) else NeedHabitat if isinstance(bots[0], NeedLearner) else SequenceHabitat if isinstance(bots[0], SequenceLearner) else AnticipationHabitat if isinstance(bots[0], AnticipationLearner) else ForestHabitat if isinstance(bots[0], ForestLearner) else LandscapeHabitat if isinstance(bots[0], LandscapeLearner) else AdaptationHabitat if isinstance(bots[0], AdaptationLearner) else SurvivalHabitat if isinstance(bots[0], SurvivalLearner) else DefenseHabitat if isinstance(bots[0], DefenseLearner) else ForesightHabitat if isinstance(bots[0], ForesightLearner) else StateHabitat if isinstance(bots[0], StateLearner) else WaterHabitat if isinstance(bots[0], WaterLearner) else CausalHabitat if isinstance(bots[0], CausalLearner) else CommunityHabitat if isinstance(bots[0], CommunityLearner) else FearHabitat
+        planning_habitat = NightHabitat if isinstance(bots[0], NightLearner) else ClimateHabitat if isinstance(bots[0], ClimateLearner) else FoodChainHabitat if isinstance(bots[0], FoodChainLearner) else InnovationHabitat if isinstance(bots[0], InnovationLearner) else SocialHabitat if isinstance(bots[0], SocialLearner) else AffectHabitat if isinstance(bots[0], AffectLearner) else StrategyHabitat if isinstance(bots[0], StrategyLearner) else ReflectionHabitat if isinstance(bots[0], ReflectionLearner) else HomeHabitat if isinstance(bots[0], HomeLearner) else ComfortHabitat if isinstance(bots[0], ComfortLearner) else ResponseHabitat if isinstance(bots[0], ResponseLearner) else NeedHabitat if isinstance(bots[0], NeedLearner) else SequenceHabitat if isinstance(bots[0], SequenceLearner) else AnticipationHabitat if isinstance(bots[0], AnticipationLearner) else ForestHabitat if isinstance(bots[0], ForestLearner) else LandscapeHabitat if isinstance(bots[0], LandscapeLearner) else AdaptationHabitat if isinstance(bots[0], AdaptationLearner) else SurvivalHabitat if isinstance(bots[0], SurvivalLearner) else DefenseHabitat if isinstance(bots[0], DefenseLearner) else ForesightHabitat if isinstance(bots[0], ForesightLearner) else StateHabitat if isinstance(bots[0], StateLearner) else WaterHabitat if isinstance(bots[0], WaterLearner) else CausalHabitat if isinstance(bots[0], CausalLearner) else CommunityHabitat if isinstance(bots[0], CommunityLearner) else FearHabitat
     habitat_type = (planning_habitat if isinstance(bots[0], PlanningLearner) else
                     DiscoveryHabitat if isinstance(bots[0], DiscoveryLearner) else
                     FaunaHabitat if isinstance(bots[0], FaunaLearner) else
@@ -196,8 +197,8 @@ def evaluate_pair(bots, episodes=EVAL_EPISODES, gravity=G, *, shelter_food=True,
     } for i in range(2)]
 
 
-def untrained_reference(gravity=G, cancel_event=None, episodes=None, version=34):
-    learner = ClimateLearner if version == 34 else FoodChainLearner if version == 33 else InnovationLearner if version == 32 else SocialLearner if version == 31 else AffectLearner if version == 30 else StrategyLearner if version == 29 else ReflectionLearner if version == 28 else HomeLearner if version == 27 else ComfortLearner if version == 26 else ResponseLearner
+def untrained_reference(gravity=G, cancel_event=None, episodes=None, version=35):
+    learner = NightLearner if version == 35 else ClimateLearner if version == 34 else FoodChainLearner if version == 33 else InnovationLearner if version == 32 else SocialLearner if version == 31 else AffectLearner if version == 30 else StrategyLearner if version == 29 else ReflectionLearner if version == 28 else HomeLearner if version == 27 else ComfortLearner if version == 26 else ResponseLearner
     return evaluate_pair([learner("reference Adam", 123), learner("reference Eva", 124)], gravity=gravity, cancel_event=cancel_event, **({"episodes":episodes} if episodes is not None else {}))
 
 
@@ -287,7 +288,7 @@ class BenchmarkSubject:
 
 
 class BenchmarkPair:
-    def __init__(self, seed=None, *, experimental=True, drives=None, gravity=G, version=34, shelter_food=True, seeds=None):
+    def __init__(self, seed=None, *, experimental=True, drives=None, gravity=G, version=35, shelter_food=True, seeds=None):
         if seed is not None and seeds is not None:
             raise ValueError("Use either a world seed or a complete seed plan")
         self.seeds = seeds if seeds is not None else LifeSeeds.fixed() if seed is None else LifeSeeds.fixed(seed)
@@ -317,7 +318,8 @@ class BenchmarkPair:
                          31: SocialLearner if shelter_food else PlanningLearner,
                          32: InnovationLearner if shelter_food else PlanningLearner,
                          33: FoodChainLearner if shelter_food else PlanningLearner,
-                         34: ClimateLearner if shelter_food else PlanningLearner}[version]
+                         34: ClimateLearner if shelter_food else PlanningLearner,
+                         35: NightLearner if shelter_food else PlanningLearner}[version]
                         if experimental else Learner)
         habitat_type = ({5: ExperimentHabitat, 6: FaunaHabitat, 7: DiscoveryHabitat, 8: ShelterFoodHabitat if shelter_food else PlanningHabitat,
                          9: RestHabitat if shelter_food else PlanningHabitat,
@@ -345,7 +347,8 @@ class BenchmarkPair:
                          31: SocialHabitat if shelter_food else PlanningHabitat,
                          32: InnovationHabitat if shelter_food else PlanningHabitat,
                          33: FoodChainHabitat if shelter_food else PlanningHabitat,
-                         34: ClimateHabitat if shelter_food else PlanningHabitat}[version]
+                         34: ClimateHabitat if shelter_food else PlanningHabitat,
+                         35: NightHabitat if shelter_food else PlanningHabitat}[version]
                         if experimental else SharedHabitat)
         traits = drives if drives is not None else (None, None)
         self.subjects = [BenchmarkSubject("Adam", self.seeds.adam, learner_type, traits[0]),
@@ -429,7 +432,7 @@ class BenchmarkPair:
 def live_observation(pair, run_id):
     env = pair.env
     return {
-        "schema": "genesis-live-observation-v34" if pair.version == 34 else "genesis-live-observation-v33" if pair.version == 33 else "genesis-live-observation-v32" if pair.version == 32 else "genesis-live-observation-v31" if pair.version == 31 else "genesis-live-observation-v30" if pair.version == 30 else "genesis-live-observation-v29" if pair.version == 29 else "genesis-live-observation-v28" if pair.version == 28 else "genesis-live-observation-v27" if pair.version == 27 else "genesis-live-observation-v26" if pair.version == 26 else "genesis-live-observation-v25" if pair.version == 25 else "genesis-live-observation-v24" if pair.version == 24 else "genesis-live-observation-v23" if pair.version == 23 else "genesis-live-observation-v22" if pair.version == 22 else "genesis-live-observation-v21",
+        "schema": "genesis-live-observation-v35" if pair.version == 35 else "genesis-live-observation-v34" if pair.version == 34 else "genesis-live-observation-v33" if pair.version == 33 else "genesis-live-observation-v32" if pair.version == 32 else "genesis-live-observation-v31" if pair.version == 31 else "genesis-live-observation-v30" if pair.version == 30 else "genesis-live-observation-v29" if pair.version == 29 else "genesis-live-observation-v28" if pair.version == 28 else "genesis-live-observation-v27" if pair.version == 27 else "genesis-live-observation-v26" if pair.version == 26 else "genesis-live-observation-v25" if pair.version == 25 else "genesis-live-observation-v24" if pair.version == 24 else "genesis-live-observation-v23" if pair.version == 23 else "genesis-live-observation-v22" if pair.version == 22 else "genesis-live-observation-v21",
         "scenario": "v20-forest-clearing",
         "run_id": run_id,
         "experiment_version": pair.version,
@@ -466,7 +469,7 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         item["evaluation"] = evaluation[i]
         stats.append(item)
     report = {
-        "schema": "genesis-life-benchmark-v34-climate" if isinstance(pair.env, ClimateHabitat) else "genesis-life-benchmark-v33-food-chain" if isinstance(pair.env, FoodChainHabitat) else "genesis-life-benchmark-v32-innovation" if isinstance(pair.env, InnovationHabitat) else "genesis-life-benchmark-v31-social" if isinstance(pair.env, SocialHabitat) else "genesis-life-benchmark-v30-affect" if isinstance(pair.env, AffectHabitat) else "genesis-life-benchmark-v29-strategy" if isinstance(pair.env, StrategyHabitat) else "genesis-life-benchmark-v28-reflection" if isinstance(pair.env, ReflectionHabitat) else "genesis-life-benchmark-v27-home" if isinstance(pair.env, HomeHabitat) else "genesis-life-benchmark-v26-comfort" if isinstance(pair.env, ComfortHabitat) else "genesis-life-benchmark-v25-response" if isinstance(pair.env, ResponseHabitat) else
+        "schema": "genesis-life-benchmark-v35-night" if isinstance(pair.env, NightHabitat) else "genesis-life-benchmark-v34-climate" if isinstance(pair.env, ClimateHabitat) else "genesis-life-benchmark-v33-food-chain" if isinstance(pair.env, FoodChainHabitat) else "genesis-life-benchmark-v32-innovation" if isinstance(pair.env, InnovationHabitat) else "genesis-life-benchmark-v31-social" if isinstance(pair.env, SocialHabitat) else "genesis-life-benchmark-v30-affect" if isinstance(pair.env, AffectHabitat) else "genesis-life-benchmark-v29-strategy" if isinstance(pair.env, StrategyHabitat) else "genesis-life-benchmark-v28-reflection" if isinstance(pair.env, ReflectionHabitat) else "genesis-life-benchmark-v27-home" if isinstance(pair.env, HomeHabitat) else "genesis-life-benchmark-v26-comfort" if isinstance(pair.env, ComfortHabitat) else "genesis-life-benchmark-v25-response" if isinstance(pair.env, ResponseHabitat) else
                   "genesis-life-benchmark-v24-need-search" if isinstance(pair.env, NeedHabitat) else
                   "genesis-life-benchmark-v23-sequences" if isinstance(pair.env, SequenceHabitat) else
                   "genesis-life-benchmark-v22-anticipation" if isinstance(pair.env, AnticipationHabitat) else

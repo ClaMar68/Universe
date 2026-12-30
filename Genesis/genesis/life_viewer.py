@@ -21,6 +21,7 @@ from .water_trial import VESSEL, Vessel
 from .innovation_trial import NaturalVessel, NaturalPart, MaterialAssembly
 from .food_chain_trial import Sheep, Carcass, AnimalProxy
 from .climate_trial import Flame
+from .night_trial import DEADWOOD
 from .hud_layout import fit_panel
 from .anticipation_trial import injury_band
 from .background_jobs import ReportWorker
@@ -441,6 +442,9 @@ class Arena:
             core=self.ball(root,(0.,0.,.16),(.105,.10,.19),(1.,.85,.29,1))
             core.setLightOff()
             return root
+        if obj.kind == DEADWOOD:
+            self.ball(root,(0.,0.,.09),(.65,.10,.10),(.32,.23,.15,1)).setH((obj.id*53)%180)
+            return root
         if isinstance(obj,AnimalProxy):
             return root
         if isinstance(obj,Carcass):
@@ -560,6 +564,9 @@ class Arena:
                 root.hide()
                 continue
             root.show()
+            if isinstance(obj,Flame):
+                scale = max(.22,min(2.,(obj.fuel_kg/.15)**.33))
+                root.setScale(scale,scale,scale*(.18 if getattr(obj,"ember",False) else 1.))
             if obj.holder is not None:
                 actor = self.people[obj.holder].actor
                 x, y, z = actor.getPos()
@@ -567,7 +574,6 @@ class Arena:
                 root.setPos(x+.33*dy+.17*dx, y-.33*dx+.17*dy, z+1.)
             elif isinstance(obj,Flame):
                 root.setPos(obj.cell[0]*CELL,obj.cell[1]*CELL,0.)
-                root.setScale(max(.35,min(2.,(obj.fuel_kg/.15)**.33)))
             elif obj.kind == TABLE:
                 dx,dy = env.table_render_offset
                 root.setPos(obj.cell[0]*CELL+dx,obj.cell[1]*CELL+dy,0.)
@@ -695,19 +701,19 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v34 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v35 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V34 | preparing world and 3D geometry before opening the window...",flush=True)
+        print("Genesis V35 | preparing world and 3D geometry before opening the window...",flush=True)
         pair = BenchmarkPair(gravity=gravity,seeds=seeds)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V34 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V35 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V34 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V35 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
@@ -736,7 +742,7 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V34 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V35 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -800,7 +806,7 @@ class LifeViewer(ShowBase):
         climate = env.conditions()
         status_text = (status+report_status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}\n"
                             f"Year {climate['year']} | {climate['season'].capitalize()} {climate['season_day']}/{env.climate.season_days} | "
-                            f"outside {climate['temperature_c']:.1f} C | light {climate['daylight']:.0%} | rain {climate['rain']:.0%} | fires {len(env.flames)}\n"
+                            f"outside {climate['temperature_c']:.1f} C | light {climate['daylight']:.0%} | rain {climate['rain']:.0%} | fires {len(env.flames)} | carried {len(env.carried_fires)}\n"
                             f"Food {env.food_remaining()} | regrown {env.regrown_food} | shelter {env.shelter_stock()} | "
                             f"water {env.source_ml/1000:.1f} L | stored {env.shelter_water()} ml")
         display,scale=fit_panel(status_text,self.getAspectRatio(),top=.16,bottom=1.61,maximum=.030,columns=74)
@@ -874,7 +880,7 @@ class LifeViewer(ShowBase):
                          f"Threat: {fear['threat_species'] or '-'} ({fear['source']}) | " 
                          f"learned {', '.join(fear['learned_associations']) or 'none'} | flight decisions {plan.stats['flight_decisions']}\n"
                          f"Intimacy {e.intimacy_need:.0%} | offspring {e.offspring_need:.0%} | attachment {e.attachment_need:.0%}\n"
-                         f"Sight: {sight} | hearing: {hearing}\n"
+                         f"Vision {env.vision_range(e.position)*CELL:.1f} m | sight: {sight} | hearing: {hearing}\n"
                          f"Food: {cue_text(e.resource_cues[0])} | water: {cue_text(e.resource_cues[1])}\n"
                          f"Eaten {contacts['food_eaten']} | drunk {contacts['water_drunk']} | memory {len(e.memory.cells)} cells\n"
                          f"Target {label(target)} | hand {label(held)} | height {env.elevation[i]:.1f} m\n"
@@ -911,12 +917,14 @@ class LifeViewer(ShowBase):
 
     def update_lighting(self,climate):
         light = climate["daylight"]
-        self.ambient_light.setColor((.045+.48*light,.055+.48*light,.085+.46*light,1.))
+        ambient = climate.get("outdoor_light",light)
+        self.ambient_light.setColor((.006+.48*ambient,.008+.48*ambient,.012+.46*ambient,1.))
         self.sun_light.setColor((.78*light,.74*light,.65*light,1.))
         hour=climate["hour"]
         self.sun_node.setHpr((hour-12.)*15.,-max(0.,light*70.),0.)
         self.setBackgroundColor(.015+.27*light,.025+.39*light,.045+.52*light,1.)
-        flames=sorted(self.pair.env.flames.values(),key=lambda f:-f.fuel_kg)[:4]
+        env = self.pair.env
+        flames=sorted(env.all_fires(),key=lambda f:-env.fire_strength(f))[:8]
         active={f.id for f in flames}
         for oid in self.fire_lights.keys()-active:
             node=self.fire_lights.pop(oid)
@@ -930,7 +938,9 @@ class LifeViewer(ShowBase):
                 node=self.render.attachNewNode(lamp)
                 self.fire_lights[f.id]=node
                 self.render.setLight(node)
-            self.fire_lights[f.id].setPos(f.cell[0]*CELL,f.cell[1]*CELL,.45)
+            strength = env.fire_strength(f)
+            self.fire_lights[f.id].node().setColor((strength,.42*strength,.10*strength,1.))
+            self.fire_lights[f.id].setPos(f.cell[0]*CELL,f.cell[1]*CELL,1. if f.holder is not None else .45)
 
     def toggle_live(self):
         if self.pair.env.finished:
@@ -1006,7 +1016,7 @@ class LifeViewer(ShowBase):
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
                         cached_pose_meshes_per_person=11,
                         geometry_preparation_seconds=self.preparation_seconds,
-                        window_creation_seconds=self.window_creation_seconds, viewer_revision="34",
+                        window_creation_seconds=self.window_creation_seconds, viewer_revision="35",
                         max_simulation_tick_ms=self.max_simulation_tick_ms,
                         report_execution="separate_process_snapshot")
         self.done = True
@@ -1020,7 +1030,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V34 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print("Genesis V35 | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -1032,7 +1042,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V34 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V35 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -1085,7 +1095,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V34 | window closed | finishing report in console...",flush=True)
+                print("Genesis V35 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()
@@ -1105,7 +1115,7 @@ def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
         try:
             viewer.output.mkdir(parents=True, exist_ok=True)
             observation = live_observation(viewer.pair, viewer.output.name)
-            observation["viewer"] = {"revision":"34",
+            observation["viewer"] = {"revision":"35",
                                      "geometry_preparation_seconds":viewer.preparation_seconds,
                                      "window_creation_seconds":viewer.window_creation_seconds,
                                      "max_simulation_tick_ms":viewer.max_simulation_tick_ms,
