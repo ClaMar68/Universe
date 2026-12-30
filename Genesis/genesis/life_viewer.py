@@ -748,25 +748,28 @@ class Arena:
 
 
 class LifeViewer(ShowBase):
-    def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G, seeds=None):
+    def __init__(self, output, memory_before, decisions=DECISIONS_PER_BOT, tick_interval=TICK_INTERVAL, gravity=G, seeds=None, prophet=False):
         if type(decisions) is not int or decisions <= 0:
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
-        run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v37 | Adam and Eva | forest clearing\n"
+        run_output = create_run_directory(output, "3d", seeds, gravity, prophet=prophet)
+        revision = "38" if prophet else "37"
+        loadPrcFileData("", f"window-title Genesis v{revision} | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V37 | preparing world and 3D geometry before opening the window...",flush=True)
-        pair = BenchmarkPair(gravity=gravity,seeds=seeds)
+        print(f"Genesis V{revision} | preparing world and 3D geometry before opening the window...",flush=True)
+        pair = BenchmarkPair(gravity=gravity,seeds=seeds,prophet=prophet)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V37 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V{revision} | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V37 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V{revision} | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
+        self.viewer_revision = revision
+        self.prophet_panel = None
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
         self.setBackgroundColor(.12, .16, .20, 1)
@@ -794,7 +797,7 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V37 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V{revision} / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -830,7 +833,7 @@ class LifeViewer(ShowBase):
         self.last_ui = 0.
         self.next_tick = None
         self.report = None
-        self.accept("escape", self.userExit)
+        self.accept("escape", self.escape_pressed)
         self.accept("space", self.toggle_live)
         self.accept("f", self.change_speed)
         self.follow = None
@@ -843,6 +846,11 @@ class LifeViewer(ShowBase):
         self.accept("wheel_down", self.zoom, [1.25])
         self.accept("arrow_left", self.rotate, [-.25])
         self.accept("arrow_right", self.rotate, [.25])
+        if prophet:
+            from .prophet_panel import ProphetPanel
+            self.prophet_panel=ProphetPanel(self)
+            self.accept("p",self.prophet_panel.toggle)
+            self.help.setText(self.help.getText()+" | P Eva")
         self.taskMgr.add(self.update, "life-benchmark", sort=0)
         self.jobs = None
         self.refresh("Warm-up / shared habitat and human meshes")
@@ -997,8 +1005,17 @@ class LifeViewer(ShowBase):
             self.fire_lights[f.id].node().setColor((strength,.42*strength,.10*strength,1.))
             self.fire_lights[f.id].setPos(f.cell[0]*CELL,f.cell[1]*CELL,1. if f.holder is not None else .45)
 
+    def typing_prophet(self):
+        return self.prophet_panel is not None and self.prophet_panel.editing
+
+    def escape_pressed(self):
+        if self.prophet_panel is not None and self.prophet_panel.visible:
+            self.prophet_panel.close()
+        else:
+            self.userExit()
+
     def toggle_live(self):
-        if self.pair.env.finished:
+        if self.typing_prophet() or self.pair.env.finished:
             return
         if not self.done and self.start is not None and self.live:
             now = time.perf_counter()
@@ -1011,14 +1028,14 @@ class LifeViewer(ShowBase):
         self.refresh("Observation paused" if not self.live else "Live observation | no reset")
 
     def change_speed(self):
-        if not self.done:
+        if self.typing_prophet() or not self.done:
             return
         intervals = (TICK_INTERVAL, .10, .03, 0.)
         index = min(range(len(intervals)), key=lambda i: abs(intervals[i]-self.tick_interval))
         self.tick_interval = intervals[(index+1)%len(intervals)]
         self.next_tick = None
         mode = f"{self.tick_interval:.2f} s/tick" if self.tick_interval else "one tick per frame"
-        self.help.setText(f"F speed: {mode} | 1 Adam | 2 Eva | Home overview | Space pause | Esc")
+        self.help.setText(f"F speed: {mode} | 1 Adam | 2 Eva | Home overview | Space pause | Esc"+(" | P Eva" if self.prophet_panel else ""))
 
     def overview_camera(self):
         center = (self.pair.env.min_cell+(self.pair.env.size-1)/2)*CELL
@@ -1027,6 +1044,8 @@ class LifeViewer(ShowBase):
         self.camera.lookAt(center, center, 0)
 
     def select_person(self, index):
+        if self.typing_prophet():
+            return
         self.follow = index
         self.view_distance = 2.8
         self.orbit = 0.
@@ -1036,10 +1055,14 @@ class LifeViewer(ShowBase):
             self.update_camera()
 
     def zoom(self, factor):
+        if self.typing_prophet():
+            return
         if self.follow is not None:
             self.view_distance = min(12., max(.65, self.view_distance*factor))
 
     def rotate(self, delta):
+        if self.typing_prophet():
+            return
         if self.follow is not None:
             self.orbit += delta
 
@@ -1071,12 +1094,13 @@ class LifeViewer(ShowBase):
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
                         cached_pose_meshes_per_person=11,
                         geometry_preparation_seconds=self.preparation_seconds,
-                        window_creation_seconds=self.window_creation_seconds, viewer_revision="36",
+                        window_creation_seconds=self.window_creation_seconds, viewer_revision=self.viewer_revision,
                         max_simulation_tick_ms=self.max_simulation_tick_ms,
-                        report_execution="separate_process_snapshot")
+                        report_execution="separate_process_snapshot",
+                        interactive_prophet=self.prophet_panel is not None)
         self.done = True
         self.next_tick = None
-        self.help.setText("F speed | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc")
+        self.help.setText("F speed | 1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc"+(" | P Eva" if self.prophet_panel else ""))
         try:
             captured = deepcopy(self.pair)
             self.jobs = ReportWorker()
@@ -1085,7 +1109,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V37 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print(f"Genesis V{self.viewer_revision} | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -1097,7 +1121,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V37 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V{self.viewer_revision} | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -1107,6 +1131,10 @@ class LifeViewer(ShowBase):
         now = time.perf_counter()
         if self.poll_report():
             self.refresh("Live observation | no reset" if self.live else "Observation paused")
+        if self.prophet_panel is not None:
+            self.prophet_panel.refresh()
+            if self.prophet_panel.editing:
+                return task.cont
         if self.warmup > 0:
             self.warmup -= 1
             return task.cont
@@ -1150,7 +1178,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V37 | window closed | finishing report in console...",flush=True)
+                print(f"Genesis V{self.viewer_revision} | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()
@@ -1162,15 +1190,15 @@ class LifeViewer(ShowBase):
             self.close_background()
 
 
-def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
-    viewer = LifeViewer(output, memory_before, gravity=gravity, seeds=seeds)
+def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None, prophet=False):
+    viewer = LifeViewer(output, memory_before, gravity=gravity, seeds=seeds, prophet=prophet)
     try:
         viewer.run()
     finally:
         try:
             viewer.output.mkdir(parents=True, exist_ok=True)
             observation = live_observation(viewer.pair, viewer.output.name)
-            observation["viewer"] = {"revision":"36",
+            observation["viewer"] = {"revision":viewer.viewer_revision,
                                      "geometry_preparation_seconds":viewer.preparation_seconds,
                                      "window_creation_seconds":viewer.window_creation_seconds,
                                      "max_simulation_tick_ms":viewer.max_simulation_tick_ms,

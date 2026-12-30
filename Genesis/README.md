@@ -138,6 +138,20 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Von V15 bis V33 regenerierten ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage. V34 ersetzt dieses Verhalten durch die saisonale Regeneration. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
+### V38 – Optionaler Prophetenkanal (V37-Testwelt)
+
+Die Figuren- und Weltphysik aus V37 bleibt unverändert. Der Prophetenkanal ist ausdrücklich ein zusätzlicher Beobachtermodus und keine Voraussetzung für die normalen unbeeinflussten Tests. Auf Windows aus dem Genesis-Verzeichnis starten:
+
+```powershell
+cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --life-test --prophet --output output-v38 2>&1"
+```
+
+- P öffnet die Kommunikation mit Eva; während der Eingabe pausiert die Simulation, nach Enter oder Senden läuft sie weiter (sofern sie nicht vorher manuell pausiert war). Esc schließt zuerst das Dialogfenster. Es gibt keinen direkten Nachrichtenkanal zu Adam.
+- Beispiele: „Wie geht es dir?“, „Was hast du in der Hand?“, „Nimm einen Stock“, „Nimm den brennenden Ast“, „Lege den Stock ab“, „Trink Wasser“, „Iss etwas“, „Ruh dich aus“ und „Abbrechen“.
+- Die Sprache ist eine begrenzte lokale deutsche Eingabeübersetzung, kein frei sprechendes Sprachmodell und kein Nachweis von Bewusstsein. Fragen zum Zustand werden aus Evas aktuellem Körper- und Angstzustand beantwortet. Unbekannte oder nicht implementierte Anweisungen werden vollständig abgelehnt; kein Teilbefehl wird herausgelöst. „Iss Adam“, „Iss den Löwen“ oder „Iss die Katze“ werden nicht umgesetzt.
+- Ein Auftrag ist eine zeitlich begrenzte Absicht, die vorhandene lokale Wahrnehmung, Erinnerungen, Wegplanung und reguläre Aktionen verwendet. Es wird nicht teleportiert, erschaffen, automatisch gesammelt oder physisch eingegriffen. Durst, Hunger, Gefahr, Schlaf, belegte Hände und andere laufende Vorhaben können die Ausführung verhindern; unbekannte Objekte müssen erst auf normalem Weg gefunden werden. Eine erfolgreiche Ausführung wird erst nach Rückmeldung des tatsächlichen Weltzustands bestätigt. Aufträge haben maximal einen simulierten Tag Gültigkeit. Ausgeführte Aktionen durchlaufen dieselben physikalischen und Lernmechanismen wie bisher. Die vorhandene soziale Beobachtung kann weiterhin zu Lernen durch Beobachtung führen; es gibt keine automatische Wissensübertragung an Adam.
+- Der Modus speichert Nachrichten, Absichten, Ablaufstatus und tatsächlich ausgeführte Handlungen in observation.json und im gegebenenfalls erstellten report.json unter prophet. Ausgabepfad: life-test/3d/prophet. Derselbe Startseed ohne dieselben intervenierenden Nachrichten gewährleistet keinen identischen Versuch. Dialogzeiten sind keine vergleichbaren reinen Leistungsbenchmarks. Der Betrachter trägt Revision 38, die Simulationsbasis weiterhin Revision 37.
+
 ### V37 – Mehrtägiger Waldbrand und brennende Äste
 
 Der begrenzte V36-Waldabschnitt erhält endliche zusätzliche Totholzvorkommen. Der Brand kann dadurch mehrere simulierte Tage bestehen, ohne dass Brennstoff nachgefüllt oder das Feuer wiederholt künstlich entzündet wird. Die tatsächliche Dauer hängt vom Brennstoffbestand und den Wetterzuständen ab.

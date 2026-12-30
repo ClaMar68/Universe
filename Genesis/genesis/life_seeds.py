@@ -68,10 +68,12 @@ def select_life_seeds(reference=False, master=None):
     return LifeSeeds.fixed() if reference else LifeSeeds.from_master(master)
 
 
-def create_run_directory(output, backend, seeds, gravity):
+def create_run_directory(output, backend, seeds, gravity, *, prophet=False):
     if backend not in ("3d", "headless"):
         raise ValueError("Invalid benchmark backend")
     root = Path(output)/"life-test"/backend
+    if prophet:
+        root = root/"prophet"
     root.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     directory = Path(mkdtemp(prefix=f"{timestamp}-{seeds.mode}-", dir=root))
@@ -87,11 +89,15 @@ def create_run_directory(output, backend, seeds, gravity):
         "python": platform.python_version(),
         "seeds": seeds.snapshot(),
     }
+    if prophet:
+        info["observer_revision"] = "38"
+        info["prophet_mode"] = True
+        info["interventions_require_transcript_for_replay"] = True
     (directory/"run.json").write_text(json.dumps(info, indent=2, allow_nan=False), encoding="utf-8")
     (root/"latest-run.txt").write_text(directory.name+"\n", encoding="utf-8")
-    print(f"Genesis V37 | {seeds.mode.upper()} | "
+    print(f"Genesis V{38 if prophet else 37} | {seeds.mode.upper()} | "
           f"world {seeds.world} | Adam {seeds.adam} | Eva {seeds.eva}", flush=True)
     if seeds.replay_argument is not None:
-        print(f"Repeat this run: --life-test {seeds.replay_argument}", flush=True)
+        print(f"Repeat this run: --life-test {seeds.replay_argument}"+(" --prophet (same initial conditions only)" if prophet else ""), flush=True)
     print(f"Run directory: {directory.resolve()}", flush=True)
     return directory

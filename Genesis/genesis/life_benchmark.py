@@ -40,6 +40,7 @@ from .food_chain_trial import FoodChainHabitat, FoodChainLearner, FoodChainSessi
 from .climate_trial import ClimateHabitat, ClimateLearner, ClimateSession
 from .night_trial import NightHabitat, NightLearner
 from .wildfire_trial import WildfireHabitat, WildfireLearner, LongWildfireHabitat, LongWildfireLearner
+from .prophet import ProphetDialogue
 from .life_seeds import LifeSeeds, select_life_seeds, create_run_directory
 
 DECISIONS_PER_BOT = 180
@@ -289,11 +290,14 @@ class BenchmarkSubject:
 
 
 class BenchmarkPair:
-    def __init__(self, seed=None, *, experimental=True, drives=None, gravity=G, version=37, shelter_food=True, seeds=None):
+    def __init__(self, seed=None, *, experimental=True, drives=None, gravity=G, version=37, shelter_food=True, seeds=None, prophet=False):
         if seed is not None and seeds is not None:
             raise ValueError("Use either a world seed or a complete seed plan")
         self.seeds = seeds if seeds is not None else LifeSeeds.fixed() if seed is None else LifeSeeds.fixed(seed)
         self.version = version
+        if prophet and (version!=37 or not experimental or not shelter_food):
+            raise ValueError("Prophet dialogue requires the V37 shared experiment")
+        self.prophet = ProphetDialogue() if prophet else None
         learner_type = ({5: ExperimentLearner, 6: FaunaLearner, 7: DiscoveryLearner, 8: PlanningLearner, 9: PlanningLearner,
                          10: FearLearner if shelter_food else PlanningLearner,
                          11: CommunityLearner if shelter_food else PlanningLearner,
@@ -387,7 +391,9 @@ class BenchmarkPair:
             states[i] = self.env.observe(i)
             if isinstance(subject.bot, PlanningLearner):
                 perceptions[i] = self.env.planning_perception(i, states[i])
-                actions[i] = subject.bot.planning_action(states[i], perceptions[i])
+                proposed = self.prophet.choose(self.env,subject.bot,states[i],perceptions[i]) if (
+                    i==1 and self.prophet is not None and self.prophet.active is not None) else None
+                actions[i] = subject.bot.planning_action(states[i],perceptions[i]) if proposed is None else proposed
             else:
                 actions[i] = subject.bot.action(states[i])
             subject.actions[self.env.action_names[actions[i]]] += 1
@@ -428,6 +434,8 @@ class BenchmarkPair:
                 subject.bot.learn(states[i], actions[i], rewards[i], next_state, terminal,
                                   reproduction_reward=self.env.last_reproductive_feedback[i])
             subject.cpu_seconds += time.thread_time()-start
+        if self.prophet is not None and self.prophet.active is not None:
+            self.prophet.after_step(self.env,actions)
         self.ticks += 1
         self.last_actions = actions
         return True
@@ -449,7 +457,7 @@ def live_observation(pair, run_id):
         "both_dead": env.finished,
         "contacts": env.contact_summary(),
         "individuals": [subject.stats(pair, i) for i, subject in enumerate(pair.subjects)],
-    }
+    } | ({"prophet":pair.prophet.snapshot()} if pair.prophet is not None else {})
 
 def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
                      rss_before, peak_before, rss_start, rss_after, peak_after,
@@ -538,6 +546,8 @@ def finish_benchmark(output, pair, decisions, baseline, elapsed, cpu,
         "untrained_evaluation": baseline,
         "bots": stats,
     }
+    if pair.prophet is not None:
+        report["prophet"] = pair.prophet.snapshot()
     temporary_report = output/"report.json.tmp"
     temporary_report.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     temporary_report.replace(output/"report.json")
