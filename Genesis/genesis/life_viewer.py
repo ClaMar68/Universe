@@ -9,7 +9,7 @@ from direct.gui.OnscreenText import OnscreenText
 from panda3d.core import (
     AmbientLight, CardMaker, DirectionalLight, PointLight, Geom, GeomNode,
     GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter,
-    LineSegs, NodePath, TextNode, loadPrcFileData,
+    LineSegs, NodePath, TextNode, TransparencyAttrib, loadPrcFileData,
 )
 from .learning import METABOLIC_MINUTES_PER_TICK, DIRECTIONS
 from .experiment import KINDS, ROCK, STICK, NUT, TREE, FRUIT, BED, CHAIR, G, LOOSE_FOOD, TABLE
@@ -22,6 +22,7 @@ from .innovation_trial import NaturalVessel, NaturalPart, MaterialAssembly
 from .food_chain_trial import Sheep, Carcass, AnimalProxy
 from .climate_trial import Flame
 from .night_trial import DEADWOOD
+from .wildfire_trial import FOREST_LITTER
 from .hud_layout import fit_panel
 from .anticipation_trial import injury_band
 from .background_jobs import ReportWorker
@@ -304,6 +305,8 @@ class Arena:
         self.shelter_node = self.build_shelter()
         self.animal_nodes = {getattr(animal,"identity",animal.species): self.make_animal(animal.species)
                              for animal in pair.env.animals}
+        self.scorch_nodes = {}
+        self.smoke_nodes = {}
         self.previous_env = None
         self.previous_tick = None
         self.update(time.perf_counter())
@@ -442,6 +445,10 @@ class Arena:
             core=self.ball(root,(0.,0.,.16),(.105,.10,.19),(1.,.85,.29,1))
             core.setLightOff()
             return root
+        if obj.kind == FOREST_LITTER:
+            for i in range(3):
+                self.ball(root,(.28*cos(i*2.1),.28*sin(i*2.1),.025),(.30,.12,.028),(.29,.22,.12,1)).setH(i*55)
+            return root
         if obj.kind == DEADWOOD:
             self.ball(root,(0.,0.,.09),(.65,.10,.10),(.32,.23,.15,1)).setH((obj.id*53)%180)
             return root
@@ -479,9 +486,9 @@ class Arena:
             self.box(root,(0,0,.70),(.62,depth,.04),(.49,.34,.21,1))
         elif obj.kind == TREE:
             self.ball(root, (0, 0, 1.28), (.16, .16, 1.28), (.38, .23, .13, 1))
-            self.ball(root, (0, 0, 2.65), (.82, .76, .66), (.16, .36, .12, 1))
-            self.ball(root, (.47, .12, 2.48), (.56, .57, .51), (.21, .43, .14, 1))
-            self.ball(root, (-.44, -.15, 2.58), (.58, .54, .55), (.20, .40, .12, 1))
+            self.ball(root, (0, 0, 2.65), (.82, .76, .66), (.16, .36, .12, 1)).setName("tree-crown")
+            self.ball(root, (.47, .12, 2.48), (.56, .57, .51), (.21, .43, .14, 1)).setName("tree-crown")
+            self.ball(root, (-.44, -.15, 2.58), (.58, .54, .55), (.20, .40, .12, 1)).setName("tree-crown")
         elif obj.kind == ROCK and not obj.portable:
             self.ball(root, (0, 0, 1.10), (1.0, .98, 1.22), (.37, .39, .38, 1)).setH(13)
             self.ball(root, (-.27, .12, .72), (.68, .80, .72), (.34, .36, .34, 1)).setH(47)
@@ -566,6 +573,8 @@ class Arena:
             root.show()
             if isinstance(obj,Flame):
                 scale = max(.22,min(2.,(obj.fuel_kg/.15)**.33))
+                if obj.holder is None and obj.cell in getattr(env,"wildfire_patch",()):
+                    scale *= 1.5
                 root.setScale(scale,scale,scale*(.18 if getattr(obj,"ember",False) else 1.))
             if obj.holder is not None:
                 actor = self.people[obj.holder].actor
@@ -590,6 +599,10 @@ class Arena:
             elif obj.kind == TREE:
                 offset = 0. if hasattr(env,"tree_cells") else .32
                 root.setPos(obj.cell[0]*CELL+offset, obj.cell[1]*CELL+offset, 0.)
+                scorched = obj.id in getattr(env,"scorched_tree_ids",())
+                root.setColorScale(.24,.23,.22,1.) if scorched else root.clearColorScale()
+                for crown in root.findAllMatches("**/tree-crown"):
+                    crown.hide() if scorched else crown.show()
             elif obj.parent is not None:
                 offset = 0. if hasattr(env,"tree_cells") else .32
                 root.setPos(obj.cell[0]*CELL+.45+offset, obj.cell[1]*CELL+offset, obj.height)
@@ -662,6 +675,38 @@ class Arena:
             elif obj.kind == STICK:
                 root.setScale(.65 if obj.fractured else 1., 1., 1.)
 
+    def update_wildfire(self,env):
+        burned = getattr(env,"scorched_cells",set())
+        for cell in self.scorch_nodes.keys()-burned:
+            self.scorch_nodes.pop(cell).removeNode()
+        for cell in burned-self.scorch_nodes.keys():
+            card = CardMaker("scorched-ground")
+            card.setFrame(-CELL/2,CELL/2,-CELL/2,CELL/2)
+            node = self.root.attachNewNode(card.generate())
+            node.setP(-90)
+            node.setPos(cell[0]*CELL,cell[1]*CELL,.029)
+            node.setColor(.10,.085,.07,1.)
+            node.setTwoSided(True)
+            self.scorch_nodes[cell] = node
+        active = {c:f for c,f in getattr(env,"flames",{}).items() if c in getattr(env,"wildfire_patch",())}
+        for cell in self.smoke_nodes.keys()-active.keys():
+            self.smoke_nodes.pop(cell).removeNode()
+        for cell,fire in active.items():
+            if cell not in self.smoke_nodes:
+                node = self.root.attachNewNode("smoke-plume")
+                node.setPos(cell[0]*CELL,cell[1]*CELL,0.)
+                node.setTransparency(TransparencyAttrib.MAlpha)
+                node.setDepthWrite(False)
+                node.setLightOff()
+                for n in range(4):
+                    self.ball(node,(.20*n,0.,.8+.65*n),(.26+.19*n,.25+.18*n,.40+.16*n),
+                              (.29+.025*n,.28+.025*n,.27+.025*n,.25-.035*n))
+                self.smoke_nodes[cell] = node
+            node = self.smoke_nodes[cell]
+            node.setH((env.ticks*2+cell[0]*19+cell[1]*11)%360)
+            node.setScale(.45 if fire.ember else 1.)
+            node.setColorScale(1.,1.,1.,.35 if fire.ember else 1.)
+
     def update(self, now, animate=False, tick_interval=TICK_INTERVAL):
         env = self.pair.env
         changed = env is not self.previous_env
@@ -687,6 +732,7 @@ class Arena:
                 else:
                     node.hide()
             self.update_objects(env)
+            self.update_wildfire(env)
             self.update_animals(env)
         for i, (person, body) in enumerate(zip(self.people, env.bodies)):
             person.place(body, now, changed, animate, env.elevation[i], tick_interval, env.micro_paths[i], env.ticks,
@@ -701,19 +747,19 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v35 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v36 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V35 | preparing world and 3D geometry before opening the window...",flush=True)
+        print("Genesis V36 | preparing world and 3D geometry before opening the window...",flush=True)
         pair = BenchmarkPair(gravity=gravity,seeds=seeds)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V35 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V36 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V35 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V36 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
@@ -742,7 +788,7 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V35 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V36 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -808,7 +854,9 @@ class LifeViewer(ShowBase):
                             f"Year {climate['year']} | {climate['season'].capitalize()} {climate['season_day']}/{env.climate.season_days} | "
                             f"outside {climate['temperature_c']:.1f} C | light {climate['daylight']:.0%} | rain {climate['rain']:.0%} | fires {len(env.flames)} | carried {len(env.carried_fires)}\n"
                             f"Food {env.food_remaining()} | regrown {env.regrown_food} | shelter {env.shelter_stock()} | "
-                            f"water {env.source_ml/1000:.1f} L | stored {env.shelter_water()} ml")
+                            f"water {env.source_ml/1000:.1f} L | stored {env.shelter_water()} ml\n"
+                            f"Forest burn: {len(env.scorched_cells)*4} / {len(env.wildfire_patch)*4} m2 | " 
+                            f"active {sum(c in env.wildfire_patch for c in env.flames)}")
         display,scale=fit_panel(status_text,self.getAspectRatio(),top=.16,bottom=1.61,maximum=.030,columns=74)
         self.status.setText(display)
         self.status.setScale(scale)
@@ -880,7 +928,7 @@ class LifeViewer(ShowBase):
                          f"Threat: {fear['threat_species'] or '-'} ({fear['source']}) | " 
                          f"learned {', '.join(fear['learned_associations']) or 'none'} | flight decisions {plan.stats['flight_decisions']}\n"
                          f"Intimacy {e.intimacy_need:.0%} | offspring {e.offspring_need:.0%} | attachment {e.attachment_need:.0%}\n"
-                         f"Vision {env.vision_range(e.position)*CELL:.1f} m | sight: {sight} | hearing: {hearing}\n"
+                         f"Vision {env.vision_range(e.position)*CELL:.1f} m | smoke {env.smoke_at(e.position):.0%} | sight: {sight} | hearing: {hearing}\n"
                          f"Food: {cue_text(e.resource_cues[0])} | water: {cue_text(e.resource_cues[1])}\n"
                          f"Eaten {contacts['food_eaten']} | drunk {contacts['water_drunk']} | memory {len(e.memory.cells)} cells\n"
                          f"Target {label(target)} | hand {label(held)} | height {env.elevation[i]:.1f} m\n"
@@ -1016,7 +1064,7 @@ class LifeViewer(ShowBase):
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
                         cached_pose_meshes_per_person=11,
                         geometry_preparation_seconds=self.preparation_seconds,
-                        window_creation_seconds=self.window_creation_seconds, viewer_revision="35",
+                        window_creation_seconds=self.window_creation_seconds, viewer_revision="36",
                         max_simulation_tick_ms=self.max_simulation_tick_ms,
                         report_execution="separate_process_snapshot")
         self.done = True
@@ -1030,7 +1078,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V35 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print("Genesis V36 | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -1042,7 +1090,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V35 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V36 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -1095,7 +1143,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V35 | window closed | finishing report in console...",flush=True)
+                print("Genesis V36 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()
@@ -1115,7 +1163,7 @@ def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
         try:
             viewer.output.mkdir(parents=True, exist_ok=True)
             observation = live_observation(viewer.pair, viewer.output.name)
-            observation["viewer"] = {"revision":"35",
+            observation["viewer"] = {"revision":"36",
                                      "geometry_preparation_seconds":viewer.preparation_seconds,
                                      "window_creation_seconds":viewer.window_creation_seconds,
                                      "max_simulation_tick_ms":viewer.max_simulation_tick_ms,

@@ -9,7 +9,7 @@ from genesis.planning import neighbor
 
 class NightTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair()
+        self.pair = BenchmarkPair(version=35)
         self.env = self.pair.env
         self.env.ticks = 26*DAY_TICKS
         self.env.rain = 0.
@@ -115,7 +115,7 @@ class NightTests(unittest.TestCase):
         self.assertTrue(e.contact_summary()["night_v35"]["deadwood"]["conserved"])
 
     def test_normal_learning_and_report(self):
-        p=BenchmarkPair()
+        p=BenchmarkPair(version=35)
         for _ in range(300):
             if p.env.finished:
                 break
