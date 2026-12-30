@@ -54,11 +54,13 @@ def main():
             if args.inhabitant:
                 print(f"Genesis | Manual inhabitant | world {world['meta']['fingerprint']}",flush=True)
                 if args.no_open:
-                    from .inhabitant import LocalRegion, ManualPerson, archaic_adam
+                    from .inhabitant import LocalRegion, ManualPerson, archaic_adam, archaic_eva, place_eva
                     region=LocalRegion(world)
-                    person=ManualPerson(region)
+                    eva=place_eva(region)
+                    person=ManualPerson(region,companion=eva)
                     mesh=archaic_adam()
-                    print(f"Local area: {2*region.radius:.0f} x {2*region.radius:.0f} m | origin: {region.origin_km} km | feet: {person.feet} m | {mesh.triangle_count:,} body triangles | no AI")
+                    eva_mesh=archaic_eva()
+                    print(f"Local area: {2*region.radius:.0f} x {2*region.radius:.0f} m | origin: {region.origin_km} km | feet: {person.feet} m | Adam {mesh.triangle_count:,} / Eva {eva_mesh.triangle_count:,} body triangles | no AI")
                     return
                 try:
                     from .inhabitant_viewer import InhabitantViewer

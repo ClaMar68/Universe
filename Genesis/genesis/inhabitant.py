@@ -1,13 +1,15 @@
 from dataclasses import dataclass
-from math import cos, sin, radians, hypot, ceil
+from math import cos, sin, radians, degrees, atan2, hypot, ceil
 import numpy as np
 
-from .humans import HumanMesh
+from .humans import HumanMesh, ASSET_DIR
 from .terrain import Terrain, _noise, _smooth, BIOME_COLORS
 
 
 BODY_HEIGHT = 1.78
 BODY_RADIUS = .29
+EVA_HEIGHT = 1.63
+EVA_RADIUS = .25
 WALK_SPEED = 1.45
 RUN_SPEED = 3.2
 LOCAL_STEP = 2.
@@ -21,47 +23,21 @@ def eye_start(mesh):
     return int(indices[0])
 
 
-def archaic_adam():
-    source = HumanMesh.load('adam')
-    v = source.vertices.copy()
-    c = source.colors.copy()
-    j = source.joints.copy()
-    x, y, z = v.T.copy()
-    eye_index = eye_start(source)
-    eyes = v[eye_index:].copy()
-    eye_y = float(eyes[:, 1].mean())
-    eye_x = float(np.abs(eyes[:, 0]).mean())
-    eye_z = float(eyes[:, 2].mean())
-    head = _smooth((y-eye_y+.16)/.06)
-    brow = np.exp(-((np.abs(x)-eye_x)/.034)**4-((y-eye_y-.022)/.014)**2-((z-eye_z-.008)/.045)**2)
-    crown = _smooth((y-eye_y-.035)/.075)
-    jaw = np.exp(-((y-eye_y+.085)/.052)**2-((z-eye_z+.025)/.07)**2)
-    nose = np.exp(-((y-eye_y+.023)/.035)**2-((z-eye_z-.020)/.037)**2-((x)/.032)**4)
-    v[:, 0] += x*(.055*head+.12*jaw+.17*nose)
-    v[:, 1] -= .015*crown
-    v[:, 2] += .010*brow-.010*crown+.006*jaw
-    v[eye_index:] = eyes
-    eye_pupil = c[eye_index:, :3].max(axis=1)<.5
-    eye_iris = eye_pupil & (c[eye_index:, :3].max(axis=1)>.05)
-    c[eye_index:, :3][eye_iris] = (.23,.13,.075)
-    skin_end = int(np.flatnonzero(c[:eye_index,0]<c[:eye_index,1])[0])
-    skin_rgb = np.asarray((.46,.295,.19))
-    shade = .94+.06*np.sin(x*45.+y*49.+z*28.)**2
-    c[:skin_end,:3] *= np.asarray((.68,.64,.57))
-    tights = (np.arange(len(v))>=skin_end)&(np.arange(len(v))<eye_index)
-    shorts = tights & (y>.70)&(y<1.035)
-    c[tights & ~shorts,:3] = skin_rgb*shade[tights & ~shorts,None]
-    c[shorts,:3] = np.asarray((.31,.25,.19))*shade[shorts,None]
-    faces = source.triangles
-    helper_faces = tights[faces].all(axis=1)
-    center = source.vertices[faces].mean(axis=1)
-    overlaps = helper_faces & ((np.abs(center[:,0])>.465)|(center[:,1]>eye_y-.147))
-    mesh = HumanMesh(v,faces[~overlaps].copy(),c,source.weights.copy(),j)
-    scale = BODY_HEIGHT / float(np.ptp(mesh.pose()[:,2]))
-    mesh.vertices *= scale
-    mesh.joints *= scale
+def world_human(name):
+    if name not in ('adam','eva'):
+        raise ValueError('Unknown world inhabitant')
+    with np.load(ASSET_DIR/f'world_{name}.npz',allow_pickle=False) as data:
+        mesh=HumanMesh(*(data[key].copy() for key in ('vertices','triangles','colors','weights','joints')))
     mesh.validate()
     return mesh
+
+
+def archaic_adam():
+    return world_human('adam')
+
+
+def archaic_eva():
+    return world_human('eva')
 
 
 @dataclass(frozen=True)
@@ -181,6 +157,30 @@ class LocalRegion:
         return np.stack((x,y,h),-1).astype(np.float32),colors.astype(np.float32)
 
 
+@dataclass(frozen=True)
+class StationaryPerson:
+    x: float
+    y: float
+    z: float
+    heading: float
+    radius: float = EVA_RADIUS
+    height: float = EVA_HEIGHT
+
+    @property
+    def feet(self):
+        return self.x,self.y,self.z
+
+
+def place_eva(region):
+    for distance in (3.3,2.7,2.1):
+        for angle in (0.,45.,-45.,90.,-90.,135.,-135.,180.):
+            x,y=-distance*sin(radians(angle)),distance*cos(radians(angle))
+            if region.can_stand(x,y):
+                heading=degrees(atan2(x,-y))%360.
+                return StationaryPerson(x,y,float(region.ground(x,y)),heading)
+    raise ValueError('No suitable standing place for Eva near the start')
+
+
 @dataclass
 class ManualPerson:
     region: LocalRegion
@@ -190,6 +190,7 @@ class ManualPerson:
     pitch: float = -5.
     distance: float = 0.
     speed: float = 0.
+    companion: StationaryPerson | None = None
 
     @property
     def feet(self):
@@ -221,6 +222,8 @@ class ManualPerson:
                 if not (u or v):
                     continue
                 if not self.region.can_stand(x,y):
+                    continue
+                if self.companion is not None and hypot(x-self.companion.x,y-self.companion.y)<BODY_RADIUS+self.companion.radius:
                     continue
                 if abs(float(self.region.ground(x,y))-float(self.region.ground(a,b)))>.75*hypot(u,v)+.006:
                     continue

@@ -6,9 +6,9 @@ from direct.gui.OnscreenText import OnscreenText
 from panda3d.core import (
     AmbientLight, ClockObject, DirectionalLight, Fog, Geom, GeomNode,
     GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter, Point3,
-    TextNode, WindowProperties, loadPrcFileData,
+    TextNode, WindowProperties, Shader, loadPrcFileData,
 )
-from .inhabitant import LocalRegion, ManualPerson, archaic_adam, eye_start, LOCAL_STEP, BODY_HEIGHT
+from .inhabitant import LocalRegion, ManualPerson, archaic_adam, archaic_eva, place_eva, eye_start, LOCAL_STEP, BODY_HEIGHT, EVA_HEIGHT
 from .viewer import ground_texture
 
 
@@ -158,11 +158,64 @@ def scenery_geometry(region):
     return trees.node('trees'),rocks.node('stones'),grass.node('grass')
 
 
+def skin_shader():
+    vertex="""#version 130
+uniform mat4 p3d_ModelViewProjectionMatrix;
+uniform mat4 p3d_ModelViewMatrix;
+uniform mat4 p3d_ViewMatrix;
+uniform mat3 p3d_NormalMatrix;
+in vec4 p3d_Vertex;
+in vec3 p3d_Normal;
+in vec4 p3d_Color;
+out vec3 normalView;
+out vec3 positionView;
+out vec3 localPosition;
+out vec3 sunlight;
+out vec4 bodyColor;
+void main() {
+    normalView=normalize(p3d_NormalMatrix*p3d_Normal);
+    positionView=(p3d_ModelViewMatrix*p3d_Vertex).xyz;
+    localPosition=p3d_Vertex.xyz;
+    sunlight=normalize(mat3(p3d_ViewMatrix)*vec3(-0.43,-0.48,0.76));
+    bodyColor=p3d_Color;
+    gl_Position=p3d_ModelViewProjectionMatrix*p3d_Vertex;
+}
+"""
+    fragment="""#version 130
+in vec3 normalView;
+in vec3 positionView;
+in vec3 localPosition;
+in vec3 sunlight;
+in vec4 bodyColor;
+out vec4 fragmentColor;
+float grain(vec3 p) {
+    return fract(sin(dot(mod(p,289.0),vec3(12.9898,78.233,37.719)))*43758.5453);
+}
+void main() {
+    vec3 n=normalize(normalView);
+    vec3 light=normalize(sunlight);
+    vec3 eye=normalize(-positionView);
+    vec3 halfVector=normalize(light+eye);
+    float r=max(max(bodyColor.r,bodyColor.g),bodyColor.b);
+    float skin=smoothstep(.10,.19,r)*(1.0-smoothstep(.54,.72,r));
+    float pore=grain(floor(localPosition*1600.0));
+    float mottling=1.0+skin*(pore-.5)*.045;
+    vec3 base=pow(clamp(bodyColor.rgb,0.0,1.0),vec3(2.2))*mottling;
+    float diffuse=max(0.0,dot(n,light));
+    float specular=pow(max(0.0,dot(n,halfVector)),42.0)*diffuse;
+    float shine=mix(.004,.012,skin)+.015*smoothstep(.55,.75,r);
+    vec3 lit=base*(vec3(.55,.58,.63)+diffuse*vec3(.80,.73,.60))+specular*shine;
+    fragmentColor=vec4(pow(clamp(lit,0.0,1.0),vec3(1.0/2.2)),1.0);
+}
+"""
+    return Shader.make(Shader.SL_GLSL,vertex,fragment)
+
+
 def person_geometry(mesh,points,head_threshold):
     points=points.copy()
     points[:,2]-=points[:,2].min()
     normals=mesh.normals(points)
-    data=GeomVertexData('Adam',GeomVertexFormat.getV3n3c4(),Geom.UHStatic)
+    data=GeomVertexData('adult body',GeomVertexFormat.getV3n3c4(),Geom.UHStatic)
     data.setNumRows(len(points))
     v,n,c=(GeomVertexWriter(data,key) for key in ('vertex','normal','color'))
     for point,normal,color in zip(points,normals,mesh.colors):
@@ -197,17 +250,21 @@ def prepare_region(world):
     threshold=float(mesh.vertices[eye_start(mesh):,1].mean())-.125
     poses=[person_geometry(mesh,mesh.pose(),threshold)]
     poses.extend(person_geometry(mesh,mesh.pose(2*pi*i/8,walking=True),threshold) for i in range(8))
-    return region,grounds,scenery,poses
+    eva=archaic_eva()
+    eva_threshold=float(eva.vertices[eye_start(eva):,1].mean())-.125
+    eva_pose=person_geometry(eva,eva.pose(),eva_threshold)
+    return region,grounds,scenery,poses,eva_pose
 
 
 class InhabitantViewer(ShowBase):
     def __init__(self,world):
         start=time.perf_counter()
-        print('Genesis | Preparing the local landscape and manual body...',flush=True)
-        self.region,grounds,scenery,poses=prepare_region(world)
-        self.person=ManualPerson(self.region)
+        print('Genesis | Preparing local terrain and two adult body meshes...',flush=True)
+        self.region,grounds,scenery,poses,eva_pose=prepare_region(world)
+        self.companion=place_eva(self.region)
+        self.person=ManualPerson(self.region,heading=(self.companion.heading+180.)%360.,companion=self.companion)
         print(f'Genesis | Geometry prepared in {time.perf_counter()-start:.2f} s | opening window',flush=True)
-        loadPrcFileData('', 'window-title Genesis | World v1 - Manual inhabitant\nwin-size 1440 900\nshow-frame-rate-meter false\n')
+        loadPrcFileData('', 'window-title Genesis | World v1.1 - Adam and Eva\nwin-size 1440 900\nshow-frame-rate-meter false\n')
         super().__init__()
         self.disableMouse()
         self.camLens.setFov(87.)
@@ -232,9 +289,21 @@ class InhabitantViewer(ShowBase):
         light=self.render.attachNewNode(sun)
         light.setHpr(140,-42,0)
         self.actor=self.render.attachNewNode('Adam | manual body')
-        self.actor.setLight(self.render.attachNewNode(ambient))
+        ambient_node=self.render.attachNewNode(ambient)
+        self.actor.setLight(ambient_node)
         self.actor.setLight(light)
         self.actor.setTwoSided(True)
+        material=skin_shader()
+        self.actor.setShader(material)
+        self.eva_actor=self.render.attachNewNode('Eva | stationary body')
+        self.eva_actor.setLight(ambient_node)
+        self.eva_actor.setLight(light)
+        self.eva_actor.setShader(material)
+        self.eva_actor.setTwoSided(True)
+        for node in eva_pose[0]:
+            self.eva_actor.attachNewNode(node)
+        self.eva_actor.setPos(*self.companion.feet)
+        self.eva_actor.setH(self.companion.heading)
         self.poses=[]
         self.eyes=[]
         for (body,head),eye in poses:
@@ -266,7 +335,7 @@ class InhabitantViewer(ShowBase):
         self.accept('window-event',self._window_event)
         self._update_camera()
         self.taskMgr.add(self.update,'manual-inhabitant')
-        print(f'Genesis World v1 | Adam (manual, {BODY_HEIGHT:.2f} m) | no AI | {self.region.radius*2:.0f} m local walking area',flush=True)
+        print(f'Genesis World v1.1 | Adam (manual, {BODY_HEIGHT:.2f} m) | Eva (stationary, {EVA_HEIGHT:.2f} m) | no AI | {self.region.radius*2:.0f} m local walking area',flush=True)
 
     def _key(self,key,down):
         if down:

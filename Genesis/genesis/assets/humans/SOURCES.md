@@ -27,3 +27,27 @@ containing the four named source files, generates the two compressed NPZ files
 and requires NumPy. Both assets ship with the project; runtime needs no
 downloads or MakeHuman installation. The compiler also accepts an intermediate
 JSON containing the parsed groups, morphed positions and collapsed weights.
+
+## Genesis World 1.1 (separate adult models)
+
+`world_adam.npz` and `world_eva.npz` are additional CC0-derived adult body
+assets for the manual continent mode. They use the full `body` surface of the
+same base topology (not the tights helper surface), the same skin weights,
+and the following different adult morphs at the pinned revision:
+
+- [african-male-young.target](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/targets/macrodetails/african-male-young.target)
+- [african-female-young.target](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/targets/macrodetails/african-female-young.target)
+
+Procedural skull, jaw, brow, skin, hair and eye modifications are artistic
+approximations inspired by early humans, not fossil-derived reconstructions.
+The original body topology determines anatomical detail; there is no separate
+medical anatomy or reproduction simulation. Source morph labels are technical
+asset names, not claims about the ethnicity of prehistoric people. From the
+Genesis directory, regenerate both archives with NumPy installed:
+
+```
+python tools/build_world_humans.py <source-directory>
+```
+
+The source directory must contain `base.obj`, both African morphs listed above,
+and `default_weights.mhw`. The old benchmark assets and compiler are unchanged.

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from subprocess import run
 import numpy as np
 
-from genesis.inhabitant import LocalRegion, ManualPerson, archaic_adam, eye_start, BODY_HEIGHT, BODY_RADIUS, WALK_SPEED
+from genesis.inhabitant import LocalRegion, ManualPerson, archaic_adam, archaic_eva, place_eva, eye_start, BODY_HEIGHT, BODY_RADIUS, EVA_HEIGHT, WALK_SPEED
 from genesis.humans import HumanMesh
 from genesis.physics import PhysicsProfile
 from genesis.world import WorldSettings, generate_world, fingerprint, save_world
@@ -62,6 +62,32 @@ class ManualWorldTests(unittest.TestCase):
         self.assertTrue(np.array_equal(HumanMesh.load('adam').vertices,old.vertices))
         self.assertTrue(np.isfinite(model.pose(1.2,True)).all())
 
+    def test_eva_body_is_independent_of_lab_mesh(self):
+        old=HumanMesh.load('eva')
+        adam,eva=archaic_adam(),archaic_eva()
+        self.assertGreater(eva.triangle_count,23000)
+        self.assertAlmostEqual(float(np.ptp(eva.pose()[:,2])),EVA_HEIGHT,places=5)
+        self.assertTrue(np.all(eva.vertices[eye_start(eva):,1]>1.4))
+        self.assertFalse(np.array_equal(eva.vertices,adam.vertices))
+        self.assertFalse(np.array_equal(eva.vertices,old.vertices))
+        self.assertTrue(np.array_equal(HumanMesh.load('eva').vertices,old.vertices))
+        self.assertTrue(np.isfinite(eva.pose()).all())
+
+    def test_eva_faces_adam_and_stays_stationary(self):
+        companion=place_eva(self.region)
+        self.assertEqual(companion,place_eva(self.region))
+        self.assertTrue(self.region.can_stand(companion.x,companion.y))
+        self.assertAlmostEqual(companion.z,float(self.region.ground(companion.x,companion.y)))
+        self.assertAlmostEqual(np.hypot(companion.x,companion.y),3.3)
+        person=ManualPerson(self.region,heading=(companion.heading+180.)%360.,companion=companion)
+        before=companion.feet
+        for _ in range(50):
+            person.move(1,0,.2)
+        distance=np.hypot(person.x-companion.x,person.y-companion.y)
+        self.assertGreaterEqual(distance,BODY_RADIUS+companion.radius-1e-8)
+        self.assertLess(distance,BODY_RADIUS+companion.radius+.15)
+        self.assertEqual(companion.feet,before)
+
     def test_no_motion_without_input_and_normalized_walking(self):
         p=ManualPerson(self.region)
         before=p.feet
@@ -96,6 +122,8 @@ class ManualWorldTests(unittest.TestCase):
             result=run([sys.executable,'-m','genesis','--inhabitant','--no-open','--output',output],cwd=CONFIG.parent,capture_output=True,text=True,check=True)
             self.assertIn('no AI',result.stdout)
             self.assertIn('512 x 512 m',result.stdout)
+            self.assertIn('Adam ',result.stdout)
+            self.assertIn('/ Eva ',result.stdout)
             self.assertEqual(path.read_bytes(),before)
 
 
@@ -110,6 +138,10 @@ class ManualViewerTests(unittest.TestCase):
         viewer=InhabitantViewer(w)
         try:
             self.assertEqual(viewer.mode,0)
+            self.assertEqual(viewer.companion,place_eva(viewer.region))
+            self.assertAlmostEqual(float(viewer.eva_actor.getH())%360,viewer.companion.heading)
+            eva_position=tuple(viewer.eva_actor.getPos())
+            self.assertTrue(np.allclose(eva_position,viewer.companion.feet))
             self.assertTrue(viewer.poses[0][1].isHidden())
             viewer.person.pitch=0.
             viewer._update_camera()
@@ -130,5 +162,7 @@ class ManualViewerTests(unittest.TestCase):
                 values=[im.getGray(x,y) for x in range(60,im.getXSize()-60,40) for y in range(80,im.getYSize()-80,40)]
                 self.assertGreater(max(values)-min(values),.13)
             self.assertEqual(before,fingerprint(w))
+            self.assertEqual(tuple(viewer.eva_actor.getPos()),eva_position)
+            self.assertFalse(viewer.eva_actor.isHidden())
         finally:
             viewer.destroy()
