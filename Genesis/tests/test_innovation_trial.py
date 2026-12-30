@@ -14,7 +14,7 @@ from genesis.water_trial import DIP, VESSEL
 
 class InnovationTests(unittest.TestCase):
     def setUp(self):
-        self.pair=BenchmarkPair()
+        self.pair=BenchmarkPair(version=32)
         self.env=self.pair.env
         self.bot=self.pair.subjects[0].bot
         self.session=self.bot.session

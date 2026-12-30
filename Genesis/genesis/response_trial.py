@@ -79,15 +79,16 @@ class ResponseHabitat(NeedHabitat):
         return self.human_floor_clear(index,cell)
 
     def can_enter_animal_cell(self, animal, cell):
+        identity = getattr(animal,"identity",animal.species)
         delay = self.floor_delay(cell)
         if not delay:
-            self.animal_ground_credit[animal.species] = 0.
+            self.animal_ground_credit[identity] = 0.
             return True
-        credit = self.animal_ground_credit.get(animal.species,0.)+1.-delay
+        credit = self.animal_ground_credit.get(identity,0.)+1.-delay
         if credit >= 1.-1e-12:
-            self.animal_ground_credit[animal.species] = credit-1.
+            self.animal_ground_credit[identity] = credit-1.
             return True
-        self.animal_ground_credit[animal.species] = credit
+        self.animal_ground_credit[identity] = credit
         self.obstruction_events[animal.species] += 1
         animal.counters["obstruction_delayed_moves"] += 1
         for i,b in enumerate(self.bodies):

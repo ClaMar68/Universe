@@ -206,8 +206,8 @@ class ForestHabitat(LandscapeHabitat):
             "shore_cells": [list(c) for c in sorted(self.shore)],
             "pond_depth_m": self.pond_depth_m,
             "lion_hunt_hunger": self.hunting_hunger,
-            "animals": [{"species":a.species,"counters":dict(self.zone_counters[a.species]),
-                         "visited_cells":len(self.visited_zones[a.species])} for a in self.animals],
+            "animals": [{"species":a.species,"counters":dict(self.zone_counters[getattr(a,"identity",a.species)]),
+                         "visited_cells":len(self.visited_zones[getattr(a,"identity",a.species)])} for a in self.animals],
         }
         return data
 

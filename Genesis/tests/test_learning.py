@@ -198,7 +198,8 @@ class LearningTests(unittest.TestCase):
             self.assertEqual(json.loads((root/"run.json").read_text())["seeds"], report["seeds"])
             self.assertGreater(report["training_world_ticks"], 0)
             self.assertLessEqual(report["training_world_ticks"], 1000)
-            self.assertLessEqual(report["contacts"]["remaining_food"], report["contacts"]["initial_food"])
+            self.assertLessEqual(report["contacts"]["remaining_food"], report["contacts"]["food_regrowth"]["total_food_supplied"])
+            self.assertTrue(report["contacts"]["food_regrowth"]["conserved"])
             self.assertEqual(report["actual_total_decisions"], sum(x["decisions"] for x in report["bots"]))
             for item in report["bots"]:
                 path = root/(item["name"].lower()+"-model.json")

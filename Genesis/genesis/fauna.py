@@ -347,10 +347,10 @@ class FaunaHabitat(ExperimentHabitat):
         else:
             prey.damage["lion"] += damage
             prey.counters["lion_attacks"] += 1
-            self.animal_event(lion, "cat_attacked")
+            self.animal_event(lion, prey.species+"_attacked")
         if not prey.alive:
             lion.counters["prey_killed"] += 1
-            lion.hunger = clip(lion.hunger-.65)
+            self.on_lion_kill(prey, index)
             if index is not None:
                 self.fauna_contacts[index]["death_by_lion"] += 1
                 prey.signaling, prey.offer = False, 0
@@ -363,7 +363,10 @@ class FaunaHabitat(ExperimentHabitat):
                 self.animal_event(lion, "human_died", index)
             else:
                 prey.behavior = "dead"
-                self.animal_event(lion, "cat_died")
+                self.animal_event(lion, "cat_died" if prey.species=="cat" else prey.species+"_killed_by_lion")
+
+    def on_lion_kill(self, prey, index):
+        self.lion.hunger = clip(self.lion.hunger-.65)
 
     def human_or_cat_prey(self):
         lion = self.lion

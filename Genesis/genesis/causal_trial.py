@@ -152,7 +152,7 @@ class CausalHabitat(CommunityHabitat):
             actors.append((1-index, peer.position))
         for animal in self.animals:
             if animal.alive and animal.position in visible:
-                actors.append((animal.species, animal.position))
+                actors.append((getattr(animal,"identity",animal.species), animal.position))
         walls = frozenset((pos, neighbor(pos, action)) for action in range(4)
                           if self.neighbor(pos, action) == pos)
         fear = self.update_fear(index)

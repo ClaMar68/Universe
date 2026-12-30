@@ -79,7 +79,7 @@ class StateHabitat(WaterHabitat):
                 memory[oid] = data
             for animal in self.animals:
                 if animal.position in visible:
-                    self.animal_states[index][animal.species] = (
+                    self.animal_states[index][getattr(animal,"identity",animal.species)] = (
                         animal.position, "alive" if animal.alive else "dead", self.ticks)
         selected = self.selected(index)
         held = self.held(index)

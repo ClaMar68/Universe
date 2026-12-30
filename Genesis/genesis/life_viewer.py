@@ -19,6 +19,7 @@ from .humans import HumanMesh
 from .fauna import MEAT, SHELTER
 from .water_trial import VESSEL, Vessel
 from .innovation_trial import NaturalVessel, NaturalPart, MaterialAssembly
+from .food_chain_trial import Sheep, Carcass, AnimalProxy
 from .anticipation_trial import injury_band
 from .background_jobs import ReportWorker
 from .life_seeds import select_life_seeds, create_run_directory
@@ -298,7 +299,7 @@ class Arena:
         self.people = [PersonVisual(self.root, s.bot.name) for s in pair.subjects]
         self.object_nodes = {oid: self.make_object(obj) for oid, obj in pair.env.objects.items()}
         self.shelter_node = self.build_shelter()
-        self.animal_nodes = {animal.species: self.make_animal(animal.species)
+        self.animal_nodes = {getattr(animal,"identity",animal.species): self.make_animal(animal.species)
                              for animal in pair.env.animals}
         self.previous_env = None
         self.previous_tick = None
@@ -357,6 +358,24 @@ class Arena:
 
     def make_animal(self, species):
         root = self.root.attachNewNode(species)
+        if species == "sheep":
+            wool = (.82,.79,.69,1)
+            dark = (.22,.20,.18,1)
+            face = (.37,.32,.26,1)
+            self.ball(root,(0,-.10,.65),(.39,.61,.41),wool)
+            for x,y,z in ((-.23,-.33,.79),(.23,-.33,.79),(-.24,.04,.81),(.24,.04,.81),(0,-.28,.97),(0,.14,.97)):
+                self.ball(root,(x,y,z),(.23,.27,.20),wool)
+            self.ball(root,(0,.32,.80),(.23,.25,.30),wool)
+            self.ball(root,(0,.57,.74),(.19,.28,.22),face)
+            self.ball(root,(0,.78,.70),(.14,.12,.11),dark)
+            for side in (-1,1):
+                self.ball(root,(side*.20,.52,.86),(.14,.055,.066),face)
+                self.ball(root,(side*.125,.67,.80),(.035,.024,.035),dark)
+                for y in (-.37,.25):
+                    self.ball(root,(side*.22,y,.27),(.066,.075,.27),face)
+                    self.ball(root,(side*.22,y,.045),(.078,.10,.045),dark)
+            self.ball(root,(0,-.71,.68),(.095,.12,.105),wool)
+            return root
         lion = species == "lion"
         coat = (.74, .53, .28, 1) if lion else (.47, .48, .50, 1)
         lighter = (.86, .70, .47, 1) if lion else (.68, .69, .70, 1)
@@ -384,19 +403,41 @@ class Arena:
         return root
 
     def update_animals(self, env):
+        groups = {}
         for animal in env.animals:
-            node = self.animal_nodes[animal.species]
-            x, y = animal.position
-            node.setPos(x*CELL, y*CELL, 0.)
+            if isinstance(animal,Sheep) and animal.alive:
+                groups.setdefault(animal.position,[]).append(animal.uid)
+        for animal in env.animals:
+            identity = getattr(animal,"identity",animal.species)
+            if identity not in self.animal_nodes:
+                self.animal_nodes[identity] = self.make_animal(animal.species)
+            node = self.animal_nodes[identity]
+            x,y = animal.position
+            dx,dy = 0.,0.
+            if isinstance(animal,Sheep):
+                scale = max(.38,min(1.05,(animal.mass_kg/50.)**(1/3)))
+                node.setScale(scale)
+                group = groups.get(animal.position,[])
+                if animal.alive and len(group)>1:
+                    angle = 2*pi*group.index(animal.uid)/len(group)
+                    dx,dy = .48*cos(angle),.48*sin(angle)
+                node.setColorScale(1,1,1,1) if animal.alive else node.setColorScale(.64,.62,.56,1)
+            node.setPos(x*CELL+dx,y*CELL+dy,0.)
             node.setH(180+animal.heading*90)
             node.setR(0 if animal.alive else 90)
             if not animal.alive:
-                node.setZ(.37 if animal.species == "lion" else .11)
+                node.setZ(.37 if animal.species in ("lion","sheep") else .11)
             elif animal.behavior == "resting":
-                node.setZ(-.07 if animal.species == "lion" else -.019)
+                node.setZ(-.07 if animal.species in ("lion","sheep") else -.019)
 
     def make_object(self, obj):
         root = self.root.attachNewNode(f"{KINDS[obj.kind]}-{obj.id}")
+        if isinstance(obj,AnimalProxy):
+            return root
+        if isinstance(obj,Carcass):
+            if obj.human_accessible:
+                self.ball(root,(0.,0.,.045),(.17,.13,.045),(.40,.27,.20,1)).setName("remains")
+            return root
         if obj.kind == BED:
             wood = (.34, .23, .14, 1)
             for x in (-.35, .35):
@@ -544,6 +585,12 @@ class Arena:
             elif obj.kind == NUT:
                 root.find("shell").hide() if obj.fractured else root.find("shell").show()
                 root.find("kernel").show() if obj.fractured else root.find("kernel").hide()
+            elif isinstance(obj,Carcass):
+                if obj.human_accessible:
+                    node = root.find("remains")
+                    node.setColor(.31,.28,.19,1) if obj.aged else node.setColor(.40,.27,.20,1)
+                    factor = max(.18,(obj.portions/max(1,obj.initial_portions))**(1/3))
+                    node.setScale(.17*factor,.13*factor,.045*factor)
             elif obj.kind == MEAT:
                 for n in range(4):
                     node = root.find(f"meat-{n}")
@@ -636,19 +683,19 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v32 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v33 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V32 | preparing world and 3D geometry before opening the window...",flush=True)
+        print("Genesis V33 | preparing world and 3D geometry before opening the window...",flush=True)
         pair = BenchmarkPair(gravity=gravity,seeds=seeds)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V32 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V33 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V32 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V33 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
@@ -673,7 +720,7 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V32 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V33 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -735,13 +782,18 @@ class LifeViewer(ShowBase):
         high = sum(obj.portions for obj in env.objects.values() if obj.parent is not None)
         report_status = " | report pending" if self.report_future is not None else " | report failed (see console)" if self.report_error else ""
         self.status.setText(status+report_status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
-                            f" | {env.size*CELL:g} x {env.size*CELL:g} m | food {env.food_remaining()}/{env.initial_food+env.regrown_food} (+{env.regrown_food} regrown) | sealed {sealed} | attached {high}"
+                            f" | {env.size*CELL:g} x {env.size*CELL:g} m | food {env.food_remaining()}/{env.initial_food+env.regrown_food+getattr(env,'tissue_counts',{}).get('supplied',0)} (+{env.regrown_food} regrown) | sealed {sealed} | attached {high}"
                             f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock}) | table {sum(o.portions for o in env.table_items())}"
                             f" | water {env.source_ml/1000:.1f} L | shelter {env.shelter_water()} ml")
-        self.animal_text.setText("\n".join(
+        animal_lines = [
             f"{animal.species.capitalize()} | {'clearing' if animal.position in env.clearing else 'forest'} | {animal.behavior.replace('_', ' ')} | "
             f"health {animal.health:.0%} | hunger {animal.hunger:.0%} | thirst {animal.thirst:.0%}"
-            for animal in env.animals))
+            for animal in env.animals if not isinstance(animal,Sheep)]
+        if hasattr(env,"sheep"):
+            living = [sheep for sheep in env.sheep if sheep.alive]
+            animal_lines.append(f"Sheep {len(living)} alive | lambs {sum(not s.mature for s in living)} | pregnant {sum(s.due_tick is not None for s in living)}")
+            animal_lines.append(f"Births {env.herd_counts['births']} | deaths {env.herd_counts['deaths']} | tissue {env.tissue_stats()['remaining']} portions")
+        self.animal_text.setText("\n".join(animal_lines))
         names = [s.bot.name for s in self.subjects]
         for i, (subject, e, text) in enumerate(zip(self.subjects, env.bodies, self.person_text)):
             b = subject.bot
@@ -901,7 +953,7 @@ class LifeViewer(ShowBase):
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
                         cached_pose_meshes_per_person=11,
                         geometry_preparation_seconds=self.preparation_seconds,
-                        window_creation_seconds=self.window_creation_seconds, viewer_revision="30",
+                        window_creation_seconds=self.window_creation_seconds, viewer_revision="33",
                         max_simulation_tick_ms=self.max_simulation_tick_ms,
                         report_execution="separate_process_snapshot")
         self.done = True
@@ -915,7 +967,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V32 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print("Genesis V33 | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -927,7 +979,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V32 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V33 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -980,7 +1032,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V32 | window closed | finishing report in console...",flush=True)
+                print("Genesis V33 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()
@@ -1000,7 +1052,7 @@ def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
         try:
             viewer.output.mkdir(parents=True, exist_ok=True)
             observation = live_observation(viewer.pair, viewer.output.name)
-            observation["viewer"] = {"revision":"30",
+            observation["viewer"] = {"revision":"33",
                                      "geometry_preparation_seconds":viewer.preparation_seconds,
                                      "window_creation_seconds":viewer.window_creation_seconds,
                                      "max_simulation_tick_ms":viewer.max_simulation_tick_ms,
