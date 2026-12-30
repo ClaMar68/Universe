@@ -127,6 +127,30 @@ Tests: `python -m unittest discover -s tests -v`. Optionaler Linux-Grafiktest mi
 
 Technische Grundlage: [Panda3D – GeomVertexWriter](https://docs.panda3d.org/1.10/python/reference/panda3d.core.GeomVertexWriter).
 
+## Genesis World 1 – Manueller Bewohner, ohne KI
+
+Der erste Bewohner der eigentlichen Kontinentwelt ist ein manuell gesteuerter Adam (Modellhöhe 1,78 m), angelehnt an die zuvor entworfene frühe afrikanische Menschenform. Die bisherige Adam/Eva-Labortestreihe V37/V38.1 bleibt separat und unverändert. Aus `Genesis` unter Windows starten:
+
+```powershell
+cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --inhabitant 2>&1"
+```
+
+Die Augenperspektive startet am geografischen Mittelpunkt der bereits festgelegten Startzelle aus `output/continent.json`. Wie beim Kontinentbeobachter wird eine fehlende Datei einmal erzeugt; eine bestehende Welt bleibt unangetastet. Höhen und Koordinaten verwenden einen lokalen Meterursprung, der mit den Kontinentkoordinaten verknüpft ist. Der Standardkontinent erhält einen 512 × 512 m großen begehbaren Bereich mit 2 m Gitterabstand. Reproduzierbare lokale Gelände-, Gras-, Baum- und Steingeometrie ergänzt das grobe Relief; die visuellen Details sind hypothetisch, nicht zusätzliche vermessene Geografie. Ferneres Gelände folgt der bestehenden Kontinentkarte in gröberer Auflösung. Der begehbare Bereich endet an seiner Begrenzung; es gibt noch keine Streaming-Welt, kein Schwimmen und keine körperphysikalische Lauf- oder Sprungsimulation.
+
+| Taste | Funktion |
+| --- | --- |
+| W / A / S / D | Gehen vorwärts / links / rückwärts / rechts |
+| Umschalt (Shift) | Schneller laufen |
+| Pfeiltasten | Blickrichtung ändern, auch auf den eigenen Körper hinunterblicken |
+| M | Mausblick ein- bzw. ausschalten |
+| V | Augenperspektive, Außenansicht von hinten, Außenansicht von vorne |
+| H | Anzeigen ein- bzw. ausblenden |
+| Esc | Fenster schließen |
+
+Die Kamera sitzt im körperbezogenen Augenpunkt. Der Kopf wird ausschließlich in der eigenen Ansicht ausgeblendet, um Schnitte durch Haare und Gesicht zu vermeiden; der übrige Körper stammt aus derselben Geometrie wie die Außenansicht. Die Figur verwendet vorhandene CC0-MakeHuman-Testgeometrie mit eigenen vereinfachten Änderungen an Schädelform, Brauenpartie, Kiefer und Hautfarben. Neutrale kurze Sichtbekleidung ist nur Darstellungsentscheidung. Es handelt sich nicht um eine exakte 3D-Rekonstruktion der Entwurfsgrafik, vollständige Paläoanthropologie oder ein genetisch gesteuertes Körpermodell. Anatomischer Hintergrund: [Smithsonian – Homo erectus](https://humanorigins.si.edu/evidence/human-fossils/species/homo-erectus); Mesh-Quellen: [genesis/assets/humans/SOURCES.md](genesis/assets/humans/SOURCES.md).
+
+Die Bewegung erfolgt ausschließlich über Eingaben, auf der tatsächlich gerenderten lokalen Geländeoberfläche, mit einfachen Hindernisradien für Bäume und Steine sowie Begrenzung an Wasser, steilen Hängen und am Rand der lokalen Region. Es gibt keine autonom handelnden Personen, keine Bedürfnisse, keine Fortpflanzung und keine KI-Modelle in diesem Modus; die Laufgeschwindigkeit und Körperanimation sind Modellannahmen. Ein Neustart beginnt am selben Startpunkt, es wird noch kein persönlicher Spielstand gespeichert. `--inhabitant --no-open` prüft die lokale Geometrie und den menschlichen Maßstab ohne Grafikfenster. `--view` bleibt der freie Kontinentbeobachter; `--life-test` bleibt der getrennte Labortest.
+
 ## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 21
 
 Aus dem Verzeichnis `Genesis`:

@@ -12,6 +12,7 @@ def main():
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--world", action="store_true", help="Generate the continent and open the local observer map")
     mode.add_argument("--view", action="store_true", help="Open the saved continent in the native 3D observer")
+    mode.add_argument("--inhabitant", action="store_true", help="Walk as a manually controlled inhabitant in the saved continent")
     mode.add_argument("--life-test", action="store_true", help="Benchmark two independent learning agents in 3D (--no-open for headless)")
     parser.add_argument("--world-config", default=str(Path(__file__).resolve().parents[1]/"config"/"continent.json"))
     parser.add_argument("--output", default=str(Path(__file__).resolve().parents[1]/"output"))
@@ -41,11 +42,7 @@ def main():
                     parser.error(f"3D benchmark requires Panda3D and NumPy: {error}")
                 run_graphical_benchmark(args.output, before, gravity=gravity, seeds=seeds, prophet=args.prophet)
             return
-        if args.view:
-            try:
-                from .viewer import ContinentViewer
-            except ImportError as error:
-                parser.error(f"3D viewer requires Panda3D and NumPy: {error}")
+        if args.view or args.inhabitant:
             saved=Path(args.output)/"continent.json"
             if saved.exists():
                 world=load_saved_world(saved)
@@ -54,8 +51,27 @@ def main():
                 profile=PhysicsProfile.load(args.profile)
                 world=generate_world(WorldSettings.load(args.world_config),profile)
                 save_world(world,args.output)
-            print(f"Genesis | Read-only 3D observer | world {world['meta']['fingerprint']}",flush=True)
-            observer=ContinentViewer(world)
+            if args.inhabitant:
+                print(f"Genesis | Manual inhabitant | world {world['meta']['fingerprint']}",flush=True)
+                if args.no_open:
+                    from .inhabitant import LocalRegion, ManualPerson, archaic_adam
+                    region=LocalRegion(world)
+                    person=ManualPerson(region)
+                    mesh=archaic_adam()
+                    print(f"Local area: {2*region.radius:.0f} x {2*region.radius:.0f} m | origin: {region.origin_km} km | feet: {person.feet} m | {mesh.triangle_count:,} body triangles | no AI")
+                    return
+                try:
+                    from .inhabitant_viewer import InhabitantViewer
+                except ImportError as error:
+                    parser.error(f"3D inhabitant requires Panda3D and NumPy: {error}")
+                observer=InhabitantViewer(world)
+            else:
+                try:
+                    from .viewer import ContinentViewer
+                except ImportError as error:
+                    parser.error(f"3D viewer requires Panda3D and NumPy: {error}")
+                print(f"Genesis | Read-only 3D observer | world {world['meta']['fingerprint']}",flush=True)
+                observer=ContinentViewer(world)
             try:
                 observer.run()
             finally:
