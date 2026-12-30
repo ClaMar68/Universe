@@ -13,17 +13,26 @@ def main():
     mode.add_argument("--world", action="store_true", help="Generate the continent and open the local observer map")
     mode.add_argument("--view", action="store_true", help="Open the saved continent in the native 3D observer")
     mode.add_argument("--inhabitant", action="store_true", help="Walk as a manually controlled inhabitant in the saved continent")
+    mode.add_argument("--ecosystem", action="store_true", help="Simulate the continent ecosystem without humans")
     mode.add_argument("--life-test", action="store_true", help="Benchmark two independent learning agents in 3D (--no-open for headless)")
     parser.add_argument("--world-config", default=str(Path(__file__).resolve().parents[1]/"config"/"continent.json"))
     parser.add_argument("--output", default=str(Path(__file__).resolve().parents[1]/"output"))
     parser.add_argument("--no-open", action="store_true")
+    parser.add_argument("--days", type=int, help="Ecosystem duration in simulated days (default: 730)")
     parser.add_argument("--prophet", action="store_true", help="Enable Eva dialogue in the 3D life test")
     seed_mode = parser.add_mutually_exclusive_group()
     seed_mode.add_argument("--reference", action="store_true", help="Use the original fixed world and agent seeds")
     seed_mode.add_argument("--seed", type=int, help="Repeat a recorded master seed")
     args = parser.parse_args()
-    if not args.life_test and (args.reference or args.seed is not None):
-        parser.error("--reference and --seed require --life-test")
+    if args.reference and not args.life_test:
+        parser.error("--reference requires --life-test")
+    if args.seed is not None and not (args.life_test or args.ecosystem):
+        parser.error("--seed requires --life-test or --ecosystem")
+    if args.days is not None and not args.ecosystem:
+        parser.error("--days requires --ecosystem")
+    days=730 if args.days is None else args.days
+    if args.ecosystem and not 1<=days<=36500:
+        parser.error("--days must be between 1 and 36500")
     if args.prophet and (not args.life_test or args.no_open):
         parser.error("--prophet requires the graphical --life-test")
     try:
@@ -42,7 +51,7 @@ def main():
                     parser.error(f"3D benchmark requires Panda3D and NumPy: {error}")
                 run_graphical_benchmark(args.output, before, gravity=gravity, seeds=seeds, prophet=args.prophet)
             return
-        if args.view or args.inhabitant:
+        if args.view or args.inhabitant or args.ecosystem:
             saved=Path(args.output)/"continent.json"
             if saved.exists():
                 world=load_saved_world(saved)
@@ -51,7 +60,17 @@ def main():
                 profile=PhysicsProfile.load(args.profile)
                 world=generate_world(WorldSettings.load(args.world_config),profile)
                 save_world(world,args.output)
-            if args.inhabitant:
+            if args.ecosystem:
+                if args.no_open:
+                    from .ecosystem import run_headless
+                    run_headless(world,args.output,days,args.seed)
+                    return
+                try:
+                    from .ecosystem_viewer import EcosystemViewer
+                except ImportError as error:
+                    parser.error(f"Ecosystem viewer requires Panda3D and NumPy: {error}")
+                observer=EcosystemViewer(world,args.output,days,args.seed)
+            elif args.inhabitant:
                 print(f"Genesis | Manual inhabitant | world {world['meta']['fingerprint']}",flush=True)
                 if args.no_open:
                     from .inhabitant import LocalRegion, ManualPerson, archaic_adam, archaic_eva, place_eva

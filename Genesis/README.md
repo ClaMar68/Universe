@@ -151,6 +151,57 @@ Die Kamera sitzt im körperbezogenen Augenpunkt. Der Kopf wird ausschließlich i
 
 Die Bewegung erfolgt ausschließlich über Eingaben, auf der tatsächlich gerenderten lokalen Geländeoberfläche, mit einfachen Hindernisradien für Bäume, Steine und Eva sowie Begrenzung an Wasser, steilen Hängen und am Rand der lokalen Region. Es gibt keine autonom handelnden Personen, keine Bedürfnisse, keine Fortpflanzung und keine KI-Modelle in diesem Modus; die Laufgeschwindigkeit und Körperanimation sind Modellannahmen. Ein Neustart beginnt am selben Startpunkt, es wird noch kein persönlicher Spielstand gespeichert. `--inhabitant --no-open` prüft die lokale Geometrie und den menschlichen Maßstab ohne Grafikfenster. `--view` bleibt der freie Kontinentbeobachter; `--life-test` bleibt der getrennte Labortest.
 
+## Genesis Ecosystem 1.0 – Kontinent ohne Menschen
+
+Die Ökosystem-Erprobung ist vom manuellen Weltmodus und von der KI-Laborreihe unabhängig. Sie verwendet denselben gespeicherten Kontinent aus `output/continent.json`, ohne Geografie, Physikprofil oder die bisherigen Menschenmodelle zu ändern. Adam und Eva sind in diesem Modus **nicht vorhanden**. Die Standardkarte hat 26.175 Zellen mit Land oder Süßwasser (39,0625 km² Rasterfläche je Zelle); der Ozean wird biologisch noch nicht simuliert.
+
+Start aus dem Verzeichnis `Genesis`:
+
+```powershell
+cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --ecosystem --days 730 2>&1"
+```
+
+Der native freie 3D-Beobachter zeigt den vorhandenen Kontinent mit lokalen Beständen und einer Verteilungskarte. Ein separater Rechenthread simuliert die Ökologie; die Bildrate bestimmt nicht die simulierten Zeitschritte. Die Kartenfarben werden für die aktuell ausgewählte Verteilung relativ skaliert (Legende zeigt das obere Skalenniveau). Werte sind Bestandsabschätzungen pro Rasterzelle; Bäume im 3D-Gelände bleiben dekorative Topografieelemente. Es werden noch keine individuellen Tiere oder einzelnen Früchte gerendert.
+
+| Taste | Funktion |
+| --- | --- |
+| W / A / S / D, Q / E, Pfeile | Freier Flug und Blickrichtung |
+| Mausrad / +/- | Bewegungsgeschwindigkeit |
+| G / Home / M / B / V | Startregion / Überblick / Gebirge / See / niedriger Flug |
+| Leertaste | Pause und Fortsetzen |
+| F | Angeforderte Simulationsgeschwindigkeit: 1, 3, 10, 30 Tage/s; tatsächliche Geschwindigkeit hardwareabhängig |
+| N | Pausieren und einen zusätzlichen Tag berechnen |
+| 1–8 | Karte: pflanzliche Nahrung, Kleinsäuger, Vögel, große Pflanzenfresser, Fische, Raubtiere, Insekten, Wasser |
+| H | Instrumente ein-/ausblenden |
+| Esc | Lauf beenden und Auswertung speichern |
+
+Für schnellere Langzeittests ohne Grafik:
+
+```powershell
+cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --ecosystem --no-open --days 730 2>&1"
+```
+
+`--days` begrenzt die Laufdauer (1–36.500 Tage, Standard 730). `--seed` kann einen eigenen Ökosystem-Seed vorgeben; standardmäßig wird er aus dem Weltseed abgeleitet. Derselbe Kontinent und Seed ergeben denselben Tageszustand, unabhängig vom Beobachtertempo. Der grafische Modus speichert bei Erreichen der Laufdauer oder beim Schließen; der Headless-Modus auch nach Strg+C am Ende des aktuellen Tages.
+
+### Modell
+
+- Klima: Tagesmitteltemperatur und saisonaler Verlauf aus der Kartenzelle, modellierte Niederschläge, Schneeschmelze, Bodenfeuchte, Verdunstung und temporäre Oberflächenwasservorräte. Süßwasserangebot an kartierten Gewässern und Nachbarzellen ist eine vereinfachte, klimatologische Tagesmenge, kein hydrodynamischer Wasserhaushalt. Gewässerfläche wird aus See- und Flussdaten geschätzt.
+- Pflanzen: Gras/Blätter, Obstbäume, Beerensträucher, Nuss- und Samenpflanzen, Wurzeln/Knollen, giftige Pflanzen und aquatische Produzenten. Lebende Biomasse, Samen, Keimung, Wachstum, Konkurrenz um modellierte Fläche, saisonale Fruchtbildung und Verfall sind getrennt. Samen können sich in geeignete benachbarte Zellen ausbreiten. Pilze wachsen aus organischem Material. Ohne vorhandene Pflanzen oder Samen entsteht in einem vollständig leeren Bestand nichts neu. Die Nahrungsbestände sind angenäherte Trockenmasse; sie sind nicht mit frischer Fruchtmasse gleichzusetzen und nicht notwendigerweise für Menschen essbar.
+- Tiere: Insekten einschließlich bestäubender Arten, aquatische Wirbellose, Kleinsäuger, Vögel, größere Pflanzenfresser, Süßwasserfische und kleine Raubtiere. Gruppen besitzen altersabhängige Entwicklung, Nahrung und Wasserbedarf, Fortpflanzung, natürliche Sterblichkeit, Hunger- und Durststerblichkeit, sowie begrenzte Abwanderung innerhalb geeigneter Lebensräume. Vögel legen Eier, die in einem 21-Tage-Modell zeitverzögert schlüpfen können. Tierbestände sind stetige erwartete Anzahlen und können Bruchteile enthalten; es handelt sich noch nicht um Individuen oder exakte Spezies. Eine kontinental ausgestorbene Gruppe wird nicht künstlich wieder eingesetzt.
+- Nahrungsnetz: Tiere konkurrieren um endliche lokale Bestände; Entnahmen werden anteilig begrenzt. Räuber finden selten gewordene Beute weniger leicht; es gibt keine garantierten Mindestbestände. Tierabfälle, Verfall und natürlicher Tod liefern organisches Material für Zersetzer. Konkurrenz, Prädation und Bestäubung verändern Bestände. Das System ist offen für solare Primärproduktion und Verluste an die Umwelt, kein vollständiges Energie-, Nährstoff- oder Stoffbilanzmodell.
+- Alle Dichten, Kohortenraten, Fraßmengen, saisonalen Kurven und Schwellen sind **hypothetische Modellparameter**, keine gemessenen Bestände einer realen Region. Die Altersklassen sind statistische Kohorten und bilden keine individuellen Lebensläufe ab; Lebensdauer und Fortpflanzung der späteren Menschen sind davon unabhängig. Migration bei Fischen bildet nur benachbarte geeignete Gewässerzellen ab, nicht die tatsächliche Netztopologie. Krankheiten, konkrete Arten, individuelle Fortpflanzungspartner und regionale Genetik fehlen noch. Der Jahreskalender hat 365 Tage.
+
+### Auswertung
+
+Jeder Lauf speichert getrennt unter `output/ecosystem/<UTC-Lauf-ID>/`:
+
+- `ecosystem_report.json`: Start-/Endzustand, wöchentliche Bestands- und Nahrungsentwicklung des Kontinents sowie der vorgesehenen Startzelle, Süßwasser-Zellabstand zur Startzelle, Geburten, Todesursachen und Aussterbeereignisse.
+- `ecosystem_state.npz`: die numerischen Bestände und Umweltzustände je Rasterzelle zum Laufende. Der analytische Schnappschuss ist noch kein fortsetzbarer Spielstand.
+
+Ziel des ersten Modells ist das Erkennen instabiler Nahrungsnetze, nicht das Erzwingen eines konstanten Bestandes. Vor der Integration der KI-Bewohner muss das lokale, begehbare Gebiet mit tatsächlich platzierten Pflanzen, Wasser und Tieren verbunden und das Modell anhand weiterer Läufe überprüft werden. Die Nachbarzelle mit Wasser ist nicht gleichbedeutend mit einer für die Figur erreichbaren Wasserstelle im bisherigen 512-m-Gebiet.
+
+Wissenschaftliche Grundlagen (Mechanismen, nicht Zahlenparameter): [OpenStax Biology 2e – Energiefluss](https://openstax.org/books/biology-2e/pages/46-2-energy-flow-through-ecosystems), [USGS – Wasserkreislauf](https://www.usgs.gov/special-topics/water-science-school/water-cycle), [Van Leeuwen et al. – Beutedichte und Räuberreaktion](https://pubmed.ncbi.nlm.nih.gov/17601148/), [Predator type influences the frequency of functional responses to prey](https://pmc.ncbi.nlm.nih.gov/articles/PMC7013479/). Tests: `python -m unittest discover -s tests -p test_ecosystem.py -v`.
+
 ## Adam und Eva – dauerhafte gemeinsame Testwelt, Version 21
 
 Aus dem Verzeichnis `Genesis`:
