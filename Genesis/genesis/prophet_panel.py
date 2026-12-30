@@ -28,7 +28,7 @@ class ProphetPanel:
                                       command=self.send_current,frameColor=(.18,.36,.41,1),text_fg=(1,1,1,1))
         DirectButton(parent=self.frame,text="X",scale=.045,pos=(.84,0,.35),command=self.close,
                      frameColor=(.22,.25,.28,1),text_fg=(1,1,1,1))
-        OnscreenText(parent=self.frame,text="Beispiele: Nimm einen Stock | Wie geht es dir? | Trink Wasser",
+        OnscreenText(parent=self.frame,text="Beispiele: Nimm einen Stock | Erforsche Feuer | Was weißt du über Feuer?",
                      pos=(-.85,-.37),scale=.030,align=TextNode.ALeft,fg=(.71,.81,.86,1))
         OnscreenText(parent=self.frame,text="Beim Schreiben pausiert die Simulation. Enter sendet, Esc schließt.",
                      pos=(-.85,-.415),scale=.029,align=TextNode.ALeft,fg=(.63,.76,.83,1))
@@ -66,7 +66,7 @@ class ProphetPanel:
         self.send(self.entry.get())
 
     def send(self,text):
-        self.dialogue.submit(self.viewer.pair.env,text)
+        self.dialogue.submit(self.viewer.pair.env,text,self.viewer.pair.subjects[1].bot)
         self.entry.enterText("")
         self.entry["focus"]=0
         self.end_edit()

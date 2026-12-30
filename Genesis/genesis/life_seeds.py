@@ -90,12 +90,13 @@ def create_run_directory(output, backend, seeds, gravity, *, prophet=False):
         "seeds": seeds.snapshot(),
     }
     if prophet:
-        info["observer_revision"] = "38"
+        info["observer_revision"] = "38.1"
         info["prophet_mode"] = True
         info["interventions_require_transcript_for_replay"] = True
     (directory/"run.json").write_text(json.dumps(info, indent=2, allow_nan=False), encoding="utf-8")
     (root/"latest-run.txt").write_text(directory.name+"\n", encoding="utf-8")
-    print(f"Genesis V{38 if prophet else 37} | {seeds.mode.upper()} | "
+    revision = "38.1" if prophet else "37"
+    print(f"Genesis V{revision} | {seeds.mode.upper()} | "
           f"world {seeds.world} | Adam {seeds.adam} | Eva {seeds.eva}", flush=True)
     if seeds.replay_argument is not None:
         print(f"Repeat this run: --life-test {seeds.replay_argument}"+(" --prophet (same initial conditions only)" if prophet else ""), flush=True)

@@ -3,7 +3,11 @@ from dataclasses import dataclass, field
 import re
 import unicodedata
 
-from .experiment import STICK, FOCUS, TAKE, DROP
+from .experiment import STICK, ROCK, TREE, FRUIT, NUT, BED, CHAIR, TABLE, FOCUS, TAKE, DROP, INSPECT
+from .climate_trial import FIRE
+from .innovation_trial import WORK
+from .water_trial import VESSEL
+from .night_trial import DEADWOOD
 from .learning import TURN_RIGHT
 from .planning import Goal
 from .fear_trial import CAUTION_THRESHOLD
@@ -12,10 +16,34 @@ RECIPIENT = 1
 INSTRUCTION_TICKS = 288
 MAX_MESSAGE = 200
 
+CONCEPTS = {
+    "fire": ("Feuer", (FIRE,), ("feuer","flamme","flammen","glut")),
+    "stick": ("Stock", (STICK,), ("stock","ast","zweig","holz")),
+    "stone": ("Stein", (ROCK,), ("stein","steine","fels","felsen")),
+    "tree": ("Baum", (TREE,), ("baum","baeume")),
+    "fruit": ("Frucht", (FRUIT,), ("frucht","fruechte","obst")),
+    "nut": ("Nuss", (NUT,), ("nuss","nuesse")),
+    "vessel": ("Gefäß", (VESSEL,), ("gefaess","gefaesse","schale","kokosnussschale")),
+    "bed": ("Bett", (BED,), ("bett","betten")),
+    "chair": ("Stuhl", (CHAIR,), ("stuhl","stuehle")),
+    "table": ("Tisch", (TABLE,), ("tisch","tische")),
+    "deadwood": ("Totholz", (DEADWOOD,), ("totholz","stamm")),
+    "water": ("Wasser", (), ("wasser","see","wasserstelle")),
+    "food": ("Nahrung", (), ("nahrung","futter","essen","fleisch")),
+    "lion": ("Löwe", (), ("loewe","loewen")),
+    "cat": ("Katze", (), ("katze","katzen")),
+    "sheep": ("Schaf", (), ("schaf","schafe")),
+    "adam": ("Adam", (), ("adam","mensch")),
+    "shelter": ("Schutzraum", (), ("schutzraum","haus","hoehle","unterkunft")),
+}
+CONCEPT_ALIASES = {alias:key for key,(_,_,aliases) in CONCEPTS.items() for alias in aliases}
+
+
 INTENTS = (
     ("status", r"(?:wie (?:geht(?: es| s|s)?|gehs) dir|wie fuehlst du dich|wie ist dein zustand)"),
     ("held", r"(?:was (?:haeltst|hast) du (?:in der hand|gerade fest)|was traegst du)"),
     ("cancel", r"(?:abbrechen|vergiss den auftrag|stopp|stop)"),
+    ("make_fire", r"(?:mach(?:e)? (?:ein )?feuer|(?:entzuend(?:e)?|erzeug(?:e)?) (?:ein )?feuer|zuend(?:e)? (?:ein )?feuer an)"),
     ("take_burning_branch", r"(?:(?:nimm|nehme|nehme auf|hole|heb(?:e)?) (?:dir )?(?:(?:den|einen) )?brennenden (?:stock|ast|zweig)(?: auf)?|(?:nimm|nehme) brennendes holz)"),
     ("take_stick", r"(?:(?:nimm|nehme|hole|such(?:e)?|heb(?:e)?) (?:dir )?(?:(?:den|einen) )?(?:stock|ast|zweig)(?: auf)?)"),
     ("drop", r"(?:leg(?:e)? (?:(?:den |deinen )?(?:stock|ast|zweig|gegenstand)|es|ihn|das) (?:ab|hin)|lass(?:e)? (?:es|ihn|das) fallen|ablegen)"),
@@ -31,6 +59,7 @@ LABELS = {
     "drink": "Wasser zu trinken",
     "eat": "etwas zu essen",
     "rest": "mich auszuruhen",
+    "make_fire": "Feuer zu erzeugen",
 }
 
 
@@ -46,7 +75,67 @@ def parse_message(text):
     for intent,pattern in INTENTS:
         if re.fullmatch(pattern,s):
             return intent
+    for prefix,pattern in (("research",r"(?:erforsch(?:e)?|untersuch(?:e)?) (.+)"),
+                           ("knowledge",r"(?:was weisst du ueber|was ist|kennst du) (.+)")):
+        m=re.fullmatch(pattern,s)
+        if m:
+            word=re.sub(r"^(?:den|die|das|der|ein|eine|einen) ","",m.group(1))
+            if word in CONCEPT_ALIASES:
+                return prefix+":"+CONCEPT_ALIASES[word]
     return None
+
+
+def concept_cue(concept,cue):
+    return any(cue.startswith((f"object:{kind}:",f"held:{kind}:"))
+               for kind in CONCEPTS[concept][1])
+
+
+def stick_for_fire(cue):
+    return cue_matches("take_stick",cue) and ":assembly:" not in cue and ":high:" not in cue
+
+
+def observed_ignition(env,bot=None):
+    own=env.first_effects[RECIPIENT]
+    witnessed=bot.demonstrations if bot is not None else ()
+    return (any(e[-1]=="thermal_ignition" for e in own),
+            any(e[-1]=="thermal_ignition" for e in witnessed))
+
+
+def known_work_ignition(env,bot=None):
+    witnessed=bot.demonstrations if bot is not None else ()
+    return any(len(e)>=7 and e[0]==WORK and e[1]==STICK and e[4]==STICK
+               and e[-1]=="thermal_ignition" for e in (*env.first_effects[RECIPIENT],*witnessed))
+
+
+def concept_answer(env,concept,bot=None):
+    label,kinds,_=CONCEPTS[concept]
+    own=env.first_effects[RECIPIENT]
+    inspected=any(e[0]==INSPECT and e[1] in kinds and e[-1]=="inspected" for e in own)
+    seen=any(concept_cue(concept,o.cue) for o in env.object_states[RECIPIENT].values())
+    seen=seen or any(signature[0] in kinds for _,signature,_ in env.known[RECIPIENT].values())
+    if concept=="fire":
+        made,witnessed=observed_ignition(env,bot)
+        if made:
+            return "Ich habe bereits selbst Feuer erzeugt."
+        if witnessed:
+            return "Ich habe gesehen, wie Feuer erzeugt wurde."
+        if inspected or (bot is not None and bot.session.flame_probes):
+            return "Ich habe Feuer bereits untersucht. Wie ich es selbst erzeuge, weiß ich noch nicht."
+        if seen or (bot is not None and bot.session.seen_flames):
+            return "Ich habe Feuer bereits wahrgenommen, aber noch nicht gelernt, wie ich es selbst erzeuge."
+    if concept=="water":
+        seen=bool(env.bodies[RECIPIENT].memory.water or env.contacts[RECIPIENT].get("water_drunk",0))
+    elif concept=="food":
+        seen=bool(env.bodies[RECIPIENT].memory.food or env.contacts[RECIPIENT].get("food_eaten",0))
+    elif concept in ("lion","cat","sheep"):
+        seen=any(species==concept or species.startswith(concept+"-") for species in env.animal_states[RECIPIENT])
+    elif concept=="adam":
+        seen=bool(env.contacts[RECIPIENT].get("visible_ticks",0))
+    if inspected:
+        return f"Ich habe Gegenstände zum Begriff {label} bereits untersucht."
+    if seen:
+        return f"Ich habe schon etwas zum Begriff {label} wahrgenommen. Mehr muss ich noch selbst herausfinden."
+    return f"Ich kenne den Begriff {label}, habe dazu aber noch keine gesicherte eigene Erfahrung."
 
 
 def cue_matches(intent,cue):
@@ -115,7 +204,7 @@ class ProphetDialogue:
         else:
             self.append(env.ticks,"System",text,status,order)
 
-    def submit(self,env,text):
+    def submit(self,env,text,bot=None):
         if not isinstance(text,str) or not text.strip():
             return self.append(env.ticks,"System","Bitte eine Nachricht eingeben.","empty")
         if len(text)>MAX_MESSAGE:
@@ -139,6 +228,8 @@ class ProphetDialogue:
         if b.sleeping:
             return self.append(env.ticks,"System","Eva schläft. Die Nachricht wird nicht als Handlung ausgeführt.","unavailable")
         intent=parse_message(text)
+        if intent and intent.startswith("knowledge:"):
+            return self.reply(env,concept_answer(env,intent.split(":",1)[1],bot))
         if intent=="held":
             return self.reply(env,held_description(env.held(RECIPIENT)))
         if intent=="cancel":
@@ -146,14 +237,21 @@ class ProphetDialogue:
                 self.close_order(env,"cancelled","Ich lasse den Auftrag sein.")
                 return self.history[-1]
             return self.reply(env,"Ich habe keinen offenen Auftrag.")
-        if intent not in LABELS:
+        research=intent.split(":",1)[1] if intent and intent.startswith("research:") else None
+        if research is not None and not CONCEPTS[research][1]:
+            return self.reply(env,f"Ich kenne den Begriff {CONCEPTS[research][0]}, aber dafür habe ich noch keinen passenden Forschungsauftrag.","unsupported_goal")
+        if intent not in LABELS and research is None:
             return self.reply(env,"Das kann ich nicht umsetzen. Diese Anweisung kenne ich nicht.","unsupported")
         if self.active is not None:
             self.close_order(env,"replaced","Ich beende den bisherigen Auftrag.")
         order=Instruction(len(self.orders)+1,intent,env.ticks,env.ticks+INSTRUCTION_TICKS)
         self.orders.append(order)
         self.active=order
-        return self.reply(env,"Ich versuche, "+LABELS[intent]+".", "accepted",order)
+        if intent=="make_fire" and not known_work_ignition(env,bot):
+            text="Ich kenne den Begriff Feuer, weiß aber noch nicht, wie ich es selbst erzeuge. Ich werde versuchen, Feuer zu untersuchen."
+        else:
+            text="Ich versuche, "+(f"{CONCEPTS[research][0]} zu untersuchen" if research else LABELS[intent])+"."
+        return self.reply(env,text,"accepted",order)
 
     def notice(self,env,text):
         if self.active is not None and self.active.last_notice!=text:
@@ -211,7 +309,39 @@ class ProphetDialogue:
             return select(view.position,5,"water")
         if intent=="eat" and (view.loose_here or view.carrying_food or "food" in view.tags):
             return select(view.position,4,"food")
-        if intent.startswith("take"):
+        research=intent.split(":",1)[1] if intent.startswith("research:") else None
+        if intent=="make_fire" and not known_work_ignition(env,bot):
+            research="fire"
+            if any(step.get("investigated") for step in order.steps):
+                self.notice(env,"Ich habe Feuer untersucht, kenne aber noch keine erprobte Methode zur Erzeugung.")
+                return None
+        if research is not None:
+            local=[(oid,cue) for oid,cue in view.local_objects
+                   if concept_cue(research,cue) and oid not in env.inspected[RECIPIENT]]
+            if local:
+                if any(oid==view.selected_id for oid,_ in local):
+                    return select(view.position,INSPECT,view.selected_cue)
+                return select(view.position,FOCUS,local[0][1])
+            options=[(paths[o.cell][0],o.cell,o.cue,paths[o.cell][1]) for o in view.objects
+                     if concept_cue(research,o.cue) and o.oid not in env.inspected[RECIPIENT]
+                     and ":high:" not in o.cue and o.cell in paths and paths[o.cell][1]
+                     and bot.safe_route(view,paths[o.cell][1])]
+            goal_action=INSPECT
+        elif intent=="make_fire":
+            if view.held_cue and not stick_for_fire(view.held_cue):
+                self.notice(env,"Meine Hand ist nicht frei für die Materialien.")
+                return None
+            goal_action=WORK if view.held_cue else TAKE
+            local=[(oid,cue) for oid,cue in view.local_objects if stick_for_fire(cue)]
+            if local:
+                if any(oid==view.selected_id for oid,_ in local):
+                    return select(view.position,goal_action,view.selected_cue)
+                return select(view.position,FOCUS,local[0][1])
+            options=[(paths[o.cell][0],o.cell,o.cue,paths[o.cell][1]) for o in view.objects
+                     if stick_for_fire(o.cue) and o.cell in paths and paths[o.cell][1]
+                     and bot.safe_route(view,paths[o.cell][1])]
+        elif intent.startswith("take"):
+            goal_action=TAKE
             local=[(oid,cue) for oid,cue in view.local_objects if cue_matches(intent,cue)]
             if local:
                 if cue_matches(intent,view.selected_cue):
@@ -221,12 +351,13 @@ class ProphetDialogue:
                      if cue_matches(intent,o.cue) and ":high:" not in o.cue and o.cell in paths
                      and paths[o.cell][1] and bot.safe_route(view,paths[o.cell][1])]
         else:
+            goal_action=5 if intent=="drink" else 4
             tag="water" if intent=="drink" else "food"
             options=[(paths[c][0],c,tag,paths[c][1]) for c,t in view.sites
                      if t==tag and c in paths and paths[c][1] and bot.safe_route(view,paths[c][1])]
         if options:
             _,cell,cue,route=min(options)
-            return select(cell,TAKE if intent.startswith("take") else 5 if intent=="drink" else 4,cue,route)
+            return select(cell,goal_action,cue,route)
         self.notice(env,"Ich kenne gerade keinen passenden erreichbaren Ort oder Gegenstand. Ich suche weiter.")
         if view.light_level<.018:
             return None
@@ -248,31 +379,44 @@ class ProphetDialogue:
         if not b.alive:
             self.close_order(env,"interrupted","Eva ist verstorben; der Auftrag endet.")
             return
+        effects=env.last_effects[RECIPIENT]
+        if order.intent=="make_fire" and any(effect[-1]=="thermal_ignition" for effect in effects):
+            order.steps.append({"tick":env.ticks,"action":env.action_names[actions[RECIPIENT]],
+                                "position":list(b.position),"goal_reached":True,
+                                "ignition":True,"guided":p is not None})
+            self.close_order(env,"completed","Es ist mir gelungen, selbst Feuer zu erzeugen.")
+            return
         if p is not None and p[0]==order.number and actions[RECIPIENT]==p[1]:
             from .state_trial import object_cue
             _,action,origin,held_id,food,water,fatigue=p
             held=env.held(RECIPIENT)
             cue=object_cue(held,True)
-            done=(order.intent.startswith("take") and cue_matches(order.intent,cue)
+            concept=order.intent.split(":",1)[1] if order.intent.startswith("research:") else "fire" if order.intent=="make_fire" else None
+            investigated=concept is not None and action==INSPECT and any(
+                effect[0]==INSPECT and effect[1] in CONCEPTS[concept][1] and effect[-1]=="inspected" for effect in effects)
+            done=(order.intent.startswith("research:") and investigated
+                  or order.intent.startswith("take") and cue_matches(order.intent,cue)
                   or order.intent=="drop" and held_id is not None and held is None
                   or order.intent=="eat" and env.contacts[RECIPIENT]["food_eaten"]>food
                   or order.intent=="drink" and env.contacts[RECIPIENT]["water_drunk"]>water
                   or order.intent=="rest" and (b.sleeping or b.fatigue<fatigue))
             order.steps.append({"tick":env.ticks,"action":env.action_names[action],
                                 "position":list(b.position),"held_id":held.id if held is not None else None,
-                                "moved":b.position!=origin,"goal_reached":bool(done)})
+                                "moved":b.position!=origin,"goal_reached":bool(done),"investigated":bool(investigated)})
             if done:
                 messages={"take_stick":"Ich habe einen Stock aufgenommen.",
                           "take_burning_branch":"Ich habe einen brennenden Ast aufgenommen.",
                           "drop":"Ich habe den Gegenstand abgelegt.","eat":"Ich habe etwas gegessen.",
                           "drink":"Ich habe Wasser getrunken.","rest":"Ich ruhe mich aus."}
-                self.close_order(env,"completed",messages[order.intent])
+                message=f"Ich habe {CONCEPTS[concept][0]} untersucht. Weitere Eigenschaften muss ich noch herausfinden." if order.intent.startswith("research:") else messages[order.intent]
+                self.close_order(env,"completed",message)
                 return
         if env.ticks>=order.expires:
             self.close_order(env,"expired","Ich konnte den Auftrag bisher nicht ausführen.")
 
     def snapshot(self):
-        return {"schema":"genesis-prophet-v1","recipient":"Eva","language":"de",
+        return {"schema":"genesis-prophet-v1","dialogue_revision":"38.1","recipient":"Eva","language":"de",
                 "simulation_base":"37","seed_alone_replays_interventions":False,
+                "recognized_concepts":[label for label,_,_ in CONCEPTS.values()],
                 "active_order":self.active.number if self.active else None,
                 "messages":list(self.history),"orders":[o.snapshot() for o in self.orders]}

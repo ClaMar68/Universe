@@ -5,10 +5,11 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 
 from genesis.climate_trial import DAY_TICKS
-from genesis.experiment import STICK, TAKE, DROP
+from genesis.experiment import STICK, TAKE, DROP, INSPECT
+from genesis.innovation_trial import WORK
 from genesis.life_benchmark import BenchmarkPair, live_observation
 from genesis.life_seeds import LifeSeeds, create_run_directory
-from genesis.prophet import parse_message
+from genesis.prophet import parse_message, known_work_ignition
 from genesis.wildfire_trial import BurningBranch
 
 
@@ -99,6 +100,101 @@ class ProphetTests(unittest.TestCase):
                 self.assertTrue(e.food_regrowth_stats()["conserved"])
                 self.assertEqual(e.water_balance(),e.source_initial_ml)
 
+    def test_word_recognition_does_not_grant_experience(self):
+        for phrase,intent in (("Mache Feuer","make_fire"),("Zünde ein Feuer an","make_fire"),
+                              ("Erforsche Feuer","research:fire"),("Was weißt du über Feuer?","knowledge:fire"),
+                              ("Untersuche einen Stein","research:stone"),("Kennst du den Löwen?","knowledge:lion"),
+                              ("Erforsche Wasser","research:water")):
+            self.assertEqual(parse_message(phrase),intent)
+        self.assertIsNone(parse_message("Erforsche ein Raumschiff"))
+        self.assertIsNone(parse_message("Erforsche Feuer und iss Adam"))
+        bot=self.pair.subjects[1].bot
+        reply=self.dialogue.submit(self.env,"Was weißt du über Feuer?",bot)
+        self.assertIn("noch keine gesicherte eigene Erfahrung",reply["text"])
+        self.assertFalse(known_work_ignition(self.env,bot))
+        self.assertEqual(self.dialogue.submit(self.env,"Erforsche Wasser",bot)["kind"],"unsupported_goal")
+        self.assertEqual(self.dialogue.submit(self.env,"Mache Feuer",bot)["kind"],"accepted")
+        self.assertIn("weiß aber noch nicht",self.dialogue.history[-1]["text"])
+        self.assertFalse(self.env.flames)
+
+    def test_research_fire_requires_actual_inspection(self):
+        e=self.env
+        e.ticks=DAY_TICKS//2
+        e.lightning_tick=None
+        e.rain=0.
+        oid=min(e.edge_branch_ids)
+        e.edge_branch_exposure[oid]=e.edge_branch_thresholds[oid]
+        f=e.ignite(e.objects[oid].cell,"forest_edge_spread")
+        e.bodies[1].position=f.cell
+        e.focus[1]=f.id
+        bot=self.pair.subjects[1].bot
+        self.dialogue.submit(e,"Erforsche Feuer",bot)
+        self.assertNotIn(f.id,e.inspected[1])
+        self.pair.tick()
+        self.assertEqual(self.pair.last_actions[1],INSPECT)
+        self.assertIn(f.id,e.inspected[1])
+        self.assertEqual(self.dialogue.orders[-1].status,"completed")
+        self.assertTrue(self.dialogue.orders[-1].steps[-1]["investigated"])
+        self.assertIn("bereits untersucht",self.dialogue.submit(e,"Was weißt du über Feuer?",bot)["text"])
+        self.assertFalse(known_work_ignition(e,bot))
+
+    def test_unknown_make_fire_investigates_without_granting_a_recipe(self):
+        e=self.env
+        e.ticks=DAY_TICKS//2
+        e.lightning_tick=None
+        e.rain=0.
+        oid=min(e.edge_branch_ids)
+        e.edge_branch_exposure[oid]=e.edge_branch_thresholds[oid]
+        f=e.ignite(e.objects[oid].cell,"forest_edge_spread")
+        e.bodies[1].position=f.cell
+        e.focus[1]=f.id
+        bot=self.pair.subjects[1].bot
+        self.dialogue.submit(e,"Mache Feuer",bot)
+        self.pair.tick()
+        self.assertEqual(self.pair.last_actions[1],INSPECT)
+        self.assertNotEqual(self.dialogue.orders[-1].status,"completed")
+        self.assertFalse(known_work_ignition(e,bot))
+        self.assertFalse(any(s["action"]=="work_material" for s in self.dialogue.orders[-1].steps))
+
+    def test_known_fire_work_uses_existing_ignition_and_not_background_wildfire(self):
+        e=self.env
+        e.ticks=DAY_TICKS//2
+        e.lightning_tick=None
+        e.rain=0.
+        e.weather_day=e.ticks//DAY_TICKS
+        b=e.bodies[1]
+        sticks=[o for o in e.objects.values() if o.kind==STICK and o.portable and o.id not in e.edge_branch_ids]
+        held,target,next_target=sticks[:3]
+        b.position=held.cell
+        e.focus[1]=held.id
+        e.apply_object_action(1,TAKE)
+        self.assertIs(e.held(1),held)
+        target.cell=b.position
+        e.focus[1]=target.id
+        for _ in range(8):
+            e.action_contexts[1]=e.object_context(1)
+            e.apply_object_action(1,WORK)
+            e.ticks+=1
+            if b.position in e.flames:
+                break
+        self.assertIn(b.position,e.flames)
+        bot=self.pair.subjects[1].bot
+        self.assertTrue(known_work_ignition(e,bot))
+        before=e.fire_counts["ignitions_friction"]
+        b.position=next_target.cell
+        self.assertNotIn(b.position,e.flames)
+        held.cell=b.position
+        e.focus[1]=next_target.id
+        self.dialogue.submit(e,"Mache Feuer",bot)
+        for _ in range(20):
+            self.pair.tick()
+            if self.dialogue.active is None:
+                break
+        self.assertEqual(e.fire_counts["ignitions_friction"],before+1)
+        self.assertEqual(self.dialogue.orders[-1].status,"completed")
+        self.assertTrue(self.dialogue.orders[-1].steps[-1]["ignition"])
+        self.assertTrue(e.contact_summary()["night_v35"]["fuel"]["conserved"])
+
     def test_urgent_needs_preempt_command(self):
         e=self.env
         e.ticks=DAY_TICKS//2
@@ -138,7 +234,7 @@ class ProphetTests(unittest.TestCase):
             data=json.loads((Path(b)/"run.json").read_text())
             self.assertTrue(data["prophet_mode"])
             self.assertEqual(data["simulation_revision"],"37")
-            self.assertEqual(data["observer_revision"],"38")
+            self.assertEqual(data["observer_revision"],"38.1")
 
 
 if __name__=="__main__":

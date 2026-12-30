@@ -753,7 +753,7 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity, prophet=prophet)
-        revision = "38" if prophet else "37"
+        revision = "38.1" if prophet else "37"
         loadPrcFileData("", f"window-title Genesis v{revision} | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
