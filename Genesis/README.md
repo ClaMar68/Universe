@@ -138,7 +138,18 @@ Aus dem Verzeichnis `Genesis`:
 
 Der erste Lauf misst KI und Testwelt im Python-Prozess; der zweite startet den nativen Panda3D-Viewer mit zwei detaillierten Erwachsenenmodellen in **einem gemeinsamen 60 × 60 m Testfeld**. Die beiden KI-Modelle, Besuchszähler, Körperzustände und Zufallszahlengeneratoren sind unabhängig. Beide erleben dieselbe Testwelt. Die laufende Welt wird nie automatisch ersetzt. Von V15 bis V33 regenerierten ausschließlich die ursprünglichen losen Futterstellen alle sieben simulierten Tage. V34 ersetzt dieses Verhalten durch die saisonale Regeneration. Wenn beide Menschen sterben, bleiben der letzte Zustand, die Tiere und der verbliebene Vorrat für den Beobachter erhalten; die gemeinsame Simulation hält an. Nur ein bewusst neuer Start erzeugt einen neuen Versuch.
 
-### V36 – Letzter Lebenstest: begrenzter Waldbrand
+### V37 – Mehrtägiger Waldbrand und brennende Äste
+
+Der begrenzte V36-Waldabschnitt erhält endliche zusätzliche Totholzvorkommen. Der Brand kann dadurch mehrere simulierte Tage bestehen, ohne dass Brennstoff nachgefüllt oder das Feuer wiederholt künstlich entzündet wird. Die tatsächliche Dauer hängt vom Brennstoffbestand und den Wetterzuständen ab.
+
+- Einzelne tragbare Äste liegen außerhalb der brennenden Fläche, auch zur Lichtung hin. Sie können bei anhaltender lokaler Feuereinwirkung zeitversetzt Feuer fangen. Unterschiedliche Expositionsschwellen sind vereinfachte Testparameter, keine real gemessenen Entzündungszeiten. Die Äste selbst verbrennen weiterhin in begrenzter Zeit.
+- Ein brennender Ast erscheint mit einem Holzstück und Flamme als eigenes Objekt. Ein erreichbarer Ast kann mit der bisherigen TAKE-Aktion aufgenommen, getragen und wieder abgelegt werden. Seine verbleibende Brennstoffmasse geht mit ihm mit. Keine automatische Aufnahme, Erzeugung oder Verlängerung der Brenndauer eines getragenen Astes.
+- wildfire_v37 erfasst die Dauer des Waldbrandes, alle ergänzten Brennstoffe, Randast-Entzündungen mit Herkunfts-ID, verfügbare Aufnahmegelegenheiten sowie tatsächliche Astaufnahmen. Die individuelle Beobachtung und Erreichbarkeit brennender Äste werden in wildfire_v36.individuals mitgezählt. Alle bisherigen Statistiken bleiben erhalten.
+- V36 ist intern weiterhin für Vergleiche verfügbar; V37 ist die Standardversion. Die Lernregeln, Bedürfnisse, Jahreszeiten, Tierpopulation und der Kontinentgenerator bleiben unverändert.
+
+Start: wie V36 mit dem neuen Ausgabeverzeichnis output-v37.
+
+### V36 – Begrenzter Waldbrand
 
 Auf der V35-Welt wird für dieses Experiment einmalig ein 64 m² großer, samenabhängig ausgewählter Waldabschnitt am Rand der Lichtung mit endlich vielen Brennstoffvorkommen ergänzt. Das Ereignis ist für 18 Uhr des ersten Testtages vorgesehen; starker Regen kann es verschieben. Die Auswahl berücksichtigt die Sichtbeziehungen zur zentralen Wasserstelle, ohne Adam oder Eva zum Brand zu versetzen. Die Ausbreitung folgt dem diskreten Brennstoff- und Wettersystem; eine bestimmte verbrannte Fläche wird nicht garantiert. Benachbarte vorhandene Brennstoffe können ebenfalls Feuer fangen. Es gibt keine unsichtbare Wand, die den Brand physisch auf das Testfeld beschränkt.
 

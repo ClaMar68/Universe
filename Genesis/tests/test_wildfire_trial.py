@@ -9,7 +9,7 @@ from genesis.climate_trial import DAY_TICKS
 
 class WildfireTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair()
+        self.pair = BenchmarkPair(version=36)
         self.env = self.pair.env
         self.env.rain = 0.
         self.env.wind = .3
@@ -115,7 +115,7 @@ class WildfireTests(unittest.TestCase):
         self.assertTrue(e.contact_summary()["night_v35"]["fuel"]["conserved"])
 
     def test_normal_learning_and_report(self):
-        p=BenchmarkPair()
+        p=BenchmarkPair(version=36)
         for _ in range(650):
             if not p.tick():
                 break

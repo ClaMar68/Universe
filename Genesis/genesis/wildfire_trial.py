@@ -1,11 +1,12 @@
 from collections import Counter
+from dataclasses import dataclass
 from random import Random
 
 from .climate_trial import DAY_TICKS
-from .experiment import KINDS, TREE, FRUIT, TAKE, DROP, THROW, INSPECT
+from .experiment import KINDS, TREE, FRUIT, STICK, TAKE, DROP, THROW, INSPECT
 from .food_chain_trial import Sheep
 from .learning import clip
-from .night_trial import NightHabitat, NightLearner, NightFlame
+from .night_trial import NightHabitat, NightLearner, NightFlame, DEADWOOD
 from .planning import neighbor
 
 FOREST_LITTER = 18
@@ -285,3 +286,164 @@ class WildfireHabitat(NightHabitat):
 class WildfireLearner(NightLearner):
     def snapshot(self):
         return super().snapshot() | {"schema":"genesis-feature-q-v36-wildfire"}
+
+@dataclass
+class BurningBranch(NightFlame):
+    source_branch_id: int = 0
+    original_fuel_kg: float = 0.
+
+    @property
+    def material_cue(self):
+        return "branch:glowing:warm" if self.ember else "branch:glowing:hot"
+
+    def snapshot(self):
+        return super().snapshot() | {"source_branch_id":self.source_branch_id,
+                                     "original_fuel_kg":self.original_fuel_kg}
+
+
+class LongWildfireHabitat(WildfireHabitat):
+    revision = "37"
+
+    def __init__(self,seed,**kwargs):
+        self.branch_rng = Random(seed ^ 0x37B12)
+        self.edge_branch_ids = set()
+        self.edge_branch_exposure = Counter()
+        self.edge_branch_thresholds = {}
+        self.edge_branch_origins = {}
+        self.branch_ignitions = {}
+        self.branch_pickups = set()
+        self.branch_counts = Counter()
+        self.extra_deadwood_kg = 0.
+        super().__init__(seed,**kwargs)
+        rim = sorted(c for c in self.wildfire_patch
+                     if any(neighbor(c,d) not in self.wildfire_patch for d in range(4)))
+        for cell in rim:
+            mass = self.branch_rng.uniform(13.,17.)
+            self.add(DEADWOOD,cell,mass,.35,portable=False)
+            self.deadwood_initial_kg += mass
+            self.extra_deadwood_kg += mass
+        excluded = self.wildfire_patch | self.pond_cells | self.shelter | self.boulder_cells | self.tree_cells
+        occupied = {o.cell for o in self.objects.values() if self.fuel_object(o)}
+        fringe = {neighbor(c,d) for c in self.wildfire_patch for d in range(4)}-excluded-occupied
+        fringe = sorted(c for c in fringe if c in self.forest_cells or c in self.clearing)
+        self.branch_rng.shuffle(fringe)
+        edge = [c for c in fringe if c in self.clearing]
+        other = [c for c in fringe if c not in self.clearing]
+        thresholds = {c:4+round(i*2*DAY_TICKS/max(1,len(group)-1))
+                      for group in (edge,other) for i,c in enumerate(group)}
+        for cell in fringe:
+            branch = self.add(STICK,cell,self.branch_rng.uniform(.38,.60),.45,fracture_energy=2.7)
+            self.edge_branch_ids.add(branch.id)
+            self.edge_branch_origins[branch.id] = branch.cell
+            self.edge_branch_thresholds[branch.id] = thresholds[cell]
+
+    def fuel_object(self,obj):
+        if obj is not None and obj.id in self.edge_branch_ids and obj.cell==self.edge_branch_origins[obj.id]:
+            if self.edge_branch_exposure[obj.id]<self.edge_branch_thresholds[obj.id]:
+                return False
+        return super().fuel_object(obj)
+
+    def ignite(self,cell,source,index=None):
+        if source=="friction":
+            for obj in self.objects.values():
+                if obj.cell==cell and obj.id in self.edge_branch_ids and obj.holder is None:
+                    self.edge_branch_exposure[obj.id] = self.edge_branch_thresholds[obj.id]
+        candidates = [o for o in self.objects.values() if o.cell==cell and self.fuel_object(o)]
+        original = min(candidates,key=lambda o:o.id,default=None)
+        fire = super().ignite(cell,source,index)
+        if fire is None or original is None:
+            return fire
+        if original.kind==STICK and len(candidates)==1:
+            branch = BurningBranch(**vars(fire),source_branch_id=original.id,original_fuel_kg=fire.fuel_kg)
+            branch.portable = True
+            branch.mass = branch.fuel_kg
+            self.objects[branch.id] = self.flames[cell] = branch
+            self.branch_ignitions[branch.id] = {"tick":self.ticks,"cell":list(cell),"source_branch_id":original.id,
+                                                "source":source}
+            if original.id in self.edge_branch_ids:
+                self.wildfire_flame_ids.add(branch.id)
+                self.branch_counts["edge_branches_ignited"] += 1
+            return branch
+        return fire
+
+    def tick_fire(self):
+        super().tick_fire()
+        for oid in sorted(self.edge_branch_ids):
+            obj = self.objects.get(oid)
+            if obj is None or obj.holder is not None or obj.height!=0.:
+                continue
+            nearby = [f for f in self.all_fires() if not f.ember and self.distance(f.cell,obj.cell)<=1. and self.line_clear(f.cell,obj.cell)]
+            direct = self.flames.get(obj.cell)
+            if direct is not None and not direct.ember:
+                self.edge_branch_exposure[oid] = self.edge_branch_thresholds[oid]
+                continue
+            if nearby and self.rain<.7:
+                self.edge_branch_exposure[oid] += 1.-self.rain
+            elif not nearby:
+                self.edge_branch_exposure[oid] = max(0.,self.edge_branch_exposure[oid]-.25)
+            if nearby and self.fuel_object(obj):
+                self.ignite(obj.cell,"forest_edge_spread" if any(f.cell in self.wildfire_patch for f in nearby) else "branch_heat_spread")
+        for f in self.all_fires():
+            if isinstance(f,BurningBranch):
+                f.mass = f.fuel_kg
+                if f.holder is None and not f.ember and f.fuel_kg>.12 and f.source_branch_id in self.edge_branch_ids:
+                    self.branch_counts["edge_branch_pickup_opportunity_ticks"] += 1
+
+    def update_thermal(self,actions):
+        rewards = super().update_thermal(actions)
+        available = [f for f in self.flames.values() if isinstance(f,BurningBranch) and not f.ember and f.fuel_kg>.12]
+        if available:
+            for i,b in enumerate(self.bodies):
+                if not b.alive or b.sleeping:
+                    continue
+                visible = dict(self.visible_cells(b.position,b.heading)[0])
+                counts = self.wildfire_individuals[i]
+                counts["visible_burning_branch_ticks"] += int(any(f.cell in visible for f in available))
+                counts["reachable_burning_branch_ticks"] += int(any(self.reachable(i,f) for f in available))
+        return rewards
+
+    def apply_object_action(self,index,action):
+        held = self.held(index)
+        target = self.refresh_focus(index) if action==TAKE else None
+        if (held is None and isinstance(target,BurningBranch) and not target.ember
+                and .12<target.fuel_kg<=target.original_fuel_kg+1e-8 and self.reachable(index,target)):
+            self.flames.pop(target.cell,None)
+            target.holder = index
+            target.height = 1.
+            target.cell = self.bodies[index].position
+            self.carried_fires[target.id] = target
+            self.hands[index] = target.id
+            self.focus[index] = None
+            self._smoke_cache.clear()
+            self.fire_counts["carried_branch_taken"] += 1
+            self.experiments[index]["take_attempts"] += 1
+            self._effect(index,action,"picked_up",target)
+            self.branch_pickups.add(target.id)
+            self.branch_counts["actual_burning_branch_pickups"] += 1
+            self.wildfire_individuals[index]["actual_burning_branch_pickups"] += 1
+            if target.id in self.wildfire_flame_ids:
+                self.wildfire_carried_ids.add(target.id)
+                self.wildfire_individuals[index]["forest_fire_take_attempts"] += 1
+                self.wildfire_individuals[index]["forest_fire_branch_taken"] += 1
+            return
+        super().apply_object_action(index,action)
+
+    def contact_summary(self):
+        report = super().contact_summary()
+        end = self.wildfire_ended if self.wildfire_ended is not None else self.ticks
+        duration = max(0,end-self.wildfire_started) if self.wildfire_started is not None else 0
+        report["wildfire_v37"] = {
+            "duration_simulated_days":duration/DAY_TICKS,
+            "additional_finite_deadwood_kg":self.extra_deadwood_kg,
+            "edge_branch_sources":len(self.edge_branch_ids),
+            "edge_branch_ignitions":[v|{"fire_id":k} for k,v in sorted(self.branch_ignitions.items())
+                                     if v["source_branch_id"] in self.edge_branch_ids],
+            "burning_branch_pickups":sorted(self.branch_pickups),
+            "counters":dict(self.branch_counts),
+        }
+        return report
+
+
+class LongWildfireLearner(WildfireLearner):
+    def snapshot(self):
+        return super().snapshot() | {"schema":"genesis-feature-q-v37-burning-branches"}

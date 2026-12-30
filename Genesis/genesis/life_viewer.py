@@ -22,7 +22,7 @@ from .innovation_trial import NaturalVessel, NaturalPart, MaterialAssembly
 from .food_chain_trial import Sheep, Carcass, AnimalProxy
 from .climate_trial import Flame
 from .night_trial import DEADWOOD
-from .wildfire_trial import FOREST_LITTER
+from .wildfire_trial import FOREST_LITTER, BurningBranch
 from .hud_layout import fit_panel
 from .anticipation_trial import injury_band
 from .background_jobs import ReportWorker
@@ -439,6 +439,12 @@ class Arena:
     def make_object(self, obj):
         root = self.root.attachNewNode(f"{KINDS[obj.kind]}-{obj.id}")
         if isinstance(obj,Flame):
+            if isinstance(obj,BurningBranch) or obj.ignition=="transported":
+                self.ball(root,(0.,0.,.065),(.39,.047,.046),(.22,.15,.09,1))
+                for x,y,z,r in ((.23,0.,.13,.09),(.31,.01,.20,.07),(.17,.02,.10,.055)):
+                    self.ball(root,(x,y,z),(r,r*.75,r*1.9),(1.,.46,.08,1.)).setLightOff()
+                self.ball(root,(.28,0.,.09),(.085,.045,.045),(1.,.78,.22,1.)).setLightOff()
+                return root
             for x,y,z,r in ((0.,0.,.20,.17),(.11,0.,.28,.13),(-.10,.04,.32,.115),(0.,.02,.47,.085)):
                 flame=self.ball(root,(x,y,z),(r,r*.75,r*2.),(1.,.42,.07,1))
                 flame.setLightOff()
@@ -572,7 +578,7 @@ class Arena:
                 continue
             root.show()
             if isinstance(obj,Flame):
-                scale = max(.22,min(2.,(obj.fuel_kg/.15)**.33))
+                scale = 1. if isinstance(obj,BurningBranch) or obj.ignition=="transported" else max(.22,min(2.,(obj.fuel_kg/.15)**.33))
                 if obj.holder is None and obj.cell in getattr(env,"wildfire_patch",()):
                     scale *= 1.5
                 root.setScale(scale,scale,scale*(.18 if getattr(obj,"ember",False) else 1.))
@@ -747,19 +753,19 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v36 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v37 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V36 | preparing world and 3D geometry before opening the window...",flush=True)
+        print("Genesis V37 | preparing world and 3D geometry before opening the window...",flush=True)
         pair = BenchmarkPair(gravity=gravity,seeds=seeds)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V36 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V37 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V36 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V37 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
@@ -788,7 +794,7 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V36 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V37 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
@@ -856,7 +862,8 @@ class LifeViewer(ShowBase):
                             f"Food {env.food_remaining()} | regrown {env.regrown_food} | shelter {env.shelter_stock()} | "
                             f"water {env.source_ml/1000:.1f} L | stored {env.shelter_water()} ml\n"
                             f"Forest burn: {len(env.scorched_cells)*4} / {len(env.wildfire_patch)*4} m2 | " 
-                            f"active {sum(c in env.wildfire_patch for c in env.flames)}")
+                            f"active {sum(c in env.wildfire_patch for c in env.flames)} | "
+                            f"burning branches {sum(isinstance(f,BurningBranch) and not f.ember for f in env.all_fires())}")
         display,scale=fit_panel(status_text,self.getAspectRatio(),top=.16,bottom=1.61,maximum=.030,columns=74)
         self.status.setText(display)
         self.status.setScale(scale)
@@ -1078,7 +1085,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V36 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print("Genesis V37 | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -1090,7 +1097,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V36 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V37 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -1143,7 +1150,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V36 | window closed | finishing report in console...",flush=True)
+                print("Genesis V37 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()
