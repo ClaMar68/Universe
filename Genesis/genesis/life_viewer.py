@@ -7,7 +7,7 @@ import time
 from direct.showbase.ShowBase import ShowBase
 from direct.gui.OnscreenText import OnscreenText
 from panda3d.core import (
-    AmbientLight, CardMaker, DirectionalLight, Geom, GeomNode,
+    AmbientLight, CardMaker, DirectionalLight, PointLight, Geom, GeomNode,
     GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter,
     LineSegs, NodePath, TextNode, loadPrcFileData,
 )
@@ -20,6 +20,8 @@ from .fauna import MEAT, SHELTER
 from .water_trial import VESSEL, Vessel
 from .innovation_trial import NaturalVessel, NaturalPart, MaterialAssembly
 from .food_chain_trial import Sheep, Carcass, AnimalProxy
+from .climate_trial import Flame
+from .hud_layout import fit_panel
 from .anticipation_trial import injury_band
 from .background_jobs import ReportWorker
 from .life_seeds import select_life_seeds, create_run_directory
@@ -432,6 +434,13 @@ class Arena:
 
     def make_object(self, obj):
         root = self.root.attachNewNode(f"{KINDS[obj.kind]}-{obj.id}")
+        if isinstance(obj,Flame):
+            for x,y,z,r in ((0.,0.,.20,.17),(.11,0.,.28,.13),(-.10,.04,.32,.115),(0.,.02,.47,.085)):
+                flame=self.ball(root,(x,y,z),(r,r*.75,r*2.),(1.,.42,.07,1))
+                flame.setLightOff()
+            core=self.ball(root,(0.,0.,.16),(.105,.10,.19),(1.,.85,.29,1))
+            core.setLightOff()
+            return root
         if isinstance(obj,AnimalProxy):
             return root
         if isinstance(obj,Carcass):
@@ -556,6 +565,9 @@ class Arena:
                 x, y, z = actor.getPos()
                 dx, dy = DIRECTIONS[env.bodies[obj.holder].heading]
                 root.setPos(x+.33*dy+.17*dx, y-.33*dx+.17*dy, z+1.)
+            elif isinstance(obj,Flame):
+                root.setPos(obj.cell[0]*CELL,obj.cell[1]*CELL,0.)
+                root.setScale(max(.35,min(2.,(obj.fuel_kg/.15)**.33)))
             elif obj.kind == TABLE:
                 dx,dy = env.table_render_offset
                 root.setPos(obj.cell[0]*CELL+dx,obj.cell[1]*CELL+dy,0.)
@@ -683,31 +695,35 @@ class LifeViewer(ShowBase):
             raise ValueError("Positive decision count required")
         seeds = seeds if seeds is not None else select_life_seeds()
         run_output = create_run_directory(output, "3d", seeds, gravity)
-        loadPrcFileData("", "window-title Genesis v33 | Adam and Eva | forest clearing\n"
+        loadPrcFileData("", "window-title Genesis v34 | Adam and Eva | forest clearing\n"
                            "win-size 1440 900\nsync-video false\n"
                            "show-frame-rate-meter false\naudio-library-name null")
         preparation_started = time.perf_counter()
-        print("Genesis V33 | preparing world and 3D geometry before opening the window...",flush=True)
+        print("Genesis V34 | preparing world and 3D geometry before opening the window...",flush=True)
         pair = BenchmarkPair(gravity=gravity,seeds=seeds)
         arena = Arena(pair,sphere_mesh(),box_mesh())
         preparation_seconds = time.perf_counter()-preparation_started
-        print(f"Genesis V33 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
+        print(f"Genesis V34 | 3D geometry prepared in {preparation_seconds:.2f} s | opening window",flush=True)
         window_started = time.perf_counter()
         super().__init__()
         self.window_creation_seconds = time.perf_counter()-window_started
-        print(f"Genesis V33 | window creation {self.window_creation_seconds:.2f} s",flush=True)
+        print(f"Genesis V34 | window creation {self.window_creation_seconds:.2f} s",flush=True)
         self.output = run_output
         self.preparation_seconds = preparation_seconds
         self.disableMouse()
         self.setBackgroundColor(.12, .16, .20, 1)
+        self.fire_lights = {}
         self.camLens.setFov(62)
         self.camLens.setNearFar(.1, 400)
         light = AmbientLight("ambient")
         light.setColor((.55, .55, .55, 1))
+        self.ambient_light = light
         self.render.setLight(self.render.attachNewNode(light))
         sun = DirectionalLight("sun")
         sun.setColor((.76, .74, .67, 1))
+        self.sun_light = sun
         node = self.render.attachNewNode(sun)
+        self.sun_node = node
         node.setHpr(-35, -55, 0)
         self.render.setLight(node)
         self.pair = pair
@@ -720,22 +736,22 @@ class LifeViewer(ShowBase):
         self.max_simulation_tick_ms = 0.
         self.arena = arena
         self.arena.root.reparentTo(self.render)
-        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V33 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
+        self.title = OnscreenText(text=f"GENESIS / ADAM & EVA / V34 / {seeds.mode.upper()}", parent=self.a2dTopLeft,
                                   pos=(.05, -.09), scale=.057, align=TextNode.ALeft,
                                   fg=(.94, .96, .98, 1))
         self.status = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.16),
                                    scale=.039, align=TextNode.ALeft, mayChange=True,
                                    fg=(.90, .94, .98, 1))
-        self.events = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.25),
+        self.events = OnscreenText(text="", parent=self.a2dTopLeft, pos=(.05, -.39),
                                    scale=.031, align=TextNode.ALeft, mayChange=True,
                                    fg=(.88, .91, .94, 1))
-        self.animal_text = OnscreenText(text="", parent=self.a2dTopRight, pos=(-.05, -.27),
+        self.animal_text = OnscreenText(text="", parent=self.a2dTopRight, pos=(-.05, -.26),
                                        scale=.034, align=TextNode.ARight, mayChange=True,
                                        fg=(.96, .88, .70, 1))
         self.person_text = [
-            OnscreenText(text="", parent=self.a2dBottomLeft, pos=(.08, .73), scale=.030,
+            OnscreenText(text="", parent=self.a2dTopLeft, pos=(.08, -.62), scale=.030,
                          align=TextNode.ALeft, mayChange=True, fg=(.86, .93, 1, 1)),
-            OnscreenText(text="", parent=self.a2dBottomRight, pos=(-.08, .73), scale=.030,
+            OnscreenText(text="", parent=self.a2dTopRight, pos=(-.08, -.62), scale=.030,
                          align=TextNode.ARight, mayChange=True, fg=(1, .87, .78, 1)),
         ]
         self.help = OnscreenText(text="1 Adam | 2 Eva | Home overview | Wheel zoom | Arrows orbit | Space pause | Esc",
@@ -781,10 +797,16 @@ class LifeViewer(ShowBase):
         sealed = sum(obj.portions for obj in env.objects.values() if obj.sealed)
         high = sum(obj.portions for obj in env.objects.values() if obj.parent is not None)
         report_status = " | report pending" if self.report_future is not None else " | report failed (see console)" if self.report_error else ""
-        self.status.setText(status+report_status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}"
-                            f" | {env.size*CELL:g} x {env.size*CELL:g} m | food {env.food_remaining()}/{env.initial_food+env.regrown_food+getattr(env,'tissue_counts',{}).get('supplied',0)} (+{env.regrown_food} regrown) | sealed {sealed} | attached {high}"
-                            f" | shelter stock {env.shelter_stock()} (peak {env.peak_shelter_stock}) | table {sum(o.portions for o in env.table_items())}"
-                            f" | water {env.source_ml/1000:.1f} L | shelter {env.shelter_water()} ml")
+        climate = env.conditions()
+        status_text = (status+report_status+f" | tick {env.ticks:,} | day {days+1} {hour:02}:{minute:02}\n"
+                            f"Year {climate['year']} | {climate['season'].capitalize()} {climate['season_day']}/{env.climate.season_days} | "
+                            f"outside {climate['temperature_c']:.1f} C | light {climate['daylight']:.0%} | rain {climate['rain']:.0%} | fires {len(env.flames)}\n"
+                            f"Food {env.food_remaining()} | regrown {env.regrown_food} | shelter {env.shelter_stock()} | "
+                            f"water {env.source_ml/1000:.1f} L | stored {env.shelter_water()} ml")
+        display,scale=fit_panel(status_text,self.getAspectRatio(),top=.16,bottom=1.61,maximum=.030,columns=74)
+        self.status.setText(display)
+        self.status.setScale(scale)
+        self.update_lighting(climate)
         animal_lines = [
             f"{animal.species.capitalize()} | {'clearing' if animal.position in env.clearing else 'forest'} | {animal.behavior.replace('_', ' ')} | "
             f"health {animal.health:.0%} | hunger {animal.hunger:.0%} | thirst {animal.thirst:.0%}"
@@ -793,7 +815,9 @@ class LifeViewer(ShowBase):
             living = [sheep for sheep in env.sheep if sheep.alive]
             animal_lines.append(f"Sheep {len(living)} alive | lambs {sum(not s.mature for s in living)} | pregnant {sum(s.due_tick is not None for s in living)}")
             animal_lines.append(f"Births {env.herd_counts['births']} | deaths {env.herd_counts['deaths']} | tissue {env.tissue_stats()['remaining']} portions")
-        self.animal_text.setText("\n".join(animal_lines))
+        display,scale=fit_panel("\n".join(animal_lines),self.getAspectRatio(),top=.26,bottom=1.43,maximum=.030,columns=72)
+        self.animal_text.setText(display)
+        self.animal_text.setScale(scale)
         names = [s.bot.name for s in self.subjects]
         for i, (subject, e, text) in enumerate(zip(self.subjects, env.bodies, self.person_text)):
             b = subject.bot
@@ -836,10 +860,11 @@ class LifeViewer(ShowBase):
                          f"route {len(plan.route)} steps" if goal else "none")
             prediction = b.forecast((e.hunger, e.thirst, e.fatigue))
             forecast_text = " / ".join(f"{n:.0%}" if k >= 6 else "?" for n,k in zip(prediction,b.rate_samples))
-            text.setText(f"{b.name} | {b.decisions:,} decisions | {last}\n"
+            person_status = (f"{b.name} | {b.decisions:,} decisions | {last}\n"
                          f"Hunger {e.hunger:.0%} | thirst {e.thirst:.0%} | energy {e.energy:.0%}\n"
                          f"{'DEAD' if not e.alive else 'ASLEEP' if e.sleeping else 'TIRED' if e.energy <= TIRED_ENERGY else 'AWAKE'}"
                          f" | {e.resting_on or 'active'} | sleep {env.rest_counters[i]['sleep_ticks']*METABOLIC_MINUTES_PER_TICK} min\n"
+                         f"Body {env.core_temperatures[i]:.1f} C | thermal discomfort {env.discomfort(i):.0%} | local {env.local_temperature(e.position):.1f} C\n"
                          f"Health {e.health:.0%} | curiosity {b.drives.curiosity:.0%} | acute fear {fear['level']:.0%}\n"
                          f"Expected fear {plan.anticipated:.0%} | felt safety {plan.safety:.0%} | relief {plan.relief:.0%}\n"
                          f"Joy {plan.emotions['joy']:.0%} | satisfaction {plan.emotions['satisfaction']:.0%} | frustration {plan.emotions['frustration']:.0%} | sadness {plan.emotions['sadness']:.0%}\n"
@@ -868,6 +893,9 @@ class LifeViewer(ShowBase):
                          f"Learned risk regions {len(plan.encounters)} | time patterns {recurring} | walk estimate {walk} ({attempts} samples)\n"
                          f"Counter {response['counter_successes']}/{response['counter_attempts']} | recovery HP {response['health_recovered']:.0%} / injury {response['injury_recovered']:.0%}\n"
                          f"Chain plans {plan.stats['sequence_multistep_plans']} | outcomes {plan.stats['sequence_successful_outcomes']} | cycles {plan.stats['sequence_reversible_cycles']} | need trials {plan.stats['need_probe_attempts']} / {plan.stats['need_probe_relief']} relief")
+            fitted,scale = fit_panel(person_status,self.getAspectRatio())
+            text.setText(fitted)
+            text.setScale(scale)
         labels = []
         for event in list(env.events)[-3:]:
             actor = names[event["actor"]] if event["actor"] is not None else event.get("animal", "Both").capitalize()
@@ -877,7 +905,32 @@ class LifeViewer(ShowBase):
                 object_label += f" ({event['animal']})"
             volume = f" {event['water_ml']} ml" if "water_ml" in event else ""
             labels.append(f"{event['tick']:>4}  {actor}: {event['kind'].replace('_', ' ')}{target}{object_label}{volume}")
-        self.events.setText("\n".join(labels))
+        display,scale=fit_panel("\n".join(labels),self.getAspectRatio(),top=.39,bottom=1.40,maximum=.027,columns=72)
+        self.events.setText(display)
+        self.events.setScale(scale)
+
+    def update_lighting(self,climate):
+        light = climate["daylight"]
+        self.ambient_light.setColor((.045+.48*light,.055+.48*light,.085+.46*light,1.))
+        self.sun_light.setColor((.78*light,.74*light,.65*light,1.))
+        hour=climate["hour"]
+        self.sun_node.setHpr((hour-12.)*15.,-max(0.,light*70.),0.)
+        self.setBackgroundColor(.015+.27*light,.025+.39*light,.045+.52*light,1.)
+        flames=sorted(self.pair.env.flames.values(),key=lambda f:-f.fuel_kg)[:4]
+        active={f.id for f in flames}
+        for oid in self.fire_lights.keys()-active:
+            node=self.fire_lights.pop(oid)
+            self.render.clearLight(node)
+            node.removeNode()
+        for f in flames:
+            if f.id not in self.fire_lights:
+                lamp=PointLight(f"fire-light-{f.id}")
+                lamp.setColor((1.,.42,.10,1.))
+                lamp.setAttenuation((1.,.13,.14))
+                node=self.render.attachNewNode(lamp)
+                self.fire_lights[f.id]=node
+                self.render.setLight(node)
+            self.fire_lights[f.id].setPos(f.cell[0]*CELL,f.cell[1]*CELL,.45)
 
     def toggle_live(self):
         if self.pair.env.finished:
@@ -953,7 +1006,7 @@ class LifeViewer(ShowBase):
                         human_vertices=[len(p.mesh.vertices) for p in self.arena.people],
                         cached_pose_meshes_per_person=11,
                         geometry_preparation_seconds=self.preparation_seconds,
-                        window_creation_seconds=self.window_creation_seconds, viewer_revision="33",
+                        window_creation_seconds=self.window_creation_seconds, viewer_revision="34",
                         max_simulation_tick_ms=self.max_simulation_tick_ms,
                         report_execution="separate_process_snapshot")
         self.done = True
@@ -967,7 +1020,7 @@ class LifeViewer(ShowBase):
                 self.output, captured, self.decisions,
                 now-self.start, cpu, *self.memory_before, self.rss_start, rss_after,
                 peak_after, graphics)
-            print("Genesis V33 | measurement captured | F available | report evaluating in separate process",flush=True)
+            print("Genesis V34 | measurement captured | F available | report evaluating in separate process",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -979,7 +1032,7 @@ class LifeViewer(ShowBase):
         future, self.report_future = self.report_future, None
         try:
             self.report = future.result()
-            print(f"Genesis V33 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
+            print(f"Genesis V34 | report completed in {time.perf_counter()-self.report_started:.2f} s",flush=True)
         except Exception as error:
             self.report_error = str(error)
             traceback.print_exc()
@@ -1032,7 +1085,7 @@ class LifeViewer(ShowBase):
     def close_background(self):
         if getattr(self, "jobs", None) is not None:
             if self.report_future is not None and not self.report_future.done():
-                print("Genesis V33 | window closed | finishing report in console...",flush=True)
+                print("Genesis V34 | window closed | finishing report in console...",flush=True)
             self.jobs.close()
             self.jobs = None
             self.poll_report()
@@ -1052,7 +1105,7 @@ def run_graphical_benchmark(output, memory_before, gravity=G, seeds=None):
         try:
             viewer.output.mkdir(parents=True, exist_ok=True)
             observation = live_observation(viewer.pair, viewer.output.name)
-            observation["viewer"] = {"revision":"33",
+            observation["viewer"] = {"revision":"34",
                                      "geometry_preparation_seconds":viewer.preparation_seconds,
                                      "window_creation_seconds":viewer.window_creation_seconds,
                                      "max_simulation_tick_ms":viewer.max_simulation_tick_ms,

@@ -76,10 +76,10 @@ def create_run_directory(output, backend, seeds, gravity):
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     directory = Path(mkdtemp(prefix=f"{timestamp}-{seeds.mode}-", dir=root))
     info = {
-        "schema": "genesis-life-run-v33",
+        "schema": "genesis-life-run-v34",
         "run_id": directory.name,
-        "experiment_version": 33,
-        "simulation_revision": "33",
+        "experiment_version": 34,
+        "simulation_revision": "34",
         "scenario": "v20-forest-clearing",
         "backend": backend,
         "started_utc": datetime.now(timezone.utc).isoformat(),
@@ -89,7 +89,7 @@ def create_run_directory(output, backend, seeds, gravity):
     }
     (directory/"run.json").write_text(json.dumps(info, indent=2, allow_nan=False), encoding="utf-8")
     (root/"latest-run.txt").write_text(directory.name+"\n", encoding="utf-8")
-    print(f"Genesis V33 | {seeds.mode.upper()} | "
+    print(f"Genesis V34 | {seeds.mode.upper()} | "
           f"world {seeds.world} | Adam {seeds.adam} | Eva {seeds.eva}", flush=True)
     if seeds.replay_argument is not None:
         print(f"Repeat this run: --life-test {seeds.replay_argument}", flush=True)

@@ -13,7 +13,7 @@ from genesis.rest_trial import REST
 
 class FoodChainTests(unittest.TestCase):
     def setUp(self):
-        self.pair = BenchmarkPair()
+        self.pair = BenchmarkPair(version=33)
         self.env = self.pair.env
         self.bot = self.pair.subjects[0].bot
 
