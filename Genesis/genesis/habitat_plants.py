@@ -12,8 +12,20 @@ class HabitatPlants:
         self.sites=tuple(sites)
         self.plants=[]
         self.last=None
+        prototypes={}
         for site in self.sites:
-            self.plants.append(self._make(region,site))
+            key=site.food,site.seed%12
+            if len(self.sites)>200 and key in prototypes:
+                original,radius=prototypes[key]
+                node=original.copyTo(self.root)
+                node.setPos(site.x,site.y,float(region.ground(site.x,site.y)))
+                node.setScale(site.radius/radius)
+                children=list(node.getChildren())
+                self.plants.append((node,children[1],list(children[2:])))
+            else:
+                plant=self._make(region,site)
+                self.plants.append(plant)
+                prototypes[key]=(plant[0],site.radius)
 
     def _make(self,region,site):
         rng=np.random.default_rng(site.seed)

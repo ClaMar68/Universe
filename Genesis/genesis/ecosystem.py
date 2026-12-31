@@ -55,8 +55,9 @@ HUMAN_FOOD_NAMES = tuple(FOODS[i] for i in EDIBLE)
 
 
 class Ecosystem:
-    def __init__(self, world, seed=None, calendar_offset_days=0):
+    def __init__(self, world, seed=None, calendar_offset_days=0, habitat_radius=256.):
         self.world = world
+        self.habitat_radius = habitat_radius
         meta = world["meta"]
         self.w, self.h = int(meta["width"]), int(meta["height"])
         self.seed = int(meta["seed"])+73019 if seed is None else int(seed)

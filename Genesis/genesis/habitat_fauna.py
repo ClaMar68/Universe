@@ -1,4 +1,4 @@
-from math import sin, cos, pi, atan2, degrees
+from math import sin, cos, pi, atan2, degrees,hypot
 import numpy as np
 from .inhabitant_viewer import SceneryBatch
 
@@ -165,7 +165,9 @@ class HabitatFauna:
         self.frames={}
         self.motion=0.
 
-    def update(self,frames,dt,daylight):
+    def update(self,frames,dt,daylight,observer=None):
+        if observer is not None and self.region.radius>256.:
+            frames=tuple(v for v in frames if hypot(v.x-observer[0],v.y-observer[1])<400.)
         self.motion+=max(0.,min(.1,dt))
         current={v.identity for v in frames}
         for identity in set(self.animals)-current:

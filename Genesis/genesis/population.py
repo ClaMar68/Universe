@@ -1,5 +1,5 @@
 from collections import Counter, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from heapq import heappop, heappush
 from math import hypot, exp
@@ -17,7 +17,10 @@ from .ecosystem import Ecosystem, FOOD_DECAY, new_run_directory
 from .local_weather import LocalWeather, SUMMER_START
 from .materials import MaterialWorld, CODE
 
-VERSION = "1.3"
+VERSION = "1.4"
+COMMUNITY_RADIUS = 896.
+ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
+CHILD_NAMES = ("Lio","Nia")
 STEP = 30.
 CELL = 2.
 WALK_SPEED = 1.15
@@ -141,7 +144,7 @@ class HabitatNavigation:
             return False
         return not self.opaque[rays[:-1,1],rays[:-1,0]].any() if max_range is not None else not self.opaque[rays[:,1],rays[:,0]].any()
 
-    def spawn(self):
+    def spawn(self,count=2):
         points=[]
         for n in (13.,15.,17.,19.,21.):
             for lateral in (-1.6,1.6,0.):
@@ -155,7 +158,20 @@ class HabitatNavigation:
         second=next((c for c in points[1:] if distance(first,c)>=2.),None)
         if second is None:
             raise ValueError("The cave has insufficient room for two inhabitants")
-        return first,second
+        if count==2:
+            return first,second
+        cells=[(int((ix-self.r)/CELL),int((iy-self.r)/CELL))
+               for iy,ix in np.argwhere(self.shelter) if (ix-self.r)%CELL==0 and (iy-self.r)%CELL==0]
+        if len(cells)<count:
+            raise ValueError("The natural cave has too few distinct starting places")
+        family=[first,second]
+        for c in sorted(cells,key=lambda c:(distance(first,c)+distance(second,c),c)):
+            if c not in family:
+                family.append(c)
+            if len(family)==4:
+                break
+        others=sorted((c for c in cells if c not in family),key=lambda c:(distance(first,c),c))
+        return (*family[:2],*others[:count-4],*family[2:])
 
 
 @dataclass
@@ -224,6 +240,21 @@ class Individual:
     material_kinds: dict = field(default_factory=dict)
     last_material_result: str = ""
     wake_until: int = 0
+    sex: str = "male"
+    child: bool = False
+    family: tuple = ()
+    base_curiosity: float = .55
+    speed: float = WALK_SPEED
+    food_scale: float = 1.
+    peer_id: int | None = None
+    offer_target: int | None = None
+    distress_signal: bool = False
+    peer_memories: dict = field(default_factory=dict)
+    affinities: dict = field(default_factory=dict)
+
+    @property
+    def carry_capacity(self):
+        return CARRY_KG*self.food_scale
 
 
 class WorldLearner(Learner):
@@ -234,7 +265,7 @@ class WorldLearner(Learner):
     def features(state,action):
         basic=state[:20]
         cave,light,carrying,cold,fear,mood,cache,peer_demo,hot,smoke,fire=state[20:31]
-        here,first,second,wrapped,ground,hot_source,carcass,pickable=state[31:]
+        here,first,second,wrapped,ground,hot_source,carcass,pickable=state[31:39]
         if action<len(ACTIONS):
             result=Learner.features(basic,action)
         else:
@@ -259,12 +290,15 @@ class WorldLearner(Learner):
         if state[7]!=4:
             weights[WATCH]+=2*self.drives.curiosity
             weights[SIGNAL]+=self.drives.attachment
+        adult_contact=state[39] if len(state)>39 else True
+        if not contact or not adult_contact:
+            weights[BOND]=weights[OFFSPRING]=0.
         if not contact:
-            weights[BOND]=weights[OFFSPRING]=weights[WATCH]=0.
+            weights[WATCH]=0.
         weights[SHARE]=(.5+2*self.drives.attachment) if state[7]!=4 and state[8]==0 and state[22] else 0.
         if state[22]:
             weights[DROP]+=(.3+state[20]) * self.drives.curiosity
-        here,first,second,wrapped,ground,hot_source,carcass,pickable=state[31:]
+        here,first,second,wrapped,ground,hot_source,carcass,pickable=state[31:39]
         allowed=(bool(pickable and not second),bool(first),bool(first and (second or ground)),
                  bool(first and (second or ground)),bool(first and not wrapped),bool(wrapped),
                  bool(first and hot_source),bool(first))
@@ -282,7 +316,7 @@ class WorldLearner(Learner):
                 for action in range(len(POP_ACTIONS))]
 
     def snapshot(self):
-        return super().snapshot() | {"schema":"genesis-world-feature-q-v3-materials"}
+        return super().snapshot() | {"schema":"genesis-world-feature-q-v4-community"}
 
 
 @dataclass(frozen=True)
@@ -322,10 +356,12 @@ class HumanFrame:
     materials_seen: int
     fire_cue: str = ""
     peer_affinity: float = 0.
+    child: bool = False
+    peer_name: str = ""
 
 
 class Population:
-    def __init__(self,model):
+    def __init__(self,model,community=False):
         if model.wildlife is None:
             raise ValueError("Population requires a mapped starting habitat with a river and cave")
         self.model=model
@@ -340,12 +376,33 @@ class Population:
         self.people=[]
         entrance=tuple(map(float,self.region.xy(0.,0.)))
         out=self.nav.cell(*entrance)
-        for index,(name,cell) in enumerate(zip(("Adam","Eva"),self.nav.spawn())):
+        names=(*ADULT_NAMES,*CHILD_NAMES) if community else ADULT_NAMES[:2]
+        self.community=community
+        axes=[]
+        if community:
+            for _ in range(5):
+                axis=[.35]*5+[.55]*10+[.75]*5
+                self.rng.shuffle(axis)
+                axes.append(axis)
+        for index,(name,cell) in enumerate(zip(names,self.nav.spawn(len(names)))):
             seed=self.rng.getrandbits(63)
             traits=Random(seed^0xAA513)
-            drives=Drives(*(traits.choice((.35,.55,.75)) for _ in range(5)))
+            child=index>=20
+            age=(4. if index==20 else 8.) if child else (float(traits.randint(26 if index<2 else 19,38)) if community else 20.)
+            values=[axis[index] for axis in axes] if community and not child else [traits.choice((.35,.55,.75)) for _ in range(5)]
+            base_curiosity=values[1]
+            if child:
+                values[1]=min(1.,values[1]+.28*(1-age/18.))
+                values[2]=values[3]=0.
+            drives=Drives(*values)
             body=Body(cell,heading=SharedHabitat.bearing(cell,out),drives=drives)
-            self.people.append(Individual(name,body,WorldLearner(name,seed,drives),index))
+            family=(20,21,1-index) if community and index<2 else (0,1,41-index) if child else ()
+            person=Individual(name,body,WorldLearner(name,seed,drives),index,age_days=age*365.2422,
+                              sex="male" if index%2==0 else "female",child=child,family=family,
+                              base_curiosity=base_curiosity,speed=(.65 if age==4. else .85) if child else WALK_SPEED,
+                              food_scale=(.50 if age==4. else .72) if child else 1.)
+            person.affinities.update({i:.45 for i in family})
+            self.people.append(person)
         self.bodies=[p.body for p in self.people]
         self.cache={}
         self.events=deque(maxlen=400)
@@ -396,24 +453,88 @@ class Population:
         return 2
 
     def _contact(self,p):
-        peer=self.people[1-p.number]
-        if not peer.body.alive or not p.body.alive or p.sleep_ticks>0:
+        p.peer_id=None
+        if not p.body.alive or p.sleep_ticks>0:
             return 4,3,4
-        a,b=p.body.position,peer.body.position
-        d=distance(a,b)
-        direction=SharedHabitat.bearing(a,b)
+        a=p.body.position
+        candidates=[]
+        for peer in self.people:
+            if peer is p or not peer.body.alive:
+                continue
+            b=peer.body.position
+            d=distance(a,b)
+            if d>28.:
+                continue
+            visible=d<2.1 or self.nav.can_see(a,p.body.heading,p.light_band,b)
+            heard=peer.body.signaling and not (self.nav.sheltered(a)!=self.nav.sheltered(b) and d>9.)
+            if not (visible or heard):
+                continue
+            if visible:
+                p.peer_memories[peer.number]=(b,self.ticks)
+                if d<=5.:
+                    p.shared_place=a
+            family=peer.number in p.family
+            priority=d-(9. if family else 0.)+(12. if not visible else 0.)
+            candidates.append((priority,peer.number,d,visible,heard))
+        if not candidates:
+            remembered=[(i,c,tick) for i,(c,tick) in p.peer_memories.items() if self.ticks-tick<720 and c!=a]
+            if remembered:
+                i,c,tick=min(remembered,key=lambda v:(distance(a,v[1])-(12. if v[0] in p.family else 0.),-v[2],v[0]))
+                p.known_peer=c
+                p.last_peer_seen=tick
+                p.peer_affinity=p.affinities.get(i,0.)
+            else:
+                p.known_peer=None
+            return 4,3,4
+        _,i,d,visible,heard=min(candidates)
+        peer=self.people[i]
+        p.peer_id=i
+        p.peer_affinity=p.affinities.get(i,0.)
+        direction=SharedHabitat.bearing(a,peer.body.position)
         if direction==4:
-            direction=1 if p.number==0 else 3
-        visible=d<2.1 or self.nav.can_see(a,p.body.heading,p.light_band,b)
-        heard=peer.body.signaling and d<=28. and not (self.nav.sheltered(a) != self.nav.sheltered(b) and d>9.)
+            direction=1 if p.number<i else 3
         if visible:
-            p.known_peer=b
+            p.known_peer=peer.body.position
             p.last_peer_seen=self.ticks
-            if d<=5.:
-                p.shared_place=a
-        elif p.known_peer==a:
-            p.known_peer=None
         return direction if visible else 4,(0 if d<=3 else 1 if d<=8 else 2) if visible else 3,direction if heard else 4
+
+    def _affinity(self,p,i,delta):
+        if i is not None:
+            p.affinities[i]=clip(p.affinities.get(i,0.)+delta)
+            if p.peer_id==i:
+                p.peer_affinity=p.affinities[i]
+
+    def _resolve_offers(self,actions,prior_offers,contacts,peers,targets):
+        reward=[0.]*len(self.people)
+        resolved=set()
+        for i,j in enumerate(peers):
+            if j is None or i in resolved or j in resolved or peers[j]!=i:
+                continue
+            a,b=self.people[i],self.people[j]
+            if a.child or b.child or not a.body.alive or not b.body.alive or a.sleep_ticks or b.sleep_ticks:
+                continue
+            if distance(a.body.position,b.body.position)>3.:
+                continue
+            for intention,act,attrs in ((1,BOND,("intimacy_need","attachment_need")),(2,OFFSPRING,("offspring_need","attachment_need"))):
+                mutual=actions[i]==actions[j]==act
+                response=any(actions[k]==act and prior_offers[l]==intention and targets[l]==k and actions[l] in (6,ORIENT,act) for k,l in ((i,j),(j,i)))
+                if not (mutual or response):
+                    continue
+                if intention==1:
+                    self.bond_agreements+=1
+                else:
+                    self.offspring_agreements+=1
+                self.event("mutual_bond" if intention==1 else "mutual_offspring_intention",a.name,b.name)
+                for person in (a,b):
+                    body=person.body
+                    reward[person.number]=.30*sum(getattr(body,k) for k in attrs)*body.physical_capacity()
+                    for k in attrs:
+                        setattr(body,k,0.)
+                    body.offer=0
+                    person.offer_target=None
+                resolved.update((i,j))
+                break
+        return reward
 
     def _water_sound(self,p):
         x,y=self.nav.xy(p.body.position)
@@ -536,7 +657,9 @@ class Population:
                 water=(sound,3,CUE_SMELLED)
         b.resource_cues=food,water
         contact=self._contact(p)
-        offer=self.people[1-p.number].body.offer if contact[0]!=4 or contact[2]!=4 else 0
+        peer=self.people[p.peer_id] if p.peer_id is not None else None
+        adult_contact=bool(peer and not p.child and not peer.child)
+        offer=peer.body.offer if adult_contact and peer.offer_target==p.number else 0
         danger=0.
         p.threat=None
         for v in animals:
@@ -560,9 +683,9 @@ class Population:
                  int(food_here),int(water_here),food[0],water[0],*contact,
                  need_band(b.intimacy_need),need_band(b.offspring_need),need_band(b.attachment_need),
                  offer,food[1],water[1],food[2],water[2],need_band(1-b.health),walls,
-                 int(sheltered),p.light_band,int(min(4,p.carried.sum()/CARRY_KG*4+.99)),need_band(p.cold),
+                 int(sheltered),p.light_band,int(min(4,p.carried.sum()/p.carry_capacity*4+.99)),need_band(p.cold),
                  need_band(p.fear),int((p.mood+1)*2),int(b.position in self.cache),
-                 int(bool(p.witnessed)),need_band(p.hot),need_band(p.smoke),fire_visible,*material)
+                 int(bool(p.witnessed)),need_band(p.hot),need_band(p.smoke),fire_visible,*material,int(adult_contact))
         return p.state
 
     def _path(self,p,target):
@@ -657,6 +780,10 @@ class Population:
         audible=state[9]!=4
         independence=1.-.75*max(b.hunger,b.thirst,b.fatigue,p.thermal_load)
         social=(.23+.72*b.attachment_need+.36*p.peer_affinity)*p.bot.drives.attachment*independence
+        if p.peer_id in p.family:
+            social*=1.35 if not p.child else 1.65
+        if p.child and p.peer_id in p.family and max(b.hunger,b.thirst,b.fatigue)>.45 and self.ticks-p.last_peer_signal>12:
+            options.append((.50*max(b.hunger,b.thirst,b.fatigue)*p.bot.drives.attachment,"signal_need",b.position,SIGNAL,SIGNAL))
         if contact or audible:
             if audible and not contact and self.ticks-p.last_peer_signal>12:
                 options.append((social*.72,"answer_peer",b.position,SIGNAL,SIGNAL))
@@ -664,7 +791,9 @@ class Population:
                 if b.attachment_need>.12:
                     options.append((social*.36,"attend_peer",b.position,WATCH,WATCH))
                 if p.carried.sum()>.08 and b.hunger<.65:
-                    options.append((social*.48,"share_food",b.position,SHARE,SHARE))
+                    receiver=self.people[p.peer_id] if p.peer_id is not None else None
+                    care=(2.6 if receiver.distress_signal else 1.8) if receiver and receiver.child and receiver.number in p.family and not p.child else 1.
+                    options.append((social*.48*care,"share_food",b.position,SHARE,SHARE))
             if contact and p.known_peer is not None and distance(b.position,p.known_peer)>4.:
                 d=distance(b.position,p.known_peer)
                 options.append((social/(1+d/45.),"peer",p.known_peer,SharedHabitat.bearing(b.position,p.known_peer),WATCH))
@@ -765,7 +894,7 @@ class Population:
                 p.last_mode="retain_experienced_cover"
         return action,MAX_STRIDE if action<4 else 1
 
-    def _begin(self):
+    def _begin(self,reuse_state=False):
         if self.time>=DAY_SECONDS:
             self.plan=None
             self.end=DAY_SECONDS
@@ -778,16 +907,18 @@ class Population:
             if not b.alive:
                 planned.append((None,0,b.position,b.position,p.state,False))
                 continue
-            state=self._sense(p,sun,animals) if p.sleep_ticks<=0 else p.state
+            state=self._sense(p,sun,animals) if p.sleep_ticks<=0 and not reuse_state else p.state
             if state is None:
                 state=self._sense(p,sun,animals)
             action,stride=self._choose(p,state)
+            if action in (BOND,OFFSPRING) and (p.child or not state[39]):
+                action,stride=WATCH if state[7]!=4 else TURN_LEFT,1
             origin=b.position
             dest=origin
             count=0
             p.motion=()
             if action<4:
-                stride=min(stride,int(min(STEP,DAY_SECONDS-self.time)*WALK_SPEED/CELL))
+                stride=min(stride,int(min(STEP,DAY_SECONDS-self.time)*p.speed/CELL))
                 route=p.route[:stride] if p.route and p.route[0]==action else (action,)*stride
                 legs=[]
                 for direction in route:
@@ -835,7 +966,7 @@ class Population:
         return result
 
     def _eat(self,p):
-        amount=min(.12,p.body.hunger*FOOD_KG)
+        amount=min(.12*p.food_scale,p.body.hunger*FOOD_KG*p.food_scale)
         if amount<.002:
             return 0.
         total=0.
@@ -845,7 +976,7 @@ class Population:
         if amount>0:
             total+=float(self._take(p.body.position,amount).sum())
         if total>0:
-            p.body.hunger=max(0.,p.body.hunger-total/FOOD_KG)
+            p.body.hunger=max(0.,p.body.hunger-total/(FOOD_KG*p.food_scale))
             self.ledger["food_kg_eaten"]+=total
             p.counters["food_kg_eaten"]+=total
             p.counters["food_eaten"]+=1
@@ -856,13 +987,13 @@ class Population:
         if not self.nav.drinkable(p.body.position) or p.body.thirst<.01:
             return 0.
         i=self.wildlife.home[5]
-        amount=min(.42,p.body.thirst*WATER_L,self.wildlife.water_budget,float(self.model.surface_water[i]))
+        amount=min(.42*p.food_scale,p.body.thirst*WATER_L*p.food_scale,self.wildlife.water_budget,float(self.model.surface_water[i]))
         if amount<=0:
             return 0.
         self.wildlife.water_budget-=amount
         self.model.surface_water[i]-=amount
         self.model.puddles[i]=max(0.,self.model.puddles[i]-amount)
-        p.body.thirst=max(0.,p.body.thirst-amount/WATER_L)
+        p.body.thirst=max(0.,p.body.thirst-amount/(WATER_L*p.food_scale))
         self.ledger["water_l_drunk"]+=amount
         p.counters["water_l_drunk"]+=amount
         p.counters["water_drunk"]+=1
@@ -885,11 +1016,18 @@ class Population:
         self.weather.advance(self.end,elapsed)
         self.materials.advance(self.end,elapsed,self.people)
         before_contacts=[self._contact(p) for p in self.people]
+        peer_ids=[p.peer_id for p in self.people]
+        prior_targets=[p.offer_target for p in self.people]
         prior_offers=[b.offer for b in self.bodies]
         actions=[v[0] for v in self.plan]
+        for p in self.people:
+            i=peer_ids[p.number]
+            if actions[p.number] in (BOND,OFFSPRING) and (p.child or i is None or self.people[i].child):
+                actions[p.number]=WATCH
         outcomes=[]
         for p,(action,count,origin,dest,state,mandatory) in zip(self.people,self.plan):
             b=p.body
+            action=actions[p.number]
             if action is None or not b.alive:
                 outcomes.append(None)
                 continue
@@ -905,6 +1043,8 @@ class Population:
             old_deficit=b.deficit()
             b.signaling=False
             b.offer=0
+            p.offer_target=None
+            p.distress_signal=False
             p.age_days+=elapsed/DAY_SECONDS
             b.ticks+=1
             p.counters["action_"+POP_ACTIONS[action]]+=1
@@ -919,7 +1059,7 @@ class Population:
             if action<4:
                 b.heading=p.motion[-1] if p.motion else action
                 b.position=dest
-                movement=min(elapsed,count*CELL/WALK_SPEED)
+                movement=min(elapsed,count*CELL/p.speed)
                 p.counters["walking_seconds"]+=movement
                 p.counters["navigation_idle_seconds"]+=elapsed-movement
                 walked=origin
@@ -971,9 +1111,15 @@ class Population:
             elif action in (SIGNAL,BOND,OFFSPRING):
                 p.last_peer_signal=self.ticks
                 b.signaling=True
-                b.offer=1 if action==BOND else 2 if action==OFFSPRING else 0
+                p.distress_signal=p.child and action==SIGNAL and max(b.hunger,b.thirst,b.fatigue)>.45
+                if p.distress_signal:
+                    p.counters["need_signals"]+=1
+                i=peer_ids[p.number]
+                if not p.child and i is not None and not self.people[i].child:
+                    b.offer=1 if action==BOND else 2 if action==OFFSPRING else 0
+                    p.offer_target=i if b.offer else None
             elif action==GATHER:
-                taken=self._take(b.position,max(0.,min(.18,CARRY_KG-float(p.carried.sum()))))
+                taken=self._take(b.position,max(0.,min(.18,p.carry_capacity-float(p.carried.sum()))))
                 p.carried+=taken
                 amount=float(taken.sum())
                 if amount:
@@ -991,21 +1137,25 @@ class Population:
                     p.counters["drop_success"]+=1
                     self.event("drop",p.name,amount)
             elif action==SHARE:
-                peer=self.people[1-p.number]
-                if before_contacts[p.number][0]!=4 and before_contacts[p.number][1]==0 and peer.body.alive and distance(dest,self.plan[1-p.number][3])<=3.:
-                    available=min(.10,float(p.carried.sum()),max(0.,CARRY_KG-float(peer.carried.sum())))
+                i=peer_ids[p.number]
+                peer=self.people[i] if i is not None else None
+                if peer and before_contacts[p.number][0]!=4 and before_contacts[p.number][1]==0 and peer.body.alive and distance(dest,self.plan[i][3])<=3.:
+                    available=min(.10*p.food_scale,float(p.carried.sum()),max(0.,peer.carry_capacity-float(peer.carried.sum())))
                     if available>1e-8:
                         stock=p.carried*(available/float(p.carried.sum()))
                         p.carried-=stock
                         peer.carried+=stock
                         p.counters["food_shared_kg"]+=available
                         peer.counters["food_received_kg"]+=available
-                        p.peer_affinity=min(1.,p.peer_affinity+.025)
-                        peer.peer_affinity=min(1.,peer.peer_affinity+.025)
+                        self._affinity(p,i,.025)
+                        self._affinity(peer,p.number,.025)
+                        if i in p.family:
+                            p.counters["family_food_shared_kg"]+=available
+                            peer.counters["family_food_received_kg"]+=available
                         novelty=.02 if not p.counters["sharing_successes"] else 0.
                         p.counters["sharing_successes"]+=1
                         amount=available
-                        self.event("shared_food",p.name,round(available,5))
+                        self.event("shared_food",p.name,{"recipient":peer.name,"kg":round(available,5)})
             elif action>=PICK_MATERIAL:
                 kind="material"
                 novelty=self.materials.interact(p,POP_ACTIONS[action])
@@ -1059,14 +1209,16 @@ class Population:
             p.thermal_load=clip(p.thermal_load+elapsed/3600.*heat_balance*.35)
             if before_contacts[p.number][0]!=4 and before_contacts[p.number][1]==0:
                 b.attachment_need=max(0.,b.attachment_need-elapsed/14400.*b.drives.attachment)
-                p.peer_affinity=min(1.,p.peer_affinity+elapsed/21600.*b.drives.attachment)
+                self._affinity(p,peer_ids[p.number],elapsed/21600.*b.drives.attachment)
+                if peer_ids[p.number] in p.family:
+                    p.counters["family_contact_seconds"]+=elapsed
                 if self.ticks-p.last_peer_contact>120 and p.last_peer_contact>=0:
                     p.counters["reunions"]+=1
                     self.event("reunion",p.name,list(b.position))
                 p.last_peer_contact=self.ticks
                 p.counters["social_contact_seconds"]+=elapsed
             elif not p.sleep_ticks:
-                p.peer_affinity=max(0.,p.peer_affinity-elapsed/(14*DAY_SECONDS)*.08)
+                self._affinity(p,peer_ids[p.number],-elapsed/(14*DAY_SECONDS)*.08)
                 b.attachment_need=min(b.drives.attachment,b.attachment_need+elapsed/43200.*b.drives.attachment*.22)
                 if before_contacts[p.number][2]!=4:
                     p.counters["heard_peer_seconds"]+=elapsed
@@ -1096,29 +1248,32 @@ class Population:
                 self._death(p,"natural_age_limit")
             outcomes.append((thermal_feedback+old_deficit-b.deficit()+2*(b.health-old_health)+.25*(old_load-p.thermal_load)+.25*(old_hot-p.heat_load)+.16*(old_attachment-b.attachment_need),novelty,amount,mandatory))
         self.ticks+=1
-        reward=(SharedHabitat.resolve_offers(self,actions,prior_offers,before_contacts)
-                if not any(p.sleep_ticks or plan[-1] for p,plan in zip(self.people,self.plan)) else (0.,0.))
+        reward=self._resolve_offers(actions,prior_offers,before_contacts,peer_ids,prior_targets)
         self.time=self.end
         _,sun,_,_=sun_state(self.model.calendar_time(self.model.day+self.time/DAY_SECONDS),float(self.model.latitude[self.model.start]))
         animals=self.wildlife.frame(self.time)
         for p,plan,outcome in zip(self.people,self.plan,outcomes):
             action,count,origin,dest,state,mandatory=plan
+            action=actions[p.number]
             if outcome is None:
                 continue
             b=p.body
-            peer=self.people[1-p.number]
-            other_outcome=outcomes[1-p.number]
-            other_action=actions[1-p.number]
+            i=peer_ids[p.number]
+            peer=self.people[i] if i is not None else None
+            other_outcome=outcomes[i] if i is not None else None
+            other_action=actions[i] if i is not None else None
             observed_material=bool(other_outcome and other_action is not None and other_action>=PICK_MATERIAL and peer.last_material_result not in ("","no_effect","picked","placed","unwrapped"))
-            if b.alive and not p.sleep_ticks and before_contacts[p.number][0]!=4 and other_outcome and (action>=4 or self.nav.can_see(b.position,b.heading,p.light_band,peer.body.position)) and (other_outcome[2]>0 and other_action in (4,5,GATHER) or observed_material):
+            if b.alive and not p.sleep_ticks and before_contacts[p.number][0]!=4 and other_outcome and peer is not None and distance(b.position,peer.body.position)<=26. and self.nav.can_see(b.position,b.heading,p.light_band,peer.body.position) and (other_outcome[2]>0 and other_action in (4,5,GATHER) or observed_material):
                 p.witnessed[POP_ACTIONS[other_action]]+=1
                 if p.demonstration is None or self.ticks-p.demonstration[2]>150 or observed_material and p.demonstration[0]!=other_action:
                     p.demonstration=(other_action,peer.body.position,self.ticks)
-                p.peer_affinity=min(1.,p.peer_affinity+.004)
+                self._affinity(p,i,.004)
+                if i in p.family:
+                    p.counters["family_observed_successes"]+=1
                 p.counters["observed_successes"]+=1
                 if observed_material:
                     p.counters["observed_material_successes"]+=1
-                self.event("witnessed",p.name,POP_ACTIONS[other_action])
+                self.event("witnessed",p.name,{"person":peer.name,"action":POP_ACTIONS[other_action]})
             observed_before=len(p.known_fires)
             after=self._sense(p,sun,animals) if b.alive and not p.sleep_ticks else state
             fire_novelty=.018*min(1,len(p.known_fires)-observed_before)
@@ -1127,6 +1282,9 @@ class Population:
                             reproduction_reward=reward[p.number],sensory_bonus=outcome[1]+fire_novelty)
             else:
                 p.bot.traces.clear()
+        living=[p for p in self.people if p.body.alive]
+        self.ledger["living_person_seconds"]+=elapsed*len(living)
+        self.ledger["near_person_seconds"]+=elapsed*sum(any(q is not p and distance(p.body.position,q.body.position)<5. for q in living) for p in living)
         if self.people[0].body.alive and self.people[1].body.alive:
             d=distance(self.bodies[0].position,self.bodies[1].position)
             self.ledger["both_alive_seconds"]+=elapsed
@@ -1142,7 +1300,7 @@ class Population:
             if self.time>=DAY_SECONDS:
                 self.plan=None
                 break
-            self._begin()
+            self._begin(reuse_state=True)
         if self.all_dead:
             target=self.time
         self.frame_time=target
@@ -1171,6 +1329,12 @@ class Population:
         self.plan=None
         self.weather.new_day()
         self.materials.new_day(self.people)
+        for p in self.people:
+            if p.child:
+                age=p.age_days/365.2422
+                curiosity=min(1.,p.base_curiosity+.28*max(0.,1-age/18.))
+                p.bot.drives=replace(p.bot.drives,curiosity=curiosity)
+                p.body.drives=p.bot.drives
         self._begin()
         self.history.append(self.summary())
 
@@ -1185,7 +1349,7 @@ class Population:
             if self.plan is not None and b.alive:
                 action,count,origin,dest,state,mandatory=self.plan[idx]
                 if action is not None and action<4 and count:
-                    traveled=float(np.clip((seconds-self.time)*WALK_SPEED/CELL,0.,count))
+                    traveled=float(np.clip((seconds-self.time)*p.speed/CELL,0.,count))
                     whole=min(count,int(traveled))
                     point=origin
                     for direction in p.motion[:whole]:
@@ -1206,12 +1370,12 @@ class Population:
                                      tuple((v.kind,v.burning) for v in self.materials.hands(p)),
                                      self.materials.worn(p).kind if self.materials.worn(p) else "",
                                      self.materials.worn(p).area if self.materials.worn(p) else 0.,
-                                     p.insulation,p.shivering,len(p.material_seen),p.fire_cue,p.peer_affinity))
+                                     p.insulation,p.shivering,len(p.material_seen),p.fire_cue,p.peer_affinity,p.child,self.people[p.peer_id].name if p.peer_id is not None else ""))
         return tuple(result)
 
     def summary(self):
         return {"day":self.model.day,"local_second":self.frame_time,"date":self.model.calendar_time(self.model.day+self.frame_time/DAY_SECONDS).isoformat(),
-                "people":[{"name":p.name,"alive":p.body.alive,"health":p.body.health,"hunger":p.body.hunger,
+                "alive_count":sum(p.body.alive for p in self.people),"people":[{"name":p.name,"child":p.child,"alive":p.body.alive,"health":p.body.health,"hunger":p.body.hunger,
                            "thirst":p.body.thirst,"fatigue":p.body.fatigue,"x_m":self.nav.xy(p.body.position)[0],
                            "y_m":self.nav.xy(p.body.position)[1],"decisions":p.bot.decisions,
                            "food_kg_eaten":p.counters["food_kg_eaten"],"water_l_drunk":p.counters["water_l_drunk"],
@@ -1220,7 +1384,7 @@ class Population:
 
     def report(self):
         result=self.summary() | {"version":VERSION,"seed":self.model.seed,"world_fingerprint":self.model.world["meta"]["fingerprint"],
-                                "step_seconds":STEP,"grid_m":CELL,"ledger":dict(self.ledger),"history":self.history,
+                                "step_seconds":STEP,"grid_m":CELL,"habitat_radius_m":self.region.radius,"founder_count":len(self.people),"ledger":dict(self.ledger),"history":self.history,
                                 "mutual_bond_offers":self.bond_agreements,"mutual_offspring_offers":self.offspring_agreements,
                                 "events":list(self.events),"key_events":list(self.key_events),"first_events":list(self.milestones.values()),"start_date":self.model.calendar_time(0).isoformat(),"weather":self.weather.report(),"materials":self.materials.report()}
         result["food_caches"]=[{"x_m":self.nav.xy(cell)[0],"y_m":self.nav.xy(cell)[1],
@@ -1229,6 +1393,9 @@ class Population:
                                               self.ledger["food_kg_spoiled"]-result["cached_food_kg"]-
                                               sum(float(p.carried.sum()) for p in self.people))
         result["individuals"]=[{"name":p.name,"seed":p.bot.seed,"drives":vars(p.bot.drives),"age_days":p.age_days,
+                                "child":p.child,"sex":p.sex,"family":[self.people[i].name for i in p.family],"base_curiosity":p.base_curiosity,
+                                "affinities":{self.people[i].name:v for i,v in p.affinities.items()},
+                                "peer_memories":{self.people[i].name:{"cell":list(c),"tick":tick} for i,(c,tick) in p.peer_memories.items()},
                                 "death":p.death,"learned_features":len(p.bot.weights),"known_cells":len(p.known_cells),
                                 "remembered_food_cells":len(p.body.memory.food),"remembered_water_cells":len(p.body.memory.water),
                                 "mood_signal":p.mood,"fear_signal":p.fear,"cold_stress":p.thermal_load,"heat_stress":p.heat_load,"ambient_c":p.ambient,"felt_c":p.felt,"known_fire_cells":len(p.known_fires),"known_materials":len(p.material_seen),"insulation":p.insulation,
@@ -1253,7 +1420,9 @@ class Population:
         path.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         for p in self.people:
             snapshot=p.bot.snapshot() | {"spatial_memory":p.body.memory.snapshot(),"known_cells":[list(c) for c in sorted(p.known_cells)],
-                                         "known_shelter":[list(c) for c in sorted(p.known_shelter)],"warmth_memory_c":dict(p.warmth_memory),"peer_affinity":p.peer_affinity,"observed_materials":[[i,list(c)] for i,c in sorted(p.material_seen.items())],"known_fire_cells":[list(c) for c in sorted(p.known_fires)],"observed_peer_successes":dict(p.witnessed)}
+                                         "known_shelter":[list(c) for c in sorted(p.known_shelter)],"warmth_memory_c":dict(p.warmth_memory),"peer_affinity":p.peer_affinity,"family":[self.people[i].name for i in p.family],
+                                         "peer_memories":{self.people[i].name:{"cell":list(c),"tick":tick} for i,(c,tick) in p.peer_memories.items()},
+                                         "affinities":{self.people[i].name:v for i,v in p.affinities.items()},"observed_materials":[[i,list(c)] for i,c in sorted(p.material_seen.items())],"known_fire_cells":[list(c) for c in sorted(p.known_fires)],"observed_peer_successes":dict(p.witnessed)}
             (directory/(p.name.lower()+"-world-model.json")).write_text(json.dumps(snapshot,allow_nan=False),encoding="utf-8")
         return path
 
@@ -1263,11 +1432,11 @@ def population_directory(output):
 
 
 def run_headless(world,output,days,seed=None):
-    model=Ecosystem(world,seed,calendar_offset_days=SUMMER_START)
-    population=Population(model)
+    model=Ecosystem(world,seed,calendar_offset_days=SUMMER_START,habitat_radius=COMMUNITY_RADIUS)
+    population=Population(model,community=True)
     directory=population_directory(output)
     start=time.perf_counter()
-    print(f"Genesis Population {VERSION} | seed {model.seed} | Adam and Eva in shared habitat",flush=True)
+    print(f"Genesis Population {VERSION} | seed {model.seed} | {len(population.people)} independent learners in shared habitat",flush=True)
     try:
         for _ in range(days):
             population.advance(DAY_SECONDS)

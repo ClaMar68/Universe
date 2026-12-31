@@ -23,9 +23,10 @@ LAYER_ANIMAL = {1:2,2:3,3:4,4:5,5:6,6:0}
 
 class EcosystemWorker:
     calendar_offset_days=0
+    habitat_radius=256.
 
     def __init__(self,world,output,days,seed):
-        self.model=Ecosystem(world,seed,calendar_offset_days=self.calendar_offset_days)
+        self.model=Ecosystem(world,seed,calendar_offset_days=self.calendar_offset_days,habitat_radius=self.habitat_radius)
         self.directory=new_run_directory(output)
         self.days=days
         self.condition=Condition()
@@ -423,7 +424,7 @@ class EcosystemViewer(ContinentViewer):
         wx,wy=self.region.global_xy(mx,my)
         self.camera.setPos(float(wx),float(wy),(self.region.origin_elevation+mz)/1000.)
         self.camera.setHpr(self.heading,self.pitch,0.)
-        self.fauna.update(self.worker.wildlife_frame,0. if self.worker.paused or self.worker.done else dt,self.sunlight)
+        self.fauna.update(self.worker.wildlife_frame,0. if self.worker.paused or self.worker.done else dt,self.sunlight,(mx,my))
         return task.cont
 
     def _solar_view(self):

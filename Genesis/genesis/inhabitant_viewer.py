@@ -178,6 +178,12 @@ def scenery_geometry(region):
         end=(x+lean[0],y+lean[1],z+h*.77)
         trees.tube((x,y,z-.08),end,r,r*.25,bark,8 if detail else 6)
         width=h*rng.uniform(.20,.29)
+        if region.radius>256. and hypot(x,y)>256.:
+            for j in range(3):
+                f=.55+j*.17
+                w=width*(1-.18*j)
+                leaves.ellipsoid((x,y,z+h*f),(w,w*.82,h*.20),leaf,rng,6,3,.18)
+            continue
         if isinstance(region,HabitatRegion):
             if leaves is evergreen:
                 for layer in range(5 if detail else 4):
@@ -250,7 +256,7 @@ def scenery_geometry(region):
                         trees.tube((x,y,z+h*(f-.15)),q,r*.3,r*.04,(.31,.24,.15),4)
                         (evergreen if (int(s)+side)%5==0 else deciduous).ellipsoid(q,(width,width*.82,h*.14),leaf,rng,6,3,.22)
     rng=np.random.default_rng(region.seed+317)
-    for span,spacing,density in ((region.radius,3.,.78),(min(85.,region.radius),1.25,.78),(min(32.,region.radius),.60,.73)) if isinstance(region,HabitatRegion) else ((region.radius,4.,.70),(min(42.,region.radius),.9,.76)):
+    for span,spacing,density in ((region.radius,max(3.,region.radius/85.),.78),(min(85.,region.radius),1.25,.78),(min(32.,region.radius),.60,.73)) if isinstance(region,HabitatRegion) else ((region.radius,4.,.70),(min(42.,region.radius),.9,.76)):
         axis=np.arange(-span+.5,span-.5,spacing)
         x,y=np.meshgrid(axis,axis)
         x=x.ravel()+rng.uniform(-spacing*.40,spacing*.40,x.size)
@@ -506,7 +512,9 @@ def habitat_geometry(region):
 
 
 def prepare_geography(region):
-    grounds=[terrain_geometry(region,region.radius,LOCAL_STEP)]
+    grounds=[terrain_geometry(region,min(256.,region.radius),LOCAL_STEP)]
+    if region.radius>256.:
+        grounds.append(terrain_geometry(region,region.radius,4.,256.))
     radius=region.radius
     while radius*2<=region.far_radius:
         next_radius=radius*2

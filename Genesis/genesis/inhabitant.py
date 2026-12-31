@@ -52,7 +52,7 @@ class Obstacle:
 
 
 class LocalRegion:
-    def __init__(self,world,origin_km=None,biome_index=None):
+    def __init__(self,world,origin_km=None,biome_index=None,habitat_radius=256.):
         self.terrain = Terrain(world)
         t = self.terrain
         self.world = world
@@ -65,7 +65,7 @@ class LocalRegion:
         margin = min(ex/2-abs(self.origin_km[0]),ey/2-abs(self.origin_km[1]))*1000.
         if margin<32.:
             raise ValueError('Start region is too close to the mapped continent boundary for a walking area')
-        self.radius = 2.**int(np.floor(np.log2(min(256.,margin*.5))))
+        self.radius = min(float(habitat_radius),2.**int(np.floor(np.log2(margin*.5))))
         self.far_radius = min(8192.,margin)
         axis = np.arange(-self.radius,self.radius+LOCAL_STEP/2,LOCAL_STEP)
         self.axis = axis

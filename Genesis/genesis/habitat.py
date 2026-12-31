@@ -84,14 +84,14 @@ def select_habitat(world):
 
 
 class HabitatRegion(LocalRegion):
-    def __init__(self,world,site=None):
+    def __init__(self,world,site=None,habitat_radius=256.):
         self.site=site or select_habitat(world)
         if self.site is None:
             raise ValueError("No suitable mapped river bank for the starting habitat")
         self.axis_s=np.array(self.site.downstream)
         self.axis_n=np.array(self.site.shore)
         self._river_course(world)
-        super().__init__(world,origin_km=self.site.origin_km,biome_index=self.site.cell)
+        super().__init__(world,origin_km=self.site.origin_km,biome_index=self.site.cell,habitat_radius=habitat_radius)
         self.food_sites=self._food_sites()
 
     def coordinates_sn(self,x,y):
@@ -218,7 +218,10 @@ class HabitatRegion(LocalRegion):
         valid=(edge>6.)&~self.cave_footprint(x,y)&(self.sample(x,y)[1]>1)
         valid&=~((abs(s)<10.)&(n<self.site.cave_mouth_m+4.)&(n>-10.))
         for obj in self.obstacles:
-            valid&=(x-obj.x)**2+(y-obj.y)**2>(obj.radius+3.)**2
+            lo=np.maximum(0,np.floor((np.array([obj.x,obj.y])-obj.radius-3+r)/2).astype(int))
+            hi=np.minimum(len(axis),np.ceil((np.array([obj.x,obj.y])+obj.radius+3+r)/2).astype(int)+1)
+            xs,ys=np.meshgrid(axis[lo[0]:hi[0]],axis[lo[1]:hi[1]])
+            valid[lo[1]:hi[1],lo[0]:hi[0]]&=(xs-obj.x)**2+(ys-obj.y)**2>(obj.radius+3.)**2
         pts=np.column_stack((x[valid],y[valid]))
         if not len(pts):
             return ()
@@ -226,6 +229,22 @@ class HabitatRegion(LocalRegion):
         river=self.river_distance(*pts.T)-self.site.river_width_m/2
         weights=.20+2.8*np.exp(-river/55.)+2.4*np.exp(-dist/80.)
         sites=[]
+        if self.radius>256.:
+            target=round(112*(self.radius/256.)**2)
+            order=np.argsort(rng.exponential(size=len(pts))/weights)
+            occupied=set()
+            for idx in order:
+                px,py=pts[idx]
+                ix,iy=int(round(px/2)),int(round(py/2))
+                if any((ix+dx,iy+dy) in occupied for dx in range(-2,3) for dy in range(-2,3) if dx*dx+dy*dy<=7):
+                    continue
+                occupied.add((ix,iy))
+                food=(2,4,3,1,2,4,2,3)[len(sites)%8]
+                radius=float(rng.uniform(.65,1.35) if food!=4 else rng.uniform(.45,.95))
+                sites.append(FoodSite(float(px),float(py),food,radius,int(rng.integers(0,2**30))))
+                if len(sites)>=target:
+                    break
+            return tuple(sites)
         available=np.ones(len(pts),bool)
         for k in range(min(112,len(pts))):
             w=weights*available

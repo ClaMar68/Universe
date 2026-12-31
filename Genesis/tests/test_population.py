@@ -139,7 +139,7 @@ class PopulationTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform=="linux" and os.getenv("GENESIS_RENDER_TESTS")=="1" and find_spec("panda3d"),"optional EGL graphics test")
 class PopulationViewerTests(unittest.TestCase):
-    def test_two_bodies_follow_and_save(self):
+    def test_community_bodies_follow_and_save(self):
         from panda3d.core import PNMImage, loadPrcFileData
         from genesis.population_viewer import PopulationViewer
         loadPrcFileData("","load-display p3headlessgl\nwindow-type offscreen\naudio-library-name null\nsync-video false\nwin-size 960 600")
@@ -185,18 +185,22 @@ class PopulationViewerTests(unittest.TestCase):
                         v.taskMgr.step()
                     im=PNMImage()
                     self.assertTrue(v.win.getScreenshot(im))
-                self.assertEqual(len(v.human_visuals),2)
+                self.assertEqual(len(v.human_visuals),22)
+                self.assertTrue(v.human_visuals[20].child)
+                v.follow(20)
+                v.cycle_person(1)
+                self.assertEqual(v.tracking,21)
                 self.assertFalse(any(n.node.isEmpty() for n in v.human_visuals))
-                v.worker.next_day()
+                for _ in range(3):
+                    v.worker.faster()
+                v.worker.pause()
                 until=time.monotonic()+120
-                while v.worker.model.day<1 and time.monotonic()<until:
+                while v.worker.human_frame[0].decisions<10 and time.monotonic()<until:
                     v.taskMgr.step()
                     if v.worker.error:
                         self.fail(v.worker.error)
                     time.sleep(.025)
-                self.assertEqual(v.worker.model.day,1)
-                self.assertTrue(v.worker.paused)
-                self.assertGreater(v.worker.human_frame[0].decisions,0)
+                self.assertGreaterEqual(v.worker.human_frame[0].decisions,10)
             finally:
                 v.destroy()
             self.assertIsNone(v.worker.error)

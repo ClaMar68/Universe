@@ -41,7 +41,7 @@ class LocalWildlife:
         self.model = model
         self.specs = SPECS
         self.age_mass = AGE_MASS
-        self.region = HabitatRegion(model.world, model.site)
+        self.region = HabitatRegion(model.world, model.site,model.habitat_radius)
         self.rng = np.random.default_rng(model.seed ^ 0x7C0985)
         self.time = 0.
         self.end = 0.
@@ -49,6 +49,7 @@ class LocalWildlife:
         self.next_id = 1
         self.events = {name:0 for name in (*ACTIONS,"fed","water_found","birth","death","learned_food","learned_water","immigration","emigration")}
         self.radius = self.region.radius
+        self.limits={g:round(n*(self.radius/256.)**2) for g,n in LIMITS.items()}
         self.resolution = 2.
         axis = np.arange(-self.radius, self.radius+1, self.resolution)
         self.axis = axis
@@ -107,10 +108,20 @@ class LocalWildlife:
                 if g==5:
                     weights=.3+np.exp(-near/115.)
                 else:
-                    food_density=np.zeros(len(points))
-                    for site in self.food_sites:
-                        if site.food in DIETS[g] or g==6:
-                            food_density+=np.exp(-((points[:,0]-site.x)**2+(points[:,1]-site.y)**2)/(2*15.**2))
+                    if self.radius<=256.:
+                        food_density=np.zeros(len(points))
+                        for site in self.food_sites:
+                            if site.food in DIETS[g] or g==6:
+                                food_density+=np.exp(-((points[:,0]-site.x)**2+(points[:,1]-site.y)**2)/(2*15.**2))
+                    else:
+                        density_grid=np.zeros(land.shape)
+                        for site in self.food_sites:
+                            if site.food in DIETS[g] or g==6:
+                                ix,iy=np.rint((np.array((site.x,site.y))+self.radius)/self.resolution).astype(int)
+                                x0,x1=max(0,ix-30),min(len(axis),ix+31)
+                                y0,y1=max(0,iy-30),min(len(axis),iy+31)
+                                density_grid[y0:y1,x0:x1]+=np.exp(-((axis[None,x0:x1]-site.x)**2+(axis[y0:y1,None]-site.y)**2)/(2*15.**2))
+                        food_density=density_grid[land]
                     weights=.08+1.1*np.exp(-np.maximum(0.,bank-half)/40.)+6.5*food_density
                 self.habitat_weights[g]=weights/weights.sum()
         self.carcass_sink=None
@@ -121,7 +132,7 @@ class LocalWildlife:
         for g in VISUAL_GUILDS:
             i=self.home[g]
             expected=float(model.animals[g,:,i].sum())*self.share[g]*RIPARIAN[g]
-            count=min(LIMITS[g],int(expected+self.rng.random()))
+            count=min(self.limits[g],int(expected+self.rng.random()))
             points=self.water_points if g==5 else self.land_points
             if not len(points):
                 continue
@@ -159,6 +170,8 @@ class LocalWildlife:
         local=[v for v in self.agents if v["g"]==4]
         rng=np.random.default_rng(self.model.seed^0x411B6A9)
         stock=self.model.animals[4,:,self.home[4]]
+        for k,v in enumerate(local):
+            v["species"]=HERBIVORES[k%len(HERBIVORES)]
         for k,species in enumerate(HERBIVORES):
             if k<len(local):
                 local[k]["species"]=species
@@ -506,14 +519,14 @@ class LocalWildlife:
             spec=self.specs[g]
             if v["pregnant"]>0:
                 v["pregnant"]-=1
-                if v["pregnant"]<=0 and counts[g]<LIMITS[g] and v["health"]>.6:
+                if v["pregnant"]<=0 and counts[g]<self.limits[g] and v["health"]>.6:
                     self._add(g,v["pos"],0.,v.get("species") or None)
                     counts[g]+=1
                     self.model.births[g]+=1
                     self.events["birth"]+=1
             elif v["sex"]==0 and v["age"]>=spec.juvenile_days and v["health"]>.8 and v["hunger"]<.55 and v["thirst"]<.65:
                 mate=any(b["g"]==g and b.get("species")==v.get("species") and b["sex"]==1 and b["age"]>=spec.juvenile_days and b["health"]>.7 and np.linalg.norm(b["pos"]-v["pos"])<SENSE[g] for b in self.agents)
-                if mate and counts[g]<LIMITS[g] and self.model.temperature[self.home[g]]>0 and self.rng.random()<min(.5,spec.offspring_per_adult_year/365*2):
+                if mate and counts[g]<self.limits[g] and self.model.temperature[self.home[g]]>0 and self.rng.random()<min(.5,spec.offspring_per_adult_year/365*2):
                     v["pregnant"]=float(GESTATION[g])
 
     def exchange(self):
@@ -533,7 +546,7 @@ class LocalWildlife:
             stock=self.model.animals[g,:,i]
             expected=stock.sum()*self.share[g]*RIPARIAN[g]
             rate=expected*spec.move_per_week/7.
-            arrivals=min(max(0,LIMITS[g]-int(counts[g])),int(self.rng.poisson(min(10.,rate))))
+            arrivals=min(max(0,self.limits[g]-int(counts[g])),int(self.rng.poisson(min(10.,rate))))
             points=self.boundaries[5 if g==5 else 0]
             if not len(points):
                 continue

@@ -137,7 +137,7 @@ class MaterialWorld:
         trees=[(obj.x,obj.y) for obj in self.model.wildlife.region.obstacles if obj.kind=="tree"]
         banks=self.model.wildlife.bank_points
         for kind,n in counts.items():
-            for _ in range(n):
+            for _ in range(round(n*(self.model.wildlife.region.radius/256.)**2)):
                 for _attempt in range(24):
                     if kind in ("wood","bark","leaf") and trees and rng.random()<.86:
                         x,y=rng.choice(trees)
@@ -222,7 +222,7 @@ class MaterialWorld:
                 held[1].perception() if len(held)>1 else 0,
                 worn.perception() if worn else 0,
                 int(bool(local)),int(p.fire_heat>2.),int(bool(here and here.kind=="carcass")),
-                int(bool(here and here.kind!="carcass" and here.mass+sum(h.mass for h in held)<=MASS_LIMIT)))
+                int(bool(here and here.kind!="carcass" and here.mass+sum(h.mass for h in held)<=MASS_LIMIT*getattr(p,"food_scale",1.))))
 
     def insulation(self,p):
         item=self.worn(p)
@@ -267,7 +267,7 @@ class MaterialWorld:
         if action=="pick_material" and here:
             contacted=[here]
             p.material_attempts[here.identity]+=1
-            if len(held)<2 and here.kind!="carcass" and sum(v.mass for v in held)+here.mass<=MASS_LIMIT:
+            if len(held)<2 and here.kind!="carcass" and sum(v.mass for v in held)+here.mass<=MASS_LIMIT*getattr(p,"food_scale",1.):
                 self._remove_from_ground(here)
                 here.owner=p.name
                 p.hands.append(here.identity)
@@ -291,7 +291,7 @@ class MaterialWorld:
             contacted=[item]
             p.wrap=None
             item.wrapped=False
-            if len(held)<2 and sum(v.mass for v in held)+item.mass<=MASS_LIMIT:
+            if len(held)<2 and sum(v.mass for v in held)+item.mass<=MASS_LIMIT*getattr(p,"food_scale",1.):
                 p.hands.append(item.identity)
             else:
                 self._ground(item,p.body.position)

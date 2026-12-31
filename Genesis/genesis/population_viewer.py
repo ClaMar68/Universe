@@ -1,13 +1,13 @@
 from math import hypot, sin, cos, radians, pi
 from time import perf_counter
 import numpy as np
-from panda3d.core import WindowProperties, TextNode, ClockObject, LineSegs, TransparencyAttrib
+from panda3d.core import WindowProperties, TextNode, ClockObject, LineSegs, TransparencyAttrib, GeomNode
 from direct.gui.OnscreenText import OnscreenText
 
 from .ecosystem_viewer import EcosystemViewer, EcosystemWorker, SPEEDS
 from .inhabitant import archaic_adam, archaic_eva, eye_start
 from .inhabitant_viewer import person_geometry, skin_shader, SceneryBatch
-from .population import Population, VERSION, population_directory
+from .population import Population, VERSION, COMMUNITY_RADIUS, population_directory
 from .solar import DAY_SECONDS, sun_state
 from .local_weather import SUMMER_START, FIRE_CELL
 from .material_viewer import MaterialVisual, material_geometry, wrap_geometry
@@ -16,10 +16,11 @@ from .materials import SUBSTANCES
 
 class PopulationWorker(EcosystemWorker):
     calendar_offset_days=SUMMER_START
+    habitat_radius=COMMUNITY_RADIUS
 
     def __init__(self,world,output,days,seed):
         super().__init__(world,output,days,seed)
-        self.population=Population(self.model)
+        self.population=Population(self.model,community=True)
         self.directory=population_directory(output)
         self.human_frame=self.population.frame()
         self.cache_frame=()
@@ -150,12 +151,57 @@ def prepare_people():
     return result
 
 
+def prepare_child(height,variant):
+    poses=[]
+    for i in range(16):
+        batch=SceneryBatch()
+        rng=np.random.default_rng(900+variant)
+        skin=(.62,.45,.32) if variant==0 else (.53,.37,.26)
+        tunic=(.36,.40,.48) if variant==0 else (.47,.35,.27)
+        trousers=(.22,.25,.29)
+        h=height
+        head=.105*h
+        batch.ellipsoid((0,0,.865*h),(head,head*.83,head*1.03),skin,rng,14,9,.025)
+        batch.ellipsoid((0,-.013*h,.935*h),(head*1.03,head*.88,head*.60),(.14,.105,.075),rng,12,7,.035)
+        for side in (-1,1):
+            batch.ellipsoid((side*.034*h,.079*h,.884*h),(.012*h,.006*h,.008*h),(.18,.15,.12),rng,7,5,.0)
+        batch.ellipsoid((0,.086*h,.854*h),(.014*h,.012*h,.014*h),skin,rng,8,5,.01)
+        batch.ellipsoid((0,0,.603*h),(.119*h,.084*h,.181*h),tunic,rng,13,8,.025)
+        batch.ellipsoid((0,0,.448*h),(.112*h,.081*h,.063*h),trousers,rng,12,6,.01)
+        swing=.115*h*sin((i-1)*pi/4) if 1<=i<=8 else 0.
+        for side in (-1,1):
+            knee=(side*.066*h,side*swing*.45,.245*h)
+            foot=(side*.069*h,side*swing,.045*h)
+            batch.tube((side*.060*h,0,.46*h),knee,.054*h,.045*h,trousers,10)
+            batch.tube(knee,foot,.045*h,.035*h,trousers,10)
+            batch.ellipsoid((foot[0],foot[1]+.027*h,.035*h),(.044*h,.070*h,.035*h),(.25,.21,.17),rng,10,6,.03)
+            shoulder=(side*.103*h,0,.714*h)
+            elbow=(side*.147*h,-side*swing*.6,.54*h)
+            hand=(side*.155*h,-side*swing,.427*h)
+            if i>=9 and i!=10:
+                elbow=(side*.145*h,.072*h,.62*h)
+                hand=(side*.095*h,.16*h,.69*h if i!=15 else .49*h)
+            batch.tube(shoulder,elbow,.046*h,.037*h,tunic,10)
+            batch.tube(elbow,hand,.031*h,.027*h,tunic,10)
+            batch.ellipsoid(hand,(.028*h,.025*h,.04*h),skin,rng,10,6,.02)
+        poses.append((batch.node("clothed child"),GeomNode("empty")))
+    return tuple(poses),height*.5,.12*height
+
+
 class HumanVisual:
-    def __init__(self,parent,name,data):
+    shared_wrap=None
+    shared_hand=None
+
+    def __init__(self,parent,name,data,child=False,scale=1.):
         self.node=parent.attachNewNode(name)
         self.node.setTwoSided(True)
-        self.node.setShader(skin_shader())
-        self.node.setShaderInput("worldSun",0.,0.,1.)
+        if child:
+            self.node.setShaderOff()
+        else:
+            self.node.setShader(skin_shader())
+            self.node.setShaderInput("worldSun",0.,0.,1.)
+        self.node.setScale(scale)
+        self.child=child
         poses,self.half_length,self.clearance=data
         self.poses=[]
         for body,head in poses:
@@ -172,8 +218,13 @@ class HumanVisual:
         self.covering_kind=("",0.)
         self.hand_nodes=[]
         self.hand_kinds=()
-        self.wrap_mesh={(k,area):wrap_geometry(k,area) for k,v in SUBSTANCES.items() if v.flexibility>.5 and k!="meat" for area in (.12,.32,.60,1.)}
-        self.hand_mesh={k:material_geometry(k) for k in SUBSTANCES if k!="carcass"}
+        if HumanVisual.shared_wrap is None:
+            HumanVisual.shared_wrap={(k,area):wrap_geometry(k,area) for k,v in SUBSTANCES.items() if v.flexibility>.5 and k!="meat" for area in (.12,.32,.60,1.)}
+            HumanVisual.shared_hand={k:material_geometry(k) for k in SUBSTANCES if k!="carcass"}
+        self.wrap_mesh=HumanVisual.shared_wrap
+        self.hand_mesh=HumanVisual.shared_hand
+        if child:
+            self.accessory.setScale((self.half_length*2)/1.7)
         b=SceneryBatch()
         b.tube((0,0,.03),(0,0,.22),.048,.002,(1.,.51,.10),6)
         self.hand_flame=b.node("burning held material")
@@ -366,8 +417,13 @@ class PopulationViewer(EcosystemViewer):
         self.material_seek_label=""
         print("Genesis | preparing resident body models...",flush=True)
         people_data=prepare_people()
+        children_data=(prepare_child(1.02,0),prepare_child(1.28,1))
         super().__init__(world,output,days,seed)
-        self.human_visuals=[HumanVisual(self.local_scene,name,data) for name,data in zip(("Adam","Eva"),people_data)]
+        self.human_visuals=[HumanVisual(self.local_scene,p.name,
+                                  children_data[p.number-20] if p.child else people_data[p.number%2],
+                                  child=p.child,scale=1. if p.child else .95+.025*(p.number%5))
+                            for p in self.worker.population.people]
+        self.selected=0
         self.cache_geom=SceneryBatch()
         rng=np.random.default_rng(515)
         for i in range(10):
@@ -379,9 +435,11 @@ class PopulationViewer(EcosystemViewer):
         self.human_info=OnscreenText(text="",parent=self.a2dTopLeft,pos=(.055,-.68),scale=.030,
                                      align=TextNode.ALeft,fg=(.95,.98,.93,1),shadow=(0,0,0,.94),mayChange=True)
         self.eco_labels.append(self.human_info)
-        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 follow Adam | 2 follow Eva | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | H HUD | ESC save")
+        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 Adam | 2 Eva | [ / ] previous / next person | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | H HUD | ESC save")
         self.accept("1",self.follow,[0])
         self.accept("2",self.follow,[1])
+        self.accept("[",self.cycle_person,[-1])
+        self.accept("]",self.cycle_person,[1])
         self.accept("v",self.free)
         self.accept("0",self.worker.realtime)
         self.accept("l",self.seek_fire)
@@ -389,12 +447,12 @@ class PopulationViewer(EcosystemViewer):
         for i in range(8):
             self.accept("f"+str(i+1),self._layer,[i])
         props=WindowProperties()
-        props.setTitle("Genesis | Population "+VERSION+" - Adam and Eva")
+        props.setTitle("Genesis | Population "+VERSION+" - Community")
         if hasattr(self.win,"requestProperties"):
             self.win.requestProperties(props)
         self.follow(0)
         self.worker.pause()
-        print(f"Genesis Population {VERSION} | two independent learners | seed {self.worker.model.seed}",flush=True)
+        print(f"Genesis Population {VERSION} | {len(self.human_visuals)} independent learners | seed {self.worker.model.seed}",flush=True)
 
     def _enter_local(self):
         self.tracking=None
@@ -433,7 +491,11 @@ class PopulationViewer(EcosystemViewer):
         self.material_seek_label=f"{material.species or material.kind}: {material.mass:.2f} kg dry" if material.kind!="carcass" else f"Animal remains ({material.species or material.guild}), {material.mass:.2f} kg dry"
         self.material_seek_until=perf_counter()+5.
 
+    def cycle_person(self,direction):
+        self.follow((self.selected+direction)%len(self.human_visuals))
+
     def follow(self,index):
+        self.selected=index
         if not self._enter_local():
             return
         self.tracking=index
@@ -466,9 +528,12 @@ class PopulationViewer(EcosystemViewer):
         lat=float(self.worker.model.latitude[self.worker.model.start])
         vector,_,_,_=sun_state(self.worker.model.calendar_time(day+fraction),lat)
         time_seconds=(day+fraction)*DAY_SECONDS
-        same=hypot(frames[0].x-frames[1].x,frames[0].y-frames[1].y)<.7
+        colocated={}
         for index,(visual,frame) in enumerate(zip(self.human_visuals,frames)):
-            off=((.34 if index==0 else -.34),0.) if same and all(f.alive for f in frames) else (0.,0.)
+            key=(round(frame.x,1),round(frame.y,1))
+            previous=colocated.get(key,0)
+            colocated[key]=previous+1
+            off=(.42*cos(previous*2.4),.42*sin(previous*2.4)) if previous else (0.,0.)
             if off!=(0.,0.) and not self.region.can_stand(frame.x+off[0],frame.y):
                 off=(0.,0.)
             visual.update(frame,self.region,time_seconds,vector,off)
@@ -538,12 +603,15 @@ class PopulationViewer(EcosystemViewer):
                 lines.append(self.worker.error[:150])
             self.info.setText("\n".join(lines))
         rows=[]
-        for f in self.worker.human_frame:
+        frames=self.worker.human_frame
+        rows.append(f"Population: {sum(f.alive for f in frames)} / {len(frames)} alive | [ / ] select resident")
+        rows.append(f"Selected {self.selected+1}/{len(frames)}")
+        for f in (frames[self.selected],):
             state="dead" if not f.alive else "sleeping" if f.sleeping else "walking" if f.moving else "at destination / waiting" if f.action in ("north","east","south","west") else f.action
-            rows.extend((f"{f.name} | {state} | {'cave' if f.shelter else 'outside'}",
+            rows.extend((f"{f.name} | Age {f.age_days/365.2422:.1f} | {state} | {'cave' if f.shelter else 'outside'}",
                          f"Health {f.health:.0%} | Hunger {f.hunger:.0%} | Thirst {f.thirst:.0%} | Fatigue {f.fatigue:.0%}",
                          f"{f.goals} | Knowledge {f.learned_cells:,} cells | Decisions {f.decisions:,}",
-                         f"Carried {f.food_kg:.3f} kg | Affect {f.mood:+.2f} | Fear {f.fear:.0%} | Bond {f.peer_affinity:.0%}",
+                         f"Carried {f.food_kg:.3f} kg | Affect {f.mood:+.2f} | Fear {f.fear:.0%} | Contact {f.peer_name or '-'}: {f.peer_affinity:.0%}",
                          f"Air {f.ambient:.1f} C | Felt {f.felt:.1f} C | Cold {f.thermal_load:.0%} | Heat {f.heat_load:.0%}",
                          f"Fire seen {f.fires_seen} | Cue {f.fire_cue or '-'} | Warmth +{f.fire_heat:.1f} C | Smoke {f.smoke:.0%}",
                          f"Hands: {', '.join(k+(' (burning)' if fire else '') for k,fire in f.material_hands) or '-'}",

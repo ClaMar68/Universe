@@ -13,7 +13,7 @@ def main():
     mode.add_argument("--world", action="store_true", help="Generate the continent and open the local observer map")
     mode.add_argument("--view", action="store_true", help="Open the saved continent in the native 3D observer")
     mode.add_argument("--inhabitant", action="store_true", help="Walk as a manually controlled inhabitant in the saved continent")
-    mode.add_argument("--population", action="store_true", help="Run Adam and Eva in the shared living continent")
+    mode.add_argument("--population", action="store_true", help="Run 20 adult and two child learners in the shared living continent")
     mode.add_argument("--ecosystem", action="store_true", help="Simulate the continent ecosystem without humans")
     mode.add_argument("--life-test", action="store_true", help="Benchmark two independent learning agents in 3D (--no-open for headless)")
     parser.add_argument("--world-config", default=str(Path(__file__).resolve().parents[1]/"config"/"continent.json"))
