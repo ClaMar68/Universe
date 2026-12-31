@@ -275,7 +275,8 @@ class EcosystemViewer(ContinentViewer):
         if self.region is not None:
             self.start()
         self.worker.start()
-        print(f"Genesis Ecosystem {VERSION} | {self.worker.model.n:,} habitat cells | {'two inhabitants' if hasattr(self.worker,'population') else 'no humans'} | seed {self.worker.model.seed}",flush=True)
+        residents=f"{len(self.worker.population.people)} inhabitants" if hasattr(self.worker,"population") else "no humans"
+        print(f"Genesis Ecosystem {VERSION} | {self.worker.model.n:,} habitat cells | {residents} | seed {self.worker.model.seed}",flush=True)
 
     def movement_speed(self,altitude):
         boost=5. if "shift" in self.keys else .20 if "control" in self.keys else 1.
@@ -424,8 +425,14 @@ class EcosystemViewer(ContinentViewer):
         wx,wy=self.region.global_xy(mx,my)
         self.camera.setPos(float(wx),float(wy),(self.region.origin_elevation+mz)/1000.)
         self.camera.setHpr(self.heading,self.pitch,0.)
-        self.fauna.update(self.worker.wildlife_frame,0. if self.worker.paused or self.worker.done else dt,self.sunlight,(mx,my))
+        self._render_local_fauna(dt,mx,my)
         return task.cont
+
+    def _render_local_fauna(self,dt,mx,my):
+        self.fauna.update(self.worker.wildlife_frame,0. if self.worker.paused or self.worker.done else dt,self.sunlight,(mx,my))
+
+    def _render_food_plants(self,foliage,snow):
+        self.food_plants.update(self.worker.plant_frame,foliage,snow)
 
     def _solar_view(self):
         day,fraction=self.worker.clock
@@ -481,7 +488,7 @@ class EcosystemViewer(ContinentViewer):
                 self.local_water.setShaderInput("waterPhase",((day+fraction)*DAY_SECONDS*self.river_velocity/3.7)%220.)
             for ground in self.local_grounds:
                 ground.setShaderInput("snowCover",float(np.clip(snow/18.,0,1)))
-            self.food_plants.update(self.worker.plant_frame,foliage,snow)
+            self._render_food_plants(foliage,snow)
             if self.local_grass is not None:
                 self.local_grass.show() if snow<10 else self.local_grass.hide()
                 self.local_grass.setColorScale(1.,.72+.28*foliage,.75+.25*foliage,1.)
@@ -503,6 +510,8 @@ class EcosystemViewer(ContinentViewer):
         if not hasattr(self,"map_texture"):
             return result
         self._solar_view()
+        if self.local_mode and hasattr(self.worker,"population"):
+            return result
         snap=self.worker.snapshot
         summary=snap["summary"]
         day=summary["day"]

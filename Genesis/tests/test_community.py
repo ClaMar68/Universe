@@ -70,7 +70,7 @@ class CommunityTests(unittest.TestCase):
         self.assertFalse(people[2].body.alive)
         self.assertEqual(p.summary()["alive_count"],21)
         with TemporaryDirectory() as output:
-            path=p.save(output)
+            path=p.save(output,detailed=True)
             report=json.loads(path.read_text())
             self.assertEqual(report["founder_count"],22)
             self.assertEqual(len(list(path.parent.glob("*-world-model.json"))),22)

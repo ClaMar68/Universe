@@ -130,7 +130,7 @@ class PopulationTests(unittest.TestCase):
         self.assertEqual(person.bot.decisions,0)
         self.assertGreater(p.people[1].bot.decisions,0)
         with TemporaryDirectory() as output:
-            path=p.save(output)
+            path=p.save(output,detailed=True)
             report=json.loads(path.read_text())
             self.assertEqual(report["individuals"][0]["death"],"test")
             self.assertTrue((path.parent/"adam-world-model.json").is_file())
@@ -187,6 +187,19 @@ class PopulationViewerTests(unittest.TestCase):
                     self.assertTrue(v.win.getScreenshot(im))
                 self.assertEqual(len(v.human_visuals),22)
                 self.assertTrue(v.human_visuals[20].child)
+                self.assertNotEqual(v.human_visuals[0].poses[0].getChild(0).node(),
+                                    v.human_visuals[2].poses[0].getChild(0).node())
+                v.follow(2)
+                v.next_person()
+                self.assertEqual(v.tracking,3)
+                for _ in range(18):
+                    v.next_person()
+                self.assertEqual(v.tracking,21)
+                v.next_person()
+                self.assertEqual(v.tracking,0)
+                v._update_people()
+                self.assertFalse(any(n.node.isHidden() for n in v.human_visuals))
+
                 v.follow(20)
                 v.cycle_person(1)
                 self.assertEqual(v.tracking,21)

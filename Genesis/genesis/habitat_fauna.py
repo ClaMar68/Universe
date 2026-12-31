@@ -167,7 +167,8 @@ class HabitatFauna:
 
     def update(self,frames,dt,daylight,observer=None):
         if observer is not None and self.region.radius>256.:
-            frames=tuple(v for v in frames if hypot(v.x-observer[0],v.y-observer[1])<400.)
+            ranges={0:45.,2:160.,3:220.,4:400.,5:100.,6:400.}
+            frames=tuple(v for v in frames if hypot(v.x-observer[0],v.y-observer[1])<ranges.get(v.guild,400.))
         self.motion+=max(0.,min(.1,dt))
         current={v.identity for v in frames}
         for identity in set(self.animals)-current:

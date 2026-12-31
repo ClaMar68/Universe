@@ -7,7 +7,7 @@ from direct.gui.OnscreenText import OnscreenText
 from .ecosystem_viewer import EcosystemViewer, EcosystemWorker, SPEEDS
 from .inhabitant import archaic_adam, archaic_eva, eye_start
 from .inhabitant_viewer import person_geometry, skin_shader, SceneryBatch
-from .population import Population, VERSION, COMMUNITY_RADIUS, population_directory
+from .population import Population, VERSION, COMMUNITY_RADIUS, population_directory, next_living_index
 from .solar import DAY_SECONDS, sun_state
 from .local_weather import SUMMER_START, FIRE_CELL
 from .material_viewer import MaterialVisual, material_geometry, wrap_geometry
@@ -23,6 +23,7 @@ class PopulationWorker(EcosystemWorker):
         self.population=Population(self.model,community=True)
         self.directory=population_directory(output)
         self.human_frame=self.population.frame()
+        self.progress_frame=self.population.progress()
         self.cache_frame=()
         self.material_frame=self.population.materials.frame()
         self.material_fire_frame=()
@@ -59,6 +60,7 @@ class PopulationWorker(EcosystemWorker):
         self.wildlife_frame=self.model.wildlife.frame(second)
         self.weather_frame=self.population.weather.frame(second)
         self.burned_sites=tuple(sorted(self.population.weather.burned_sites))
+        self.progress_frame=self.population.progress()
         self.clock=(self.model.day,second/DAY_SECONDS)
 
     def _run(self):
@@ -128,7 +130,6 @@ class PopulationWorker(EcosystemWorker):
         finally:
             self.elapsed=perf_counter()-started
             try:
-                self.model.save(self.directory,self.elapsed)
                 self.path=self.population.save(self.directory,self.elapsed)
                 print("Final observation:",self.path,flush=True)
             except Exception as error:
@@ -206,8 +207,8 @@ class HumanVisual:
         self.poses=[]
         for body,head in poses:
             node=self.node.attachNewNode("pose")
-            node.attachNewNode(body)
-            node.attachNewNode(head)
+            node.attachNewNode(body.makeCopy())
+            node.attachNewNode(head.makeCopy())
             node.hide()
             self.poses.append(node)
         self.poses[0].show()
@@ -415,6 +416,9 @@ class PopulationViewer(EcosystemViewer):
         self.fire_seek_until=0.
         self.material_seek_until=0.
         self.material_seek_label=""
+        self._graphics_refresh={}
+        self._follow_key=None
+        self.nearby_residents=0
         print("Genesis | preparing resident body models...",flush=True)
         people_data=prepare_people()
         children_data=(prepare_child(1.02,0),prepare_child(1.28,1))
@@ -435,11 +439,12 @@ class PopulationViewer(EcosystemViewer):
         self.human_info=OnscreenText(text="",parent=self.a2dTopLeft,pos=(.055,-.68),scale=.030,
                                      align=TextNode.ALeft,fg=(.95,.98,.93,1),shadow=(0,0,0,.94),mayChange=True)
         self.eco_labels.append(self.human_info)
-        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 Adam | 2 Eva | [ / ] previous / next person | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | H HUD | ESC save")
+        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 Adam | 2 Eva | J next living resident | [ / ] all residents | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | H HUD | ESC save")
         self.accept("1",self.follow,[0])
         self.accept("2",self.follow,[1])
         self.accept("[",self.cycle_person,[-1])
         self.accept("]",self.cycle_person,[1])
+        self.accept("j",self.next_person)
         self.accept("v",self.free)
         self.accept("0",self.worker.realtime)
         self.accept("l",self.seek_fire)
@@ -455,12 +460,27 @@ class PopulationViewer(EcosystemViewer):
         print(f"Genesis Population {VERSION} | {len(self.human_visuals)} independent learners | seed {self.worker.model.seed}",flush=True)
 
     def _enter_local(self):
+        self._graphics_refresh.clear()
+        self._follow_key=None
         self.tracking=None
-        return super()._enter_local()
+        result=super()._enter_local()
+        self._sync_ecology_overlay()
+        return result
 
     def _exit_local(self):
         self.tracking=None
         super()._exit_local()
+        self._sync_ecology_overlay()
+
+    def _sync_ecology_overlay(self):
+        for name in ("overview","map_legend","map_image"):
+            item=getattr(self,name,None)
+            if item is not None:
+                item.show() if self.hud and not self.local_mode else item.hide()
+
+    def _hud(self):
+        super()._hud()
+        self._sync_ecology_overlay()
 
     def free(self):
         self.tracking=None
@@ -491,6 +511,13 @@ class PopulationViewer(EcosystemViewer):
         self.material_seek_label=f"{material.species or material.kind}: {material.mass:.2f} kg dry" if material.kind!="carcass" else f"Animal remains ({material.species or material.guild}), {material.mass:.2f} kg dry"
         self.material_seek_until=perf_counter()+5.
 
+    def next_person(self):
+        index=next_living_index(self.worker.human_frame,self.selected)
+        if index is not None:
+            self.follow(index)
+        else:
+            self.tracking=None
+
     def cycle_person(self,direction):
         self.follow((self.selected+direction)%len(self.human_visuals))
 
@@ -500,28 +527,63 @@ class PopulationViewer(EcosystemViewer):
             return
         self.tracking=index
         self._follow_pose()
+        self._update_people()
 
     def _follow_pose(self):
         if self.tracking is None or not self.local_mode:
             return
         f=self.worker.human_frame[self.tracking]
+        key=(self.tracking,f.x,f.y,f.heading,f.shelter,f.sleeping,f.alive)
+        if key==self._follow_key:
+            return
+        self._follow_key=key
         x,y=f.x,f.y
         angle=radians(f.heading)
         behind=(sin(angle),-cos(angle))
         sheltered=f.shelter
-        options=[(behind[0]*2.8,behind[1]*2.8),(-behind[1]*2.5,behind[0]*2.5),
-                 (behind[1]*2.5,-behind[0]*2.5),(-behind[0]*2.3,-behind[1]*2.3)]
-        if not sheltered:
-            options.insert(0,(behind[0]*4.,behind[1]*4.))
-        for dx,dy in options:
-            px,py=x+dx,y+dy
-            if self.region.can_stand(px,py):
-                self._position_at(px,py,1.65 if sheltered else 2.45,(x,y,float(self.region.ground(x,y))+(.6 if f.sleeping or not f.alive else 1.12)))
-                return
-        self._position_at(x+.3,y+.3,1.85,(x,y,float(self.region.ground(x,y))+.65))
+        target_z=float(self.region.ground(x,y))+(.6 if f.sleeping or not f.alive else 1.12)
+        directions=(behind,(-behind[1],behind[0]),(behind[1],-behind[0]),(-behind[0],-behind[1]))
+        for distance in ((2.8,1.7,.9) if sheltered else (4.,2.8,1.7,.9)):
+            for ux,uy in directions:
+                px,py=x+ux*distance,y+uy*distance
+                if all(self.region.can_stand(x+(px-x)*part,y+(py-y)*part) for part in (.25,.5,.75,1.)):
+                    self._position_at(px,py,1.65 if sheltered else 2.45,(x,y,target_z))
+                    return
+        self._position_at(x,y,1.55 if sheltered else 1.85,(x+behind[0]*.1,y+behind[1]*.1,target_z))
+
+    def _graphics_due(self,kind,interval,observer=None):
+        now=perf_counter()
+        old=self._graphics_refresh.get(kind)
+        if old is not None and observer is not None and old[1] is not None:
+            moved=hypot(observer[0]-old[1][0],observer[1]-old[1][1])>=8.
+        else:
+            moved=False
+        if old is None or moved or now-old[0]>=interval:
+            self._graphics_refresh[kind]=(now,observer)
+            return True
+        return False
+
+    def _render_local_fauna(self,dt,mx,my):
+        fast=SPEEDS[self.worker.speed_index]>=3600
+        old=self._graphics_refresh.get("animals")
+        if self._graphics_due("animals",.10 if fast else 0.,(mx,my)):
+            if fast and old is not None:
+                dt=min(.10,self._graphics_refresh["animals"][0]-old[0])
+            super()._render_local_fauna(dt,mx,my)
+
+    def _render_food_plants(self,foliage,snow):
+        fast=SPEEDS[self.worker.speed_index]>=3600
+        if self._graphics_due("plants",.20 if fast else .10):
+            super()._render_food_plants(foliage,snow)
+            for i in self.worker.burned_sites:
+                self.food_plants.plants[i][0].hide()
 
     def _update_people(self):
-        if not self.human_visuals:
+        if not self.human_visuals or not self.local_mode:
+            return
+        cx,cy,_=map(float,self.camera.getPos(self.local_scene))
+        fast=SPEEDS[self.worker.speed_index]>=3600
+        if not self._graphics_due("people",.10 if fast else 0.,(cx,cy)):
             return
         frames=self.worker.human_frame
         day,fraction=self.worker.clock
@@ -529,15 +591,21 @@ class PopulationViewer(EcosystemViewer):
         vector,_,_,_=sun_state(self.worker.model.calendar_time(day+fraction),lat)
         time_seconds=(day+fraction)*DAY_SECONDS
         colocated={}
+        self.nearby_residents=0
         for index,(visual,frame) in enumerate(zip(self.human_visuals,frames)):
+            if index!=self.tracking and hypot(frame.x-cx,frame.y-cy)>350.:
+                visual.node.hide()
+                continue
+            visual.node.show()
+            self.nearby_residents+=int(frame.alive)
             key=(round(frame.x,1),round(frame.y,1))
             previous=colocated.get(key,0)
             colocated[key]=previous+1
             off=(.42*cos(previous*2.4),.42*sin(previous*2.4)) if previous else (0.,0.)
-            if off!=(0.,0.) and not self.region.can_stand(frame.x+off[0],frame.y):
+            if off!=(0.,0.) and not self.region.can_stand(frame.x+off[0],frame.y+off[1]):
                 off=(0.,0.)
             visual.update(frame,self.region,time_seconds,vector,off)
-        if self.local_mode:
+        if self._graphics_due("materials",.10,(cx,cy)):
             self.material_visual.update(self.worker.material_frame,self.camera,time_seconds)
         wanted={}
         for (x,y),amount in self.worker.cache_frame:
@@ -569,8 +637,6 @@ class PopulationViewer(EcosystemViewer):
                 self.setBackgroundColor(*(min(1.,v*dark+(.55 if flash else 0.)) for v in sky),1.)
                 self.clouds.setShaderInput("skyColor",*(min(1.,v*dark+(.55 if flash else 0.)) for v in sky))
             self.weather_visual.update(frame,(day+fraction)*DAY_SECONDS,self.camera)
-            for i in self.worker.burned_sites:
-                self.food_plants.plants[i][0].hide()
 
     def update(self,task):
         if self.tracking is not None and self.keys.intersection(("w","a","s","d","q","e","arrow_left","arrow_right","arrow_up","arrow_down")):
@@ -586,15 +652,10 @@ class PopulationViewer(EcosystemViewer):
         if self.local_mode:
             day,fraction=self.worker.clock
             rate=SPEEDS[self.worker.speed_index]
-            available=sum(v for v in self.worker.plant_frame)
+            measured=0. if self.worker.paused or self.worker.done else self.worker.actual_rate*DAY_SECONDS
             lines=[self.time_label,
-                   f"Day {day+fraction+1:.2f} | {'REAL TIME 1x' if rate==1 else f'TIME x{rate:,}'} | {self.worker.actual_rate*DAY_SECONDS:.1f}x measured",
-                   f"Observer | {('following '+self.worker.human_frame[self.tracking].name) if self.tracking is not None else 'free flight'}",
-                   f"Plant food in habitat {available:.1f} kg dry | River {self.river_velocity:.2f} m/s",
-                   f"Wildlife {len(self.worker.wildlife_frame)} individuals | Food caches {len(self.worker.cache_frame)}",
-                   f"Materials on ground {len(self.worker.material_frame):,} | Animal remains {sum(v.kind=='carcass' for v in self.worker.material_frame)}",
-                   f"{'THUNDERSTORM' if self.worker.weather_frame.storm else 'Weather'} | {self.worker.weather_frame.ambient:.1f} C | Rain {self.worker.weather_frame.rain:.1f} mm/h",
-                   f"Lightning {self.worker.weather_frame.strikes} | Ignitions {self.worker.weather_frame.ignitions} | Burning areas {len(self.worker.weather_frame.fires)}"]
+                   f"Day {day+fraction+1:.2f} | {'REAL TIME 1x' if rate==1 else f'TIME x{rate:,}'} | {measured:.1f}x measured",
+                   f"Observer | {('following '+self.worker.human_frame[self.tracking].name+f' ({self.tracking+1}/{len(self.human_visuals)})'+(' [deceased]' if not self.worker.human_frame[self.tracking].alive else '')) if self.tracking is not None else 'free flight'} | J next living resident"]
             if perf_counter()<self.material_seek_until:
                 lines.append(self.material_seek_label)
             if perf_counter()<self.fire_seek_until:
@@ -602,19 +663,14 @@ class PopulationViewer(EcosystemViewer):
             if self.worker.error:
                 lines.append(self.worker.error[:150])
             self.info.setText("\n".join(lines))
-        rows=[]
-        frames=self.worker.human_frame
-        rows.append(f"Population: {sum(f.alive for f in frames)} / {len(frames)} alive | [ / ] select resident")
-        rows.append(f"Selected {self.selected+1}/{len(frames)}")
-        for f in (frames[self.selected],):
-            state="dead" if not f.alive else "sleeping" if f.sleeping else "walking" if f.moving else "at destination / waiting" if f.action in ("north","east","south","west") else f.action
-            rows.extend((f"{f.name} | Age {f.age_days/365.2422:.1f} | {state} | {'cave' if f.shelter else 'outside'}",
-                         f"Health {f.health:.0%} | Hunger {f.hunger:.0%} | Thirst {f.thirst:.0%} | Fatigue {f.fatigue:.0%}",
-                         f"{f.goals} | Knowledge {f.learned_cells:,} cells | Decisions {f.decisions:,}",
-                         f"Carried {f.food_kg:.3f} kg | Affect {f.mood:+.2f} | Fear {f.fear:.0%} | Contact {f.peer_name or '-'}: {f.peer_affinity:.0%}",
-                         f"Air {f.ambient:.1f} C | Felt {f.felt:.1f} C | Cold {f.thermal_load:.0%} | Heat {f.heat_load:.0%}",
-                         f"Fire seen {f.fires_seen} | Cue {f.fire_cue or '-'} | Warmth +{f.fire_heat:.1f} C | Smoke {f.smoke:.0%}",
-                         f"Hands: {', '.join(k+(' (burning)' if fire else '') for k,fire in f.material_hands) or '-'}",
-                         f"Cover: {f.wrapped_material or '-'} | Insul. {f.insulation:.0%} | Objects seen {f.materials_seen}"+(" | Shivering" if f.shivering else "")))
+        progress=self.worker.progress_frame
+        d,f,t,w,c=(progress[k] for k in ("development","fire","tools","warmth","community"))
+        clothing,fire=w["clothing"],w["ground_fire"]
+        rows=[f"Population: {d['alive']} / {d['initial_population']} alive | {d['dead']} deceased"+(f" | {self.nearby_residents} nearby" if self.local_mode else ""),
+              f"Fire: {f['successful_ignitions']} human ignitions | {f['spark_ignitions']} new from sparks",
+              f"Tools: {t['sharp_flakes_produced']} flakes made | {t['distinct_manufactured_tools_used']} used | {t['successful_tool_uses']} successful uses",
+              f"Warmth: {clothing['effective_items']} effective covers | {fire['effective_sources']} helpful ground fires",
+              f"Community: {c['contact_encounters']} encounters | {c['distinct_contact_pairs']} pairs",
+              f"Sharing: {c['food_shares']} | Successful imitation: {c['successful_imitations']}"]
         self.human_info.setText("\n".join(rows))
         return result

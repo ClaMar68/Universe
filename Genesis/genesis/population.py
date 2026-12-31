@@ -17,7 +17,7 @@ from .ecosystem import Ecosystem, FOOD_DECAY, new_run_directory
 from .local_weather import LocalWeather, SUMMER_START
 from .materials import MaterialWorld, CODE
 
-VERSION = "1.4"
+VERSION = "1.5"
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")
@@ -34,6 +34,14 @@ FOOD_KG = .55
 WATER_L = 2.3
 CARRY_KG = .65
 MAX_AGE_DAYS = 120*365.2422
+
+
+def next_living_index(frames,selected):
+    for step in range(1,len(frames)+1):
+        index=(selected+step)%len(frames)
+        if frames[index].alive:
+            return index
+    return None
 
 
 def offset(cell, action, count=1):
@@ -418,8 +426,14 @@ class Population:
         self.offspring_agreements=0
         self.contacts=[p.counters for p in self.people]
         self.history=[]
+        self.social_pairs=set()
+        self.active_social_pairs=set()
+        self.effective_clothing=set()
+        self.clothing_users=set()
+        self.effective_ground_fires=set()
+        self.ground_fire_users=set()
         self._begin()
-        self.history.append(self.summary())
+        self.history.append(self.progress())
 
     @property
     def all_dead(self):
@@ -1009,6 +1023,36 @@ class Population:
         self.materials.release(p)
         self.event("death",p.name,cause)
 
+    def _record_social_contacts(self,contacts,peers,elapsed):
+        pairs={tuple(sorted((i,j))) for i,j in enumerate(peers)
+               if j is not None and contacts[i][0]!=4 and contacts[i][1]==0}
+        self.social_pairs.update(pairs)
+        self.ledger["social_encounters"]+=len(pairs-self.active_social_pairs)
+        self.ledger["social_pair_seconds"]+=len(pairs)*elapsed
+        self.active_social_pairs=pairs
+
+    def _record_useful_warmth(self,p,worn,elapsed):
+        cover_heat=10.*p.insulation
+        if worn is not None and cover_heat>=.15 and p.felt-cover_heat<10.:
+            self.effective_clothing.add(worn.identity)
+            self.clothing_users.add(p.number)
+            self.ledger["clothing_warm_person_seconds"]+=elapsed
+        if p.fire_heat<2. or not self.materials.human_ground_fires:
+            return
+        x,y=self.nav.xy(p.body.position)
+        qualifying=[]
+        for identity,fx,fy,strength in self.materials.human_ground_fires:
+            d=hypot(x-fx,y-fy)
+            if d<=12.:
+                contribution=strength*min(36.,100./max(1.,d)**1.5)
+                if contribution>=2.:
+                    qualifying.append((identity,contribution))
+        heat=min(p.fire_heat,sum(v for _,v in qualifying))
+        if heat>=2. and p.felt-heat<10.:
+            self.effective_ground_fires.update(i for i,_ in qualifying)
+            self.ground_fire_users.add(p.number)
+            self.ledger["ground_fire_warm_person_seconds"]+=elapsed
+
     def _complete(self):
         elapsed=self.end-self.time
         if self.plan is None:
@@ -1017,6 +1061,7 @@ class Population:
         self.materials.advance(self.end,elapsed,self.people)
         before_contacts=[self._contact(p) for p in self.people]
         peer_ids=[p.peer_id for p in self.people]
+        self._record_social_contacts(before_contacts,peer_ids,elapsed)
         prior_targets=[p.offer_target for p in self.people]
         prior_offers=[b.offer for b in self.bodies]
         actions=[v[0] for v in self.plan]
@@ -1171,6 +1216,7 @@ class Population:
             sheltered=self.nav.sheltered(b.position)
             nearest=self._thermal(p,self.end)
             worn=self.materials.worn(p)
+            self._record_useful_warmth(p,worn,elapsed)
             thermal_feedback=0.
             if worn and action==WRAP_MATERIAL and worn is not old_worn:
                 gain=max(0.,p.felt-old_felt)
@@ -1336,7 +1382,7 @@ class Population:
                 p.bot.drives=replace(p.bot.drives,curiosity=curiosity)
                 p.body.drives=p.bot.drives
         self._begin()
-        self.history.append(self.summary())
+        self.history.append(self.progress())
 
     def frame(self,seconds=None):
         seconds=self.frame_time if seconds is None else seconds
@@ -1382,6 +1428,49 @@ class Population:
                            "distance_m":p.counters["distance_m"]} for p in self.people],
                 "cached_food_kg":sum(float(v.sum()) for v in self.cache.values())}
 
+    def progress(self):
+        alive=[p for p in self.people if p.body.alive]
+        stats=self.materials.stats
+        return {"day":self.model.day,"local_second":round(self.frame_time,3),
+                "date":self.model.calendar_time(self.model.day+self.frame_time/DAY_SECONDS).isoformat(),
+                "development":{"initial_population":len(self.people),"alive":len(alive),
+                               "dead":len(self.people)-len(alive),
+                               "adults_alive":sum(not p.child for p in alive),
+                               "children_alive":sum(p.child for p in alive),
+                               "deaths_by_cause":dict(Counter(p.death or "unknown" for p in self.people if not p.body.alive)),
+                               "decisions":sum(p.bot.decisions for p in self.people)},
+                "fire":{"successful_ignitions":int(stats["human_ignitions"]),
+                        "spark_ignitions":int(stats["spark_ignitions"]),
+                        "fire_transfer_ignitions":int(stats["contact_ignitions"])},
+                "tools":{"sharp_flakes_produced":int(stats["flakes_created"]),
+                         "distinct_manufactured_tools_used":len(self.materials.used_manufactured_tools),
+                         "successful_tool_uses":int(stats["successful_tool_uses"])},
+                "warmth":{"clothing":{"effective_items":len(self.effective_clothing),
+                                      "people_warmed":len(self.clothing_users),
+                                      "person_hours":round(self.ledger["clothing_warm_person_seconds"]/3600.,3)},
+                          "ground_fire":{"effective_sources":len(self.effective_ground_fires),
+                                         "people_warmed":len(self.ground_fire_users),
+                                         "person_hours":round(self.ledger["ground_fire_warm_person_seconds"]/3600.,3)}},
+                "community":{"distinct_contact_pairs":len(self.social_pairs),
+                             "contact_encounters":int(self.ledger["social_encounters"]),
+                             "contact_pair_hours":round(self.ledger["social_pair_seconds"]/3600.,3),
+                             "food_shares":sum(p.counters["sharing_successes"] for p in self.people),
+                             "shared_food_kg":round(sum(p.counters["food_shared_kg"] for p in self.people),3),
+                             "observed_successes":sum(p.counters["observed_successes"] for p in self.people),
+                             "successful_imitations":sum(p.counters["imitation_successes"] for p in self.people)}}
+
+    def progress_report(self):
+        final=self.progress()
+        history=list(self.history)
+        if history and (history[-1]["day"],history[-1]["local_second"])==(final["day"],final["local_second"]):
+            history[-1]=final
+        else:
+            history.append(final)
+        return {"version":VERSION,"seed":self.model.seed,
+                "world_fingerprint":self.model.world["meta"]["fingerprint"],
+                "start_date":self.model.calendar_time(0).isoformat(),
+                **final,"history":history}
+
     def report(self):
         result=self.summary() | {"version":VERSION,"seed":self.model.seed,"world_fingerprint":self.model.world["meta"]["fingerprint"],
                                 "step_seconds":STEP,"grid_m":CELL,"habitat_radius_m":self.region.radius,"founder_count":len(self.people),"ledger":dict(self.ledger),"history":self.history,
@@ -1410,14 +1499,18 @@ class Population:
                                for p in self.people]
         return result
 
-    def save(self,directory,elapsed_seconds=None):
+    def save(self,directory,elapsed_seconds=None,*,detailed=False):
         directory=Path(directory)
         directory.mkdir(parents=True,exist_ok=True)
         path=directory/"population_report.json"
-        report=self.report()
+        report=self.report() if detailed else self.progress_report()
         if elapsed_seconds is not None:
             report["elapsed_wall_seconds"]=round(elapsed_seconds,3)
-        path.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
+        temporary=path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
+        temporary.replace(path)
+        if not detailed:
+            return path
         for p in self.people:
             snapshot=p.bot.snapshot() | {"spatial_memory":p.body.memory.snapshot(),"known_cells":[list(c) for c in sorted(p.known_cells)],
                                          "known_shelter":[list(c) for c in sorted(p.known_shelter)],"warmth_memory_c":dict(p.warmth_memory),"peer_affinity":p.peer_affinity,"family":[self.people[i].name for i in p.family],
@@ -1431,6 +1524,16 @@ def population_directory(output):
     return Path(output)/"population"/new_run_directory(output).name
 
 
+def compact_progress_line(progress):
+    d,f,t,w,c=(progress[k] for k in ("development","fire","tools","warmth","community"))
+    return (f"Day {progress['day']+progress['local_second']/DAY_SECONDS:.2f} | "
+            f"{d['alive']}/{d['initial_population']} alive | fire {f['successful_ignitions']} | "
+            f"tools used {t['distinct_manufactured_tools_used']} | "
+            f"warmth {w['clothing']['effective_items']} covers, {w['ground_fire']['effective_sources']} fires | "
+            f"community {c['contact_encounters']} encounters, {c['food_shares']} shares, "
+            f"{c['successful_imitations']} successful imitations")
+
+
 def run_headless(world,output,days,seed=None):
     model=Ecosystem(world,seed,calendar_offset_days=SUMMER_START,habitat_radius=COMMUNITY_RADIUS)
     population=Population(model,community=True)
@@ -1441,17 +1544,16 @@ def run_headless(world,output,days,seed=None):
         for _ in range(days):
             population.advance(DAY_SECONDS)
             if population.all_dead:
-                print(json.dumps(population.summary(),ensure_ascii=False),flush=True)
+                print(compact_progress_line(population.progress()),flush=True)
                 break
             model.step()
             population.new_day()
-            print(json.dumps(population.summary(),ensure_ascii=False),flush=True)
+            print(compact_progress_line(population.progress()),flush=True)
             if population.all_dead:
                 break
     except KeyboardInterrupt:
         pass
     finally:
-        model.save(directory,time.perf_counter()-start)
         path=population.save(directory,time.perf_counter()-start)
         print("Final observation:",path,flush=True)
     return path

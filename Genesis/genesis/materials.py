@@ -54,6 +54,8 @@ class Material:
     species: str = ""
     guild: int = 0
     parts: dict = field(default_factory=dict)
+    manufactured: bool = False
+    human_lit: bool = False
 
     @property
     def substance(self):
@@ -90,6 +92,8 @@ class MaterialWorld:
         self.cached_revision=-1
         self.cached_frame=()
         self.burning=set()
+        self.used_manufactured_tools=set()
+        self.human_ground_fires=()
         self._generate()
 
     def _add(self,kind,mass,cell,**kwargs):
@@ -249,9 +253,10 @@ class MaterialWorld:
             return .045 if p.material_trials[signature]==1 else 0.
         return -.004
 
-    def _ignite(self,item):
+    def _ignite(self,item,human=False):
         if item.kind!="carcass" and item.substance.fuel>.45 and item.wet<.33 and not item.burning and item.mass>.012:
             item.burning=True
+            item.human_lit=human
             self.burning.add(item.identity)
             self.revision+=1
             return True
@@ -304,16 +309,17 @@ class MaterialWorld:
                 self.stats["sparks"]+=1
                 fuel=[v for v in candidates+held if v.identity not in (a.identity,b.identity) and v.substance.fuel>.45 and v.wet<.33 and not v.burning]
                 if fuel and self.rng.random()<.10:
-                    if self._ignite(min(fuel,key=lambda v:v.mass)):
+                    if self._ignite(min(fuel,key=lambda v:v.mass),human=True):
                         result="ignited_by_spark"
                         self.stats["human_ignitions"]+=1
+                        self.stats["spark_ignitions"]+=1
             elif a.substance.hardness>.55 and b.substance.hardness>.55:
                 target=max((a,b),key=lambda v:v.substance.brittle)
                 if target.mass>.09 and self.rng.random()<target.substance.brittle*.60:
                     amount=min(target.mass*.25,.16)
                     target.mass-=amount
                     target.sharpness=max(target.sharpness,.35)
-                    self._add(target.kind,amount,p.body.position,wet=target.wet,sharpness=.72+.25*self.rng.random())
+                    self._add(target.kind,amount,p.body.position,wet=target.wet,sharpness=.72+.25*self.rng.random(),manufactured=True)
                     self.revision+=1
                     result="fracture"
                     self.stats["flakes_created"]+=1
@@ -346,6 +352,10 @@ class MaterialWorld:
                     self._add(target.kind,qty,p.body.position,wet=target.wet,age=target.age,area=area)
                     result="cut"
                 if result!="no_effect":
+                    self.stats["successful_tool_uses"]+=1
+                    if tool.manufactured:
+                        self.used_manufactured_tools.add(tool.identity)
+                        self.stats["successful_manufactured_tool_uses"]+=1
                     tool.sharpness=max(.05,tool.sharpness-.009)
                     self.revision+=1
         elif action=="heat_material" and held and p.fire_heat>2.:
@@ -356,9 +366,10 @@ class MaterialWorld:
             if item.kind=="meat" and item.heat>1800 and not item.cooked:
                 item.cooked=True
                 result="cooked"
-            elif p.fire_heat>8. and self.rng.random()<.22 and self._ignite(item):
+            elif p.fire_heat>8. and self.rng.random()<.22 and self._ignite(item,human=True):
                 result="ignited_by_contact"
                 self.stats["human_ignitions"]+=1
+                self.stats["contact_ignitions"]+=1
             else:
                 result="heated"
         elif action=="taste_material" and held:
@@ -433,10 +444,12 @@ class MaterialWorld:
                                 self.stats["wildfire_ignited_materials"]+=1
         if not self.burning:
             self.weather.material_fires=()
+            self.human_ground_fires=()
             return
         positions={p.name:p.body.position for p in people}
         rain=self.weather.atmosphere(second)[1]
         fires=[]
+        ground_fires=[]
         for i in sorted(self.burning.copy()):
             item=self.get(i)
             if not item:
@@ -447,6 +460,7 @@ class MaterialWorld:
             item.wet=min(1.,item.wet+exposure*elapsed/3600*.16)
             if item.wet>.52 or item.mass<=.003:
                 item.burning=False
+                item.human_lit=False
                 self.burning.discard(i)
                 self.revision+=1
                 continue
@@ -457,6 +471,8 @@ class MaterialWorld:
             x,y=self.nav.xy(cell)
             strength=min(.8,.20+.25*item.mass)
             fires.append((x,y,strength))
+            if item.owner is None and item.human_lit:
+                ground_fires.append((i,x,y,strength))
             if item.owner is None and not self.nav.sheltered(cell):
                 a,b=self.weather.index(x,y)
                 if self.weather.inside(a,b) and self.weather.land[b,a] and self.weather.fuel[b,a]+self.weather.wood_fuel[b,a]>.4 and self.weather.moisture[b,a]<.26 and not self.weather.burning[b,a]:
@@ -465,7 +481,7 @@ class MaterialWorld:
                         self.stats["wildfire_from_material"]+=1
             for other in self.ground_items(cell):
                 if other.identity!=i and self.rng.random()<elapsed/3600*.85:
-                    if self._ignite(other):
+                    if self._ignite(other,human=item.human_lit):
                         self.stats["material_fire_spread"]+=1
             if item.owner:
                 person=next((p for p in people if p.name==item.owner),None)
@@ -475,6 +491,7 @@ class MaterialWorld:
                 self.stats["material_kg_burned"]+=item.mass
                 self._remove(item)
         self.weather.material_fires=tuple(fires)
+        self.human_ground_fires=tuple(ground_fires)
         self.model.wildlife.fire_positions=tuple((x,y) for x,y,_ in (*self.weather.fire_frame,*self.weather.material_fires))
 
     def frame(self):

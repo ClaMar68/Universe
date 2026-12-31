@@ -1,4 +1,4 @@
-# Genesis Population 1.4 – Gemeinschaft und Familienbindung
+# Genesis Population 1.5 – Gemeinschaftsentwicklung und Beobachtung
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -11,14 +11,20 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
 
-## Neuerungen in Population 1.4
+## Neuerungen in Population 1.5
+
+- Nur ein kompakter Gemeinschaftsbericht je Lauf, mit kumulierten Gesamtwerten pro Tag und dem letzten (auch unvollständigen) Tag. Keine standardmäßigen individuellen Dateien. Die 22 Lernmodelle bleiben während des Laufs getrennt aktiv.
+- J springt zur nächsten lebenden Person, einschließlich der Kinder, und überspringt Verstorbene; am Listenende geht es wieder von vorne los. Die Kamera folgt der ausgewählten Person an ihrem tatsächlichen Standort, soweit die lokale Geometrie eine freie Sicht zulässt. Name und Nummer erscheinen in der Anzeige. Die Klammer-Tasten erlauben weiterhin auch die Beobachtung Verstorbener.
+- Die Körper verwenden getrennte Szenenknoten bei gemeinsam genutzten Geometriedaten. In der 3D-Detailansicht werden Bewohner bis 350 m Entfernung und die beobachtete Person dargestellt. Die Anzeige nennt auch die Zahl der lebenden Bewohner innerhalb des Darstellungsbereichs; außerhalb bleiben sie Teil der Simulation. In der Detailansicht stehen nur die Gemeinschaftskennzahlen, die Beobachterdaten und die Steuerung im Vordergrund; die Kontinentkarte mit den ökologischen Beständen bleibt unter Home erreichbar. Bei hoher Zeitbeschleunigung werden bewegliche Figur-/Tiergrafik höchstens zehnmal pro Sekunde und Pflanzen höchstens fünfmal pro Sekunde aktualisiert (ein Ortswechsel kann sofort aktualisieren); kleine Tiere werden nur in ihrem näheren Sichtbereich detailliert gezeichnet. Die Simulation, Naturgesetze, Wahrnehmung und Lernregeln sind davon unabhängig. Die tatsächliche Darstellungs- und Simulationsgeschwindigkeit hängt weiterhin von Rechner, Umgebung und Bevölkerung ab.
+
+## Grundlagen seit Population 1.4
 
 - 22 getrennte Merkmals-Q-Lerner mit eigenen Zufallsseeds, anfänglich leeren Gewichten, Ortsgedächtnissen, Erfahrungswerten, Körperzuständen und Entscheidungen. Die fünf schon vorhandenen Antriebe der Erwachsenen (Überleben, Neugier, Sexualtrieb, Kinderwunsch, Bindung) werden je Achse unabhängig reproduzierbar auf fünf niedrige (0,35), zehn mittlere (0,55) und fünf hohe (0,75) Ausprägungen verteilt. Die Zahlen sind Versuchsparameter, keine real gemessene DNA. Erwachsene beginnen im Modell mit 19–38 Jahren; Eltern mindestens 26.
 - Lio und Nia besitzen individuelle Neugierwerte plus einen mit dem Alter abnehmenden Explorationszuschlag. Dieser wird täglich neu berechnet. Die Inspiration sind experimentelle Ergebnisse von [Liquin & Gopnik (2022)](https://doi.org/10.1016/j.cognition.2021.104940) und [Blanco (2024)](https://doi.org/10.1111/cdev.14070). Diese Untersuchungen begründen die qualitative Annahme, nicht den gewählten Faktor. Kleinere Geschwindigkeit, geringere absolute Ressourcenentnahme und Traglast sind vereinfachte Körperparameter. Kinder haben weder Sexual- noch Nachwuchsantriebe und können nicht an diesen Handlungen teilnehmen. Detaillierte körperliche Reifung sowie neue Geburten und Vererbung fehlen noch.
 - Bekanntschaften und Affinitäten sind pro Gegenüber gespeichert. Nur tatsächlich sichtbare oder hörbare Personen können direkt kontaktiert werden; erinnerte Orte können veraltet sein. Das Familienverhältnis erhält eine anfängliche Bindung und eine erhöhte Wahrscheinlichkeit, Nähe zu suchen, zu beobachten, auf Bedarfssignale zu reagieren oder tatsächlich vorhandene Nahrung zu teilen. Eltern und Kinder können voneinander lernen; kein automatischer Austausch der Q-Gewichte, kein Zwang zur Kooperation, keine privilegierte Versorgung oder Rettung. Die Kinder beginnen in der Nähe ihrer Eltern. Die sozialen Beziehungen aller anderen können durch gemeinsame Erfahrungen entstehen.
 - Das begehbare Detailgebiet des Gemeinschaftsmodus wächst von 512 × 512 m auf bis zu 1.792 × 1.792 m (3,211 km²). Alle nutzen denselben natürlichen Fluss und dieselbe Höhle. Die Zahl der möglichen Pflanzen- und Materialstandorte skaliert näherungsweise mit der Fläche; die Nahrung selbst bleibt an die existierende kontinentale Pflanzenbiomasse gebunden. Die lokale Tierzahl basiert auf dem bestehenden Ökosystem und der Fläche; Obergrenzen für detaillierte Tierindividuen steigen mit. Kein künstliches Futter und keine Wintererleichterung. Die lokale Zuordnung des Bestands zu einer Kontinentalzelle bleibt eine Näherung.
 - Die 3D-Anzeige enthält 20 erwachsene Körper und zwei nichtsexualisierte, bekleidete schematische Kinderkörper. Die Kinderbekleidung ist nur eine visuelle Darstellung, kein vorgegebenes Material oder Wärmeschutz im Modell. Bestehende natürliche Materialüberwürfe wirken weiterhin nur bei tatsächlichem Erwerb. Bei den Erwachsenen variiert die sichtbare Größe leicht; Körperbau und Alterung sind noch nicht vollständig individuell. Die gemeinsame Zeitsteuerung bleibt unverändert. `[` und `]` wechseln zwischen allen 22 Personen; `1`/`2` springen weiterhin direkt zu Adam und Eva. Das HUD zeigt die ausgewählte Person und die Gesamtzahl Lebender.
-- Die Berichte erfassen für jede Person Alter, Geschlecht, Familienzugehörigkeit, individuelle Antriebe, Kontakte, Nahrungsübergaben, Beobachtungen und Affinitäten. Gesamtzahlen und personenbezogene Sekunden in Nähe anderer ergänzen die alten Adam/Eva-Metriken. 22 separate -world-model.json Dateien werden gespeichert. Die Lebensfähigkeit einer ganzen Generation oder eines Winters ist nicht nachgewiesen. Die bisherigen beiden Testpersonen sind für interne Regressionstests weiterhin verfügbar.
+- Die individuellen Lernzustände, Kontakte, Familienbeziehungen und Affinitäten bleiben intern erhalten. Seit 1.5 werden die standardmäßigen Auswertungsdateien auf die gemeinschaftlichen Kennzahlen begrenzt. Die Lebensfähigkeit einer ganzen Generation oder eines Winters ist nicht nachgewiesen. Die bisherigen beiden Testpersonen sind für interne Regressionstests weiterhin verfügbar.
 
 
 ## Schnittstelle und Lernmodell
@@ -64,7 +70,8 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 | Taste | Funktion |
 | --- | --- |
 | 1 / 2 | Adam / Eva beobachten, mit Kameranachführung |
-| [ / ] | Vorherige / nächste Person beobachten |
+| J | Nächste lebende Person beobachten |
+| [ / ] | Vorherige / nächste Person beobachten, auch Verstorbene |
 | V | Freier Beobachter |
 | WASD, Q/E, Pfeiltasten | Freiflug; beendet gegebenenfalls die Kameranachführung |
 | G / C / R | Startregion / Höhle / Fluss |
@@ -86,14 +93,19 @@ Der Beobachter bewegt keine Gegenstände, erzeugt kein Futter, steuert keine Per
 
 Unter `Genesis/output/population/<UTC-Lauf-ID>/`:
 
-- `population_report.json`: Körperzustände, individuelle Lern- und Handlungscounter, Gesamtverbrauch, Nahrungstransporte, Verfall, Vorratsorte, Sozialbeobachtungen, Todesursachen, Tagesverlauf, Wetterereignisse, Feuerbeobachtungen und Brandverluste. Ab 1.2 zusätzlich Materialversuche, sichtbare Gegenstände, Körperüberwürfe, individuelle Materialerkenntnisse, verbliebene Kadaver und Materialmengenbilanz; ab 1.3 zusätzlich Bewegungs-/Tätigkeitszeiten, individuelle Wärmeerfahrungen, Sozialmotivation und getrennte Holzbilanz.
-- Je Person eine `<name>-world-model.json` (22 Dateien): getrennte Q-Merkmalswerte, beobachtete Zustände, Antriebe, soziale und räumliche Gedächtnisse.
-- `ecosystem_report.json`, `ecosystem_state.npz`: Ökosystembuchhaltung und Bestände desselben Laufs.
+- `population_report.json`: einziger standardmäßiger Bericht. Fünf kumulierte Bereiche:
+  - Entwicklung: Bevölkerungszahl, Überlebende, Verstorbene und Todesursachen, Erwachsene/Kinder, Entscheidungen.
+  - Feuer: tatsächlich durch eine Handlung entzündete Materialien; getrennt nach Funken und Feuerübertragung. Ein bloßer Funke, Blitz oder automatisch weiterlaufender Brand zählt nicht als neue erfolgreiche Handlung.
+  - Werkzeuge: scharfe Abschläge, verschiedene hergestellte und tatsächlich erfolgreich benutzte Werkzeuge, erfolgreiche Werkzeugverwendungen (einschließlich natürlich scharfer Werkzeuge).
+  - Wärme: Zahl verschiedener effektiv wärmender Überwürfe und von Bewohnern entzündeter am Boden brennender Materialien, Zahl der dadurch gewärmten Personen und Personenstunden. Modellgrenzen: mindestens 0,15 °C Beitrag durch Bekleidung bzw. 2 °C durch ein Feuer, wenn ohne den jeweiligen Beitrag die gefühlte Temperatur unter 10 °C läge. Kein Nachweis eines gebauten Feuerplatzes; natürliche Waldbrände und getragene Flammen zählen nicht als Lagerfeuer.
+  - Gemeinschaft: wahrgenommene ausgewählte Kontakte im Nahbereich (bis 3 m) als ungerichtete Paare, neue Begegnungen und erneute Begegnungen nach einer Unterbrechung, gemeinsame Kontaktstunden, gelungene Nahrungsübergaben, Nahrungsmenge, beobachtete Erfolge und erfolgreiche Nachahmung. Mehrere gleichzeitig erkannte Paarbeziehungen zählen getrennt, zwei Richtungen desselben Paars dagegen einmal. Nicht jede zufällige räumliche Nähe wird als Interaktion gewertet.
+  - Tageshistorie mit denselben Gesamtgrößen, Datum, Seed, Weltfingerabdruck und Laufzeit.
+- Keine standardmäßigen einzelnen Lernmodelldateien und keine zusätzlichen Ökosystem-Schnappschüsse im Population-Modus. Der separate Ökosystem- und Laborbetrieb bleiben unverändert.
 
-Abgebrochene Läufe werden ebenfalls ausgewertet. Das sind Diagnose-Schnappschüsse, keine fortsetzbaren Spielstände. Der Zeitpunkt im Population-Report kann einen noch nicht abgeschlossenen Ökosystemtag enthalten.
+Ordnungsgemäß beendete oder abgebrochene Läufe werden ebenfalls ausgewertet. Das sind Statistiken, keine fortsetzbaren Spielstände. Der Zeitpunkt im Population-Report kann einen noch nicht abgeschlossenen Ökosystemtag enthalten.
 
 Fachlicher Hintergrund: [Watkins & Dayan – Q-learning](https://www.gatsby.ucl.ac.uk/~dayan/papers/wd92.html), [Keramati & Gutkin – Homeostatic reinforcement learning](https://pmc.ncbi.nlm.nih.gov/articles/PMC4270100/), [OpenStax – Verhaltensbiologie](https://openstax.org/books/biology/pages/45-7-behavioral-biology-proximate-and-ultimate-causes-of-behavior), [NOAA – Solar Position Calculations](https://gml.noaa.gov/grad/solcalc/solareqns.PDF), [Assetquellen](genesis/assets/humans/SOURCES.md). Die Quellen begründen allgemeine Mechanismen, nicht die konkreten Modellparameter.
 
 Tests: `python -m unittest discover -s tests -p test_population.py -v` und `python -m unittest discover -s tests -p test_materials.py -v`, sowie `python -m unittest discover -s tests -p test_population13.py -v`. Der optionale grafische Kontrolltest ist auf Linux mit `GENESIS_RENDER_TESTS=1` aktivierbar.
 
-Gemeinschaftstest: `python -m unittest discover -s tests -p test_community.py -v`. Die dokumentierten 1.1–1.3-Abschnitte beschreiben den jeweiligen historischen Entwicklungsstand.
+Gemeinschaftstest: `python -m unittest discover -s tests -p test_community.py -v`. Auswertungs- und Navigationstests: `python -m unittest discover -s tests -p test_population15.py -v`. Die dokumentierten 1.1–1.3-Abschnitte beschreiben den jeweiligen historischen Entwicklungsstand.
