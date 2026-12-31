@@ -238,6 +238,7 @@ class MaterialWorld:
         return None,None
 
     def _log(self,p,action,result,items):
+        p.last_material_result=result
         signature=(action,tuple(x.kind for x in items if x is not None),result)
         p.material_trials[signature]+=1
         p.counters["material_"+action+"_attempts"]+=1
@@ -458,7 +459,7 @@ class MaterialWorld:
             fires.append((x,y,strength))
             if item.owner is None and not self.nav.sheltered(cell):
                 a,b=self.weather.index(x,y)
-                if self.weather.inside(a,b) and self.weather.land[b,a] and self.weather.fuel[b,a]>.4 and self.weather.moisture[b,a]<.26 and not self.weather.burning[b,a]:
+                if self.weather.inside(a,b) and self.weather.land[b,a] and self.weather.fuel[b,a]+self.weather.wood_fuel[b,a]>.4 and self.weather.moisture[b,a]<.26 and not self.weather.burning[b,a]:
                     if self.rng.random()<elapsed/3600*.45*strength:
                         self.weather.burning[b,a]=True
                         self.stats["wildfire_from_material"]+=1

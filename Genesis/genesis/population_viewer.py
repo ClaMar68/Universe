@@ -142,6 +142,8 @@ def prepare_people():
         neutral=mesh.pose()
         posing=[neutral]+[mesh.pose(2*pi*i/8,walking=True) for i in range(8)]
         posing.extend((mesh.pose(signaling=True),mesh.pose(sitting=True)))
+        posing.extend((mesh.pose(activity="inspect"),mesh.pose(activity="strike",phase=pi/2),
+                       mesh.pose(activity="strike",phase=-pi/2),mesh.pose(activity="eat"),mesh.pose(activity="reach")))
         result.append((tuple(person_geometry(mesh,pose,threshold)[0] for pose in posing),
                        float(neutral[:,2].max()-neutral[:,2].min())*.5,
                        max(.07,-float(neutral[:,1].min())+.07)))
@@ -194,6 +196,16 @@ class HumanVisual:
                 index=9
             elif frame.action=="rest":
                 index=10
+            elif frame.action in ("strike_material","scrape_material"):
+                index=12+int(time_seconds*2)%2
+            elif frame.action in ("eat","drink","taste_material"):
+                index=14
+            elif frame.action in ("gather","drop","pick_material","put_material","share_food"):
+                index=15
+            elif frame.action in ("watch","wrap_material","unwrap_material","heat_material"):
+                index=11
+            if frame.action in ("turn_left","turn_right","orient","watch") and not frame.moving:
+                self.node.setH(frame.heading+5.*sin(time_seconds*1.1))
         if index!=self.index:
             self.poses[self.index].hide()
             self.poses[index].show()
@@ -527,13 +539,13 @@ class PopulationViewer(EcosystemViewer):
             self.info.setText("\n".join(lines))
         rows=[]
         for f in self.worker.human_frame:
-            state="dead" if not f.alive else "sleeping" if f.sleeping else f.action
+            state="dead" if not f.alive else "sleeping" if f.sleeping else "walking" if f.moving else "at destination / waiting" if f.action in ("north","east","south","west") else f.action
             rows.extend((f"{f.name} | {state} | {'cave' if f.shelter else 'outside'}",
                          f"Health {f.health:.0%} | Hunger {f.hunger:.0%} | Thirst {f.thirst:.0%} | Fatigue {f.fatigue:.0%}",
                          f"{f.goals} | Knowledge {f.learned_cells:,} cells | Decisions {f.decisions:,}",
-                         f"Carried {f.food_kg:.3f} kg | Affect {f.mood:+.2f} | Fear {f.fear:.0%}",
+                         f"Carried {f.food_kg:.3f} kg | Affect {f.mood:+.2f} | Fear {f.fear:.0%} | Bond {f.peer_affinity:.0%}",
                          f"Air {f.ambient:.1f} C | Felt {f.felt:.1f} C | Cold {f.thermal_load:.0%} | Heat {f.heat_load:.0%}",
-                         f"Fire seen {f.fires_seen} areas | Fire warmth +{f.fire_heat:.1f} C | Smoke {f.smoke:.0%}",
+                         f"Fire seen {f.fires_seen} | Cue {f.fire_cue or '-'} | Warmth +{f.fire_heat:.1f} C | Smoke {f.smoke:.0%}",
                          f"Hands: {', '.join(k+(' (burning)' if fire else '') for k,fire in f.material_hands) or '-'}",
                          f"Cover: {f.wrapped_material or '-'} | Insul. {f.insulation:.0%} | Objects seen {f.materials_seen}"+(" | Shivering" if f.shivering else "")))
         self.human_info.setText("\n".join(rows))

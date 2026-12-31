@@ -26,7 +26,7 @@ class WeatherFrame:
 
 
 class LocalWeather:
-    def __init__(self, model):
+    def __init__(self, model, tree_fuel=False):
         self.model=model
         self.wildlife=model.wildlife
         self.region=self.wildlife.region
@@ -39,16 +39,27 @@ class LocalWeather:
             self.land&=~self.region.cave_footprint(x+dx,y+dy)
         self.rng=np.random.default_rng(model.seed^0xBAFE129)
         wood=np.zeros(self.shape)
+        self.wood_fuel=np.zeros(self.shape)
+        self.strike_weights=np.ones(self.shape)
         for obj in self.region.obstacles:
             if obj.kind=="tree":
                 a,b=self.index(obj.x,obj.y)
                 if self.inside(a,b):
-                    wood[b,a]+=18.
+                    if tree_fuel:
+                        self.wood_fuel[b,a]+=min(180.,max(6.,pi*obj.radius**2*obj.height*420.*.19))
+                        self.strike_weights[b,a]+=obj.height*.65
+                    else:
+                        wood[b,a]+=18.
         self.fuel=(self.rng.uniform(6.,15.,self.shape)+wood)*self.land
         self.initial_fuel=self.fuel.copy()
         local_budget=self.wildlife.food_budget[0]
         self.fuel*=min(1.,float(local_budget[:,8].sum())/max(1.,self.fuel.sum()))
         self.initial_fuel=self.fuel.copy()
+        self.tree_fuel_enabled=tree_fuel
+        self.wood_fuel*=self.land
+        self.initial_wood_fuel=self.wood_fuel.copy()
+        self.wood_moisture=np.full(self.shape,.24)
+        self.burn_age=np.zeros(self.shape)
         self.moisture=self.rng.uniform(.11,.29,self.shape)
         self.burning=np.zeros(self.shape,bool)
         self.charred=np.zeros(self.shape,bool)
@@ -93,8 +104,13 @@ class LocalWeather:
             self.rain_pattern=.12+.88*np.exp(-((np.meshgrid(self.axis,self.axis)[0]-cx)**2+(np.meshgrid(self.axis,self.axis)[1]-cy)**2)/(2*(self.radius*.7)**2))
             valid=np.argwhere(np.ones(self.shape,bool))
             if len(valid):
+                location_rng=np.random.default_rng(self.model.seed^0x232BC9^(self.day*0x85EBCA6B))
+                probability=self.strike_weights.ravel()/self.strike_weights.sum()
                 for timestamp in sorted(rng.uniform(self.storm_start-480,self.storm_end,int(rng.integers(10,25)))):
-                    b,a=map(int,valid[rng.integers(len(valid))])
+                    index=rng.integers(len(valid))
+                    if self.tree_fuel_enabled:
+                        index=location_rng.choice(len(valid),p=probability)
+                    b,a=map(int,valid[index])
                     self.schedule.append((float(timestamp),a,b))
         regional_rain=float(self.model.recent_rain[self.model.start])
         if regional_rain>.8 and rng.random()<.42:
@@ -169,7 +185,7 @@ class LocalWeather:
         self.last_strike=(self.model.day,second,x,y)
         self.stats["lightning_strikes"]+=1
         self.events.append(dict(kind="lightning",day=self.model.day,second=second,x=x,y=y))
-        if self.land[b,a] and self.fuel[b,a]>.4 and not self.burning[b,a]:
+        if self.land[b,a] and self.fuel[b,a]+self.wood_fuel[b,a]>.4 and not self.burning[b,a]:
             chance=.70*max(0.,1-self.moisture[b,a]/.38)**1.5
             if self.rng.random()<chance:
                 self.burning[b,a]=True
@@ -195,6 +211,7 @@ class LocalWeather:
     def advance(self,second,elapsed):
         ambient,rain,cloud,wind,storm=self.atmosphere(second)
         self.moisture=np.clip(self.moisture+elapsed/3600*(rain*self.rain_pattern*.085-max(0.,ambient-5)*.00035*(1-.5*cloud)),.025,.95)
+        self.wood_moisture=np.clip(self.wood_moisture+elapsed/3600*(rain*self.rain_pattern*.012-max(0.,ambient-5)*.00008*(1-.5*cloud)),.04,.95)
         while self.strike_index<len(self.schedule) and self.schedule[self.strike_index][0]<=second:
             stamp,a,b=self.schedule[self.strike_index]
             self.strike_index+=1
@@ -210,7 +227,15 @@ class LocalWeather:
         if potential.sum()>0:
             self.fuel-=potential*(consumed/float(potential.sum()))
         self.stats["fuel_kg_burned"]+=consumed
+        wood_dry=np.clip(1.-self.wood_moisture/.80,0.,1.)
+        wood_consumed=np.minimum(self.wood_fuel,elapsed*.0030*wood_dry*burning)
+        self.wood_fuel-=wood_consumed
+        self.stats["standing_wood_kg_burned"]+=float(wood_consumed.sum())
+        self.burn_age[burning]+=elapsed
+        self.stats["burning_cell_seconds"]+=float(burning.sum())*elapsed
+        self.stats["longest_cell_fire_seconds"]=max(self.stats["longest_cell_fire_seconds"],float(self.burn_age.max()))
         new_char=(self.initial_fuel-self.fuel)>np.maximum(.3,self.initial_fuel*.12)
+        new_char|=(self.initial_wood_fuel-self.wood_fuel)>np.maximum(.3,self.initial_wood_fuel*.12)
         changed=new_char & ~self.charred
         self.charred|=new_char
         if changed.any():
@@ -224,17 +249,21 @@ class LocalWeather:
             self.char_frame=tuple(self.xy(int(a),int(b)) for b,a in np.argwhere(self.charred))
         wx,wy=wind
         for b,a in np.argwhere(burning):
-            if self.fuel[b,a]<.03 or self.moisture[b,a]>.62 or consumed<=1e-10:
+            surface_active=self.fuel[b,a]>=.03 and self.moisture[b,a]<=.62 and consumed>1e-10
+            wood_active=self.wood_fuel[b,a]>=.05 and self.wood_moisture[b,a]<.76 and wood_consumed[b,a]>1e-10
+            if not (surface_active or wood_active):
                 self.burning[b,a]=False
+                self.events.append(dict(kind="extinguished",day=self.model.day,second=second,x=self.xy(a,b)[0],y=self.xy(a,b)[1],duration_s=float(self.burn_age[b,a])))
+                self.burn_age[b,a]=0.
                 continue
             for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
                 x,y=int(a+dx),int(b+dy)
-                if self.inside(x,y) and self.land[y,x] and self.fuel[y,x]>.15 and not self.burning[y,x]:
+                if self.inside(x,y) and self.land[y,x] and self.fuel[y,x]+self.wood_fuel[y,x]>.15 and not self.burning[y,x]:
                     hazard=max(0.,1-self.moisture[y,x]/.40)**2 * max(.15,1+(dx*wx+dy*wy)/8.) * .00048
                     if self.rng.random()<1-exp(-elapsed*hazard):
                         self.burning[y,x]=True
                         self.stats["spread_cells"]+=1
-        self.fire_frame=tuple((*self.xy(int(a),int(b)),float(max(.10,dry[b,a]))) for b,a in np.argwhere(self.burning))
+        self.fire_frame=tuple((*self.xy(int(a),int(b)),float(max(.10,dry[b,a] if self.fuel[b,a]>.03 else 0.,wood_dry[b,a] if self.wood_fuel[b,a]>.05 else 0.))) for b,a in np.argwhere(self.burning))
         self.wildlife.fire_positions=tuple((x,y) for x,y,_ in self.fire_frame)
 
     def frame(self,second):
@@ -245,8 +274,10 @@ class LocalWeather:
             if 0<=second-stamp<.8:
                 flash=(stamp,*self.last_strike[2:])
         return WeatherFrame(ambient,rain,cloud,wind,storm,flash,self.fire_frame,self.char_frame,
-                            self.stats["lightning_strikes"],self.stats["lightning_ignitions"],self.stats["fuel_kg_burned"])
+                            self.stats["lightning_strikes"],self.stats["lightning_ignitions"],self.stats["fuel_kg_burned"]+self.stats["standing_wood_kg_burned"])
 
     def report(self):
         return {"statistics":dict(self.stats),"active_cells":len(self.fire_frame),"charred_cells":len(self.char_frame),
-                "burned_food_sites":len(self.burned_sites),"remaining_fuel_kg":float(self.fuel.sum()),"events":list(self.events)}
+                "burned_food_sites":len(self.burned_sites),"remaining_fuel_kg":float(self.fuel.sum()),
+                "standing_wood_initial_kg":float(self.initial_wood_fuel.sum()),"standing_wood_remaining_kg":float(self.wood_fuel.sum()),
+                "standing_wood_balance_error_kg":float(self.initial_wood_fuel.sum()-self.wood_fuel.sum()-self.stats["standing_wood_kg_burned"]),"events":list(self.events)}

@@ -17,13 +17,13 @@ from .ecosystem import Ecosystem, FOOD_DECAY, new_run_directory
 from .local_weather import LocalWeather, SUMMER_START
 from .materials import MaterialWorld, CODE
 
-VERSION = "1.2"
+VERSION = "1.3"
 STEP = 30.
 CELL = 2.
 WALK_SPEED = 1.15
-MAX_STRIDE = 5
-GATHER, DROP, WATCH = range(len(ACTIONS), len(ACTIONS)+3)
-BASE_ACTIONS = (*ACTIONS, "gather", "drop", "watch")
+MAX_STRIDE = int(STEP*WALK_SPEED/CELL)
+GATHER, DROP, WATCH, SHARE = range(len(ACTIONS), len(ACTIONS)+4)
+BASE_ACTIONS = (*ACTIONS, "gather", "drop", "watch", "share_food")
 MATERIAL_ACTIONS=("pick_material","put_material","strike_material","scrape_material","wrap_material","unwrap_material","heat_material","taste_material")
 PICK_MATERIAL,PUT_MATERIAL,STRIKE_MATERIAL,SCRAPE_MATERIAL,WRAP_MATERIAL,UNWRAP_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL=range(len(BASE_ACTIONS),len(BASE_ACTIONS)+len(MATERIAL_ACTIONS))
 POP_ACTIONS = (*BASE_ACTIONS,*MATERIAL_ACTIONS)
@@ -212,6 +212,18 @@ class Individual:
     material_destination: tuple | None = None
     shivering: bool = False
     insulation: float = 0.
+    motion: tuple = ()
+    fire_cue: str = ""
+    last_fire_bearing: int = 4
+    last_fire_cue_tick: int = -10000
+    peer_affinity: float = 0.
+    last_peer_contact: int = -1
+    last_peer_signal: int = -10000
+    warmth_memory: dict = field(default_factory=dict)
+    warmth_trials: Counter = field(default_factory=Counter)
+    material_kinds: dict = field(default_factory=dict)
+    last_material_result: str = ""
+    wake_until: int = 0
 
 
 class WorldLearner(Learner):
@@ -243,9 +255,13 @@ class WorldLearner(Learner):
         if state[4]:
             weights[5]+=6*t
         weights[6]+=4*f
+        contact=state[7]!=4 or state[9]!=4
         if state[7]!=4:
             weights[WATCH]+=2*self.drives.curiosity
             weights[SIGNAL]+=self.drives.attachment
+        if not contact:
+            weights[BOND]=weights[OFFSPRING]=weights[WATCH]=0.
+        weights[SHARE]=(.5+2*self.drives.attachment) if state[7]!=4 and state[8]==0 and state[22] else 0.
         if state[22]:
             weights[DROP]+=(.3+state[20]) * self.drives.curiosity
         here,first,second,wrapped,ground,hot_source,carcass,pickable=state[31:]
@@ -262,7 +278,7 @@ class WorldLearner(Learner):
 
     def action_values(self,state):
         weights=self.action_weights(state)
-        return [(-1e9 if action>=PICK_MATERIAL and weights[action]<=0. else self.value(state,action) if self.weights else 0.)
+        return [(-1e9 if weights[action]<=0. else self.value(state,action) if self.weights else 0.)
                 for action in range(len(POP_ACTIONS))]
 
     def snapshot(self):
@@ -304,6 +320,8 @@ class HumanFrame:
     insulation: float
     shivering: bool
     materials_seen: int
+    fire_cue: str = ""
+    peer_affinity: float = 0.
 
 
 class Population:
@@ -314,7 +332,7 @@ class Population:
         self.wildlife=model.wildlife
         self.region=self.wildlife.region
         self.nav=HabitatNavigation(self.region,self.wildlife.food_sites)
-        self.weather=LocalWeather(model)
+        self.weather=LocalWeather(model,tree_fuel=True)
         self.materials=MaterialWorld(model,self.nav,self.weather)
         self.wildlife.enable_population_species()
         self.wildlife.carcass_sink=self.materials.add_carcass
@@ -331,6 +349,8 @@ class Population:
         self.bodies=[p.body for p in self.people]
         self.cache={}
         self.events=deque(maxlen=400)
+        self.key_events=deque(maxlen=1500)
+        self.milestones={}
         self.ledger=Counter()
         self.ticks=0
         self.time=0.
@@ -349,7 +369,11 @@ class Population:
         return not any(p.body.alive for p in self.people)
 
     def event(self,kind,actor=None,target=None):
-        self.events.append(dict(tick=self.ticks,day=self.model.day,second=self.time,kind=kind,actor=actor,target=target))
+        item=dict(tick=self.ticks,day=self.model.day,second=self.time,kind=kind,actor=actor,target=target)
+        self.events.append(item)
+        if kind not in ("ate","drank","gather","drop"):
+            self.key_events.append(item)
+            self.milestones.setdefault((actor or "world",kind),item)
 
     def _plant_stock(self,cell):
         budget=self.wildlife.food_budget[0]
@@ -361,6 +385,8 @@ class Population:
     def _light(self,p,sun):
         x,y=self.nav.xy(p.body.position)
         _,n=self.region.coordinates_sn(x,y)
+        if any(hypot(x-fx,y-fy)<9. and intensity>.08 for fx,fy,intensity in self.weather.material_fires):
+            return 1
         if self.nav.sheltered(p.body.position) and n>self.region.site.cave_mouth_m+7.:
             return 0
         if sun<-8:
@@ -415,35 +441,56 @@ class Population:
         nearest=self._thermal(p,self.time)
         p.fire_target=None
         p.plume_direction=4
-        if not self.nav.sheltered(b.position):
+        p.fire_cue=""
+        sheltered=self.nav.sheltered(b.position)
+        sources=self.weather.material_fires if sheltered else (*self.weather.fire_frame,*self.weather.material_fires)
+        if sources:
             visible=[]
-            plumes=[]
+            cues=[]
+            px,py=self.nav.xy(b.position)
             heading=DIRECTIONS[b.heading]
-            for x,y,intensity in (*self.weather.fire_frame,*self.weather.material_fires):
+            _,_,_,wind,_=self.weather.atmosphere(self.time)
+            wx,wy=wind
+            speed=max(.01,hypot(wx,wy))
+            for x,y,intensity in sources:
                 target=self.nav.cell(x,y)
-                if self.nav.can_see(b.position,b.heading,p.light_band,target,48. if sun<0 else 32.):
-                    visible.append((distance(b.position,target),target))
+                d=hypot(px-x,py-y)
+                bearing=SharedHabitat.bearing(b.position,target)
+                if self.nav.can_see(b.position,b.heading,p.light_band,target,(150. if sun<0 else 65.)*(.65+.35*intensity)):
+                    visible.append((d,target))
                     if target not in p.known_fires:
                         p.known_fires.add(target)
                         p.counters["fire_cells_seen"]+=1
                         if p.counters["fire_cells_seen"]==1:
                             self.event("first_fire_seen",p.name,[x,y])
-                elif sun>0. and intensity>.25:
-                    px,py=self.nav.xy(b.position)
-                    dx,dy=(x-px)/CELL,(py-y)/CELL
-                    d=hypot(dx,dy)
-                    if 0.<d<=60. and dx*heading[0]+dy*heading[1]>=.44*d:
-                        bearing=SharedHabitat.bearing(b.position,target)
-                        plumes.append((d,bearing))
-                        if target not in p.seen_plumes:
-                            p.seen_plumes.add(target)
-                            p.counters["smoke_plumes_seen"]+=1
-                            if p.counters["smoke_plumes_seen"]==1:
-                                self.event("first_smoke_plume_seen",p.name,bearing)
+                elif not sheltered and sun>0. and intensity>.12 and 0.<d<=180. and ((x-px)*heading[0]-(y-py)*heading[1])>=.30*d:
+                    cues.append((d,bearing,"smoke_plume"))
+                    if target not in p.seen_plumes:
+                        p.seen_plumes.add(target)
+                        p.counters["smoke_plumes_seen"]+=1
+                        if p.counters["smoke_plumes_seen"]==1:
+                            self.event("first_smoke_plume_seen",p.name,bearing)
+                downwind=(wx*(px-x)+wy*(py-y))/speed
+                crosswind=abs(-wy*(px-x)+wx*(py-y))/speed
+                if not sheltered and intensity>.06 and 0.<downwind<180. and crosswind<8.+downwind*.27:
+                    cues.append((d,bearing,"smoke_smell"))
+                if d<=12.+18.*intensity:
+                    cues.append((d,bearing,"crackling"))
+                if sun<0. and not sheltered and d<=90.*intensity:
+                    cues.append((d,bearing,"glow"))
             if visible:
                 _,p.fire_target=min(visible)
-            elif plumes:
-                _,p.plume_direction=min(plumes)
+                p.fire_cue="flame"
+                p.last_fire_bearing=SharedHabitat.bearing(b.position,p.fire_target)
+                p.last_fire_cue_tick=self.ticks
+            elif cues:
+                _,p.plume_direction,p.fire_cue=min(cues)
+                p.last_fire_bearing=p.plume_direction
+                p.last_fire_cue_tick=self.ticks
+                key="sensed_"+p.fire_cue
+                if not p.counters[key]:
+                    self.event("first_"+p.fire_cue,p.name,p.plume_direction)
+                p.counters[key]+=1
             if nearest and (p.fire_heat>9. or p.smoke>.45):
                 p.threat=self.nav.cell(nearest[1],nearest[2])
                 p.fear=max(p.fear,min(1.,p.fire_heat/32.+p.smoke))
@@ -504,6 +551,11 @@ class Population:
         sheltered=self.nav.sheltered(b.position)
         fire_visible=self._sense_fire(p,sun)
         material=self.materials.observe(p,visible)
+        for c in visible.intersection(self.materials.cells):
+            for identity in self.materials.cells[c]:
+                item=self.materials.get(identity)
+                if item:
+                    p.material_kinds[identity]=item.kind
         p.state=(need_band(b.hunger),need_band(b.thirst),need_band(b.fatigue),
                  int(food_here),int(water_here),food[0],water[0],*contact,
                  need_band(b.intimacy_need),need_band(b.offspring_need),need_band(b.attachment_need),
@@ -545,7 +597,7 @@ class Population:
 
     def _choose(self,p,state):
         b=p.body
-        if p.sleep_ticks>0 or b.fatigue>.985:
+        if p.sleep_ticks>0 or b.fatigue>.985 and self.ticks>=p.wake_until:
             if p.sleep_ticks<=0:
                 p.sleep_ticks=30
                 p.counters["involuntary_sleep"]+=1
@@ -561,11 +613,15 @@ class Population:
                 return direction,MAX_STRIDE
         if p.demonstration is not None:
             action,seen_cell,tick=p.demonstration
-            if self.ticks-tick<=120:
-                if b.position==seen_cell and (action<PICK_MATERIAL or p.bot.action_weights(state)[action]>0.) and self.rng.random()<.30*p.bot.drives.curiosity:
+            if self.ticks-tick<=720:
+                if b.position==seen_cell and (action<PICK_MATERIAL or p.bot.action_weights(state)[action]>0.) and self.rng.random()<.65*p.bot.drives.curiosity:
                     p.counters["imitation_attempts"]+=1
                     p.last_mode="imitate_observed_action"
                     return action,1
+                if b.position!=seen_cell and seen_cell in p.known_cells:
+                    d=distance(b.position,seen_cell)
+                    score=.32*p.bot.drives.curiosity/(1+d/28.)*(1-.8*max(b.hunger,b.thirst,b.fatigue))
+                    options.append((score,"observed_example",seen_cell,SharedHabitat.bearing(b.position,seen_cell),action))
             else:
                 p.demonstration=None
         for kind,need,sites,act in (("food",b.hunger,b.memory.food,4),
@@ -597,22 +653,57 @@ class Population:
                 options.append((score,kind,target,direct,act))
         if state[6]!=4 and state[17]==CUE_SMELLED:
             options.append((max(0.,b.thirst-.08)*.55,"water_sound",None,state[6],5))
-        if p.known_peer is not None and self.ticks-p.last_peer_seen<720 and distance(b.position,p.known_peer)>3.:
-            social=(.30+.7*b.attachment_need)*p.bot.drives.attachment
-            d=distance(b.position,p.known_peer)
-            options.append((social/(1+d/65.),"peer",p.known_peer,SharedHabitat.bearing(b.position,p.known_peer),WATCH))
-        elif state[9]!=4:
-            options.append(((.25+.6*b.attachment_need)*p.bot.drives.attachment,"peer_sound",None,state[9],ORIENT))
-        elif p.shared_place is not None and b.attachment_need>.25 and distance(b.position,p.shared_place)>5. and self.ticks%20==0:
-            options.append((b.attachment_need*.55,"shared_place",p.shared_place,SharedHabitat.bearing(b.position,p.shared_place),WATCH))
-        if p.fire_target is not None and p.fire_heat<8. and p.smoke<.28 and distance(b.position,p.fire_target)>12.:
-            target=min((c for c in p.last_visible if 9.<distance(c,p.fire_target)<16. and self.nav.passable(c)),
+        contact=state[7]!=4
+        audible=state[9]!=4
+        independence=1.-.75*max(b.hunger,b.thirst,b.fatigue,p.thermal_load)
+        social=(.23+.72*b.attachment_need+.36*p.peer_affinity)*p.bot.drives.attachment*independence
+        if contact or audible:
+            if audible and not contact and self.ticks-p.last_peer_signal>12:
+                options.append((social*.72,"answer_peer",b.position,SIGNAL,SIGNAL))
+            if contact and state[8]==0:
+                if b.attachment_need>.12:
+                    options.append((social*.36,"attend_peer",b.position,WATCH,WATCH))
+                if p.carried.sum()>.08 and b.hunger<.65:
+                    options.append((social*.48,"share_food",b.position,SHARE,SHARE))
+            if contact and p.known_peer is not None and distance(b.position,p.known_peer)>4.:
+                d=distance(b.position,p.known_peer)
+                options.append((social/(1+d/45.),"peer",p.known_peer,SharedHabitat.bearing(b.position,p.known_peer),WATCH))
+            elif audible and not contact:
+                options.append((social,"peer_sound",None,state[9],ORIENT))
+        else:
+            if p.known_peer is not None and self.ticks-p.last_peer_seen<720 and distance(b.position,p.known_peer)>3.:
+                d=distance(b.position,p.known_peer)
+                options.append((social/(1+d/85.),"remembered_peer",p.known_peer,SharedHabitat.bearing(b.position,p.known_peer),WATCH))
+            elif p.shared_place is not None and b.attachment_need>.16 and distance(b.position,p.shared_place)>5.:
+                options.append((social*.75,"shared_place",p.shared_place,SharedHabitat.bearing(b.position,p.shared_place),WATCH))
+            if b.attachment_need>.16 and self.ticks-p.last_peer_signal>30:
+                options.append((social*.42,"call_peer",b.position,SIGNAL,SIGNAL))
+        if p.fire_target is not None and p.fire_heat<8. and p.smoke<.28 and distance(b.position,p.fire_target)>9.:
+            target=min((c for c in p.last_visible if 8.<distance(c,p.fire_target)<18. and self.nav.passable(c)),
                        key=lambda c:distance(b.position,c),default=None)
+            score=(.32*p.bot.drives.curiosity+.52*p.cold)*independence
             if target is not None:
-                score=(.15*p.bot.drives.curiosity+.48*p.cold)/(1+distance(b.position,target)/25)
-                options.append((score,"observed_fire",target,SharedHabitat.bearing(b.position,target),ORIENT))
-        if p.plume_direction!=4 and p.fire_target is None:
-            options.append((.19*p.bot.drives.curiosity,"distant_smoke",None,p.plume_direction,ORIENT))
+                options.append((score/(1+distance(b.position,target)/45.),"observed_fire",target,SharedHabitat.bearing(b.position,target),ORIENT))
+            else:
+                options.append((score*.85,"observed_fire",None,SharedHabitat.bearing(b.position,p.fire_target),ORIENT))
+        if p.fire_target is None and self.ticks-p.last_fire_cue_tick<40 and p.last_fire_bearing!=4 and p.fire_heat<8. and p.smoke<.28:
+            options.append(((.28*p.bot.drives.curiosity+.45*p.cold)*independence,"fire_cue",None,p.last_fire_bearing,ORIENT))
+        held=self.materials.hands(p)
+        if p.cold>.07 and self.materials.worn(p) is None:
+            if held:
+                benefit=p.warmth_memory.get(held[0].kind,0.)
+                if benefit>.15 or self.rng.random()<.12*p.bot.drives.curiosity:
+                    options.append((min(.9,p.cold*(.55+benefit*.45)+.25*p.thermal_load),"learned_cover" if benefit>.15 else "trial_cover",b.position,WRAP_MATERIAL,WRAP_MATERIAL))
+            if len(held)<2:
+                candidates=[(distance(b.position,c),i,c) for i,c in p.material_seen.items() if p.warmth_memory.get(p.material_kinds.get(i),0.)>.15 and c!=b.position and distance(b.position,c)<80. and (c not in p.last_visible or i in self.materials.cells.get(c,()))]
+                if candidates:
+                    d,identity,target=min(candidates)
+                    options.append(((p.cold+.4*p.thermal_load)*.85/(1+d/35.),"remembered_cover",target,SharedHabitat.bearing(b.position,target),PICK_MATERIAL))
+                item=p.material_candidate
+                if item and p.warmth_memory.get(item.kind,0.)>.15 and not held:
+                    options.append((p.cold+.4*p.thermal_load,"known_cover",b.position,PICK_MATERIAL,PICK_MATERIAL))
+        if self.materials.worn(p) and p.cold>.08 and p.warmth_memory.get(self.materials.worn(p).kind,0.)>.15:
+            p.counters["learned_cover_retention_checks"]+=1
         if p.material_destination is not None and len(p.hands)<2:
             target=p.material_destination
             d=distance(b.position,target)
@@ -628,7 +719,7 @@ class Population:
         for score,kind,target,direct,act in options:
             if score<.035:
                 continue
-            if p.bot.rng.random()>min(.96,score*1.8):
+            if p.bot.rng.random()>min(.98,score*2.35+(.18 if target is not None and target==p.goal else 0.)):
                 break
             if target==b.position:
                 p.goal=None; p.route=()
@@ -641,15 +732,19 @@ class Population:
                 if not p.route:
                     continue
                 action=p.route[0]
-                stride=1
-                while stride<min(MAX_STRIDE,len(p.route)) and p.route[stride]==action:
-                    stride+=1
+                stride=min(MAX_STRIDE,len(p.route))
                 p.last_mode="seek_"+kind
                 return action,stride
+            if direct<4 and state[19]&(1<<direct) and kind in ("fire_cue","observed_fire","peer_sound"):
+                p.last_mode="orient_"+kind
+                return TURN_LEFT if (b.heading-direct)%4 in (1,2) else TURN_RIGHT,1
             if direct<4 and not state[19]&(1<<direct):
                 p.last_mode="investigate_"+kind
                 p.goal=None; p.route=()
-                return direct,MAX_STRIDE
+                stride=MAX_STRIDE
+                if kind=="observed_fire" and p.fire_target is not None:
+                    stride=max(1,min(stride,int((distance(b.position,p.fire_target)-9.)/CELL)))
+                return direct,stride
         p.goal=None; p.route=()
         p.last_mode="learned_choice"
         if p.bot.rng.random()<max(.10,.65*p.bot.epsilon):
@@ -663,6 +758,11 @@ class Population:
             p.last_mode="explore"
         else:
             action=p.bot.action(state)
+        worn=self.materials.worn(p)
+        if action==UNWRAP_MATERIAL and worn and (p.cold>.07 or p.ambient<10.) and p.warmth_memory.get(worn.kind,0.)>.15:
+            if self.rng.random()<min(.92,p.warmth_memory[worn.kind]*.25+p.cold*.65+.3*p.thermal_load):
+                action=WATCH if state[7]!=4 else TURN_LEFT
+                p.last_mode="retain_experienced_cover"
         return action,MAX_STRIDE if action<4 else 1
 
     def _begin(self):
@@ -685,20 +785,27 @@ class Population:
             origin=b.position
             dest=origin
             count=0
+            p.motion=()
             if action<4:
-                for _ in range(stride):
-                    nxt=offset(dest,action)
-                    if not self.nav.edge(dest,action):
+                stride=min(stride,int(min(STEP,DAY_SECONDS-self.time)*WALK_SPEED/CELL))
+                route=p.route[:stride] if p.route and p.route[0]==action else (action,)*stride
+                legs=[]
+                for direction in route:
+                    nxt=offset(dest,direction)
+                    if not self.nav.edge(dest,direction):
                         p.blocked.add((dest,nxt)); p.blocked.add((nxt,dest))
                         p.route=()
                         break
                     dest=nxt
+                    legs.append(direction)
                     count+=1
+                p.motion=tuple(legs)
                 if p.route and p.route[0]==action:
                     p.route=p.route[count:] if count else ()
             mandatory=p.sleep_ticks>0
             planned.append((action,count,origin,dest,state,mandatory))
             p.last_action=POP_ACTIONS[action]
+            p.last_material_result=""
         self.plan=tuple(planned)
         self.end=min(DAY_SECONDS,self.time+STEP)
 
@@ -788,9 +895,12 @@ class Population:
                 continue
             before=(b.hunger,b.thirst,b.fatigue)
             old_health=b.health
+            old_worn=self.materials.worn(p)
             old_load=p.thermal_load
             old_hot=p.heat_load
             self._thermal(p,self.end)
+            old_insulation=p.insulation
+            old_felt=p.felt
             old_attachment=b.attachment_need
             old_deficit=b.deficit()
             b.signaling=False
@@ -807,9 +917,16 @@ class Population:
             kind="local"
             novelty=0.
             if action<4:
-                b.heading=action
+                b.heading=p.motion[-1] if p.motion else action
                 b.position=dest
-                p.visits[dest]+=1
+                movement=min(elapsed,count*CELL/WALK_SPEED)
+                p.counters["walking_seconds"]+=movement
+                p.counters["navigation_idle_seconds"]+=elapsed-movement
+                walked=origin
+                for direction in p.motion:
+                    walked=offset(walked,direction)
+                    p.known_cells.add(walked)
+                    p.visits[walked]+=1
                 novelty=.008/(1+p.visits[dest]) if count else 0.
                 p.counters["distance_m"]+=count*CELL
                 if not count:
@@ -826,7 +943,7 @@ class Population:
             elif action==6:
                 kind="shelter" if self.nav.sheltered(b.position) else "rest"
                 p.rest_ticks+=1
-                if b.fatigue>.47 and p.rest_ticks>=2 and p.sleep_ticks==0:
+                if b.fatigue>.47 and p.rest_ticks>=2 and p.sleep_ticks==0 and self.ticks>=p.wake_until:
                     p.sleep_ticks=30
                     p.counters["sleep_started"]+=1
                 if p.sleep_ticks:
@@ -852,6 +969,7 @@ class Population:
                     b.heading=direction
                     p.counters["fire_attention" if action==ORIENT and p.fire_target is not None else "peer_attention"]+=1
             elif action in (SIGNAL,BOND,OFFSPRING):
+                p.last_peer_signal=self.ticks
                 b.signaling=True
                 b.offer=1 if action==BOND else 2 if action==OFFSPRING else 0
             elif action==GATHER:
@@ -872,10 +990,29 @@ class Population:
                     novelty=.009/(1+p.counters["drop_success"])
                     p.counters["drop_success"]+=1
                     self.event("drop",p.name,amount)
+            elif action==SHARE:
+                peer=self.people[1-p.number]
+                if before_contacts[p.number][0]!=4 and before_contacts[p.number][1]==0 and peer.body.alive and distance(dest,self.plan[1-p.number][3])<=3.:
+                    available=min(.10,float(p.carried.sum()),max(0.,CARRY_KG-float(peer.carried.sum())))
+                    if available>1e-8:
+                        stock=p.carried*(available/float(p.carried.sum()))
+                        p.carried-=stock
+                        peer.carried+=stock
+                        p.counters["food_shared_kg"]+=available
+                        peer.counters["food_received_kg"]+=available
+                        p.peer_affinity=min(1.,p.peer_affinity+.025)
+                        peer.peer_affinity=min(1.,peer.peer_affinity+.025)
+                        novelty=.02 if not p.counters["sharing_successes"] else 0.
+                        p.counters["sharing_successes"]+=1
+                        amount=available
+                        self.event("shared_food",p.name,round(available,5))
             elif action>=PICK_MATERIAL:
                 kind="material"
                 novelty=self.materials.interact(p,POP_ACTIONS[action])
-            if p.last_mode=="imitate_observed_action" and (amount>0 or action>=PICK_MATERIAL and novelty>0):
+            if action>=4 and action!=6:
+                p.counters["activity_seconds"]+=elapsed
+            p.counters["mode_"+p.last_mode+"_seconds"]+=elapsed
+            if p.last_mode=="imitate_observed_action" and (amount>0 or action>=PICK_MATERIAL and p.last_material_result not in ("","no_effect")):
                 p.counters["imitation_successes"]+=1
                 if action>=PICK_MATERIAL:
                     p.counters["material_imitation_successes"]+=1
@@ -883,6 +1020,20 @@ class Population:
                 p.rest_ticks=0
             sheltered=self.nav.sheltered(b.position)
             nearest=self._thermal(p,self.end)
+            worn=self.materials.worn(p)
+            thermal_feedback=0.
+            if worn and action==WRAP_MATERIAL and worn is not old_worn:
+                gain=max(0.,p.felt-old_felt)
+                n=p.warmth_trials[worn.kind]
+                if gain>0.:
+                    p.warmth_memory[worn.kind]=(p.warmth_memory.get(worn.kind,0.)*n+gain)/(n+1)
+                    p.warmth_trials[worn.kind]+=1
+                    if n==0 and gain>.15:
+                        self.event("experienced_cover_warmth",p.name,{"kind":worn.kind,"felt_gain_c":round(gain,3)})
+                if gain>0.:
+                    thermal_feedback=min(.12,max(0.,p.insulation-old_insulation)*(.15+.45*p.cold+.3*p.thermal_load))
+            elif action==UNWRAP_MATERIAL and old_worn:
+                thermal_feedback=-min(.12,old_insulation*(p.cold+.4*p.thermal_load)*.35)
             if p.fire_heat>2.:
                 if not p.counters["fire_heat_seconds"]:
                     self.event("first_fire_warmth",p.name,round(p.fire_heat,2))
@@ -897,15 +1048,28 @@ class Population:
                 p.sleep_ticks=0
                 p.rest_ticks=0
                 p.counters["cold_wakeups"]+=1
+                p.wake_until=self.ticks+20
             if p.sleep_ticks and (p.fire_heat>12. or p.smoke>.4):
                 p.sleep_ticks=0
                 p.rest_ticks=0
                 p.counters["fire_wakeups"]+=1
+                p.wake_until=self.ticks+20
             p.heat_load=clip(p.heat_load+elapsed/3600.*(p.hot*(.65+.08*count)-.22*(1-p.hot))*.35)
             heat_balance=p.cold*(.95 if p.sleep_ticks else .45)-(.15 if count else 0.)-(.18 if sheltered else 0.)-(.12*p.cold if p.shivering else 0.)
             p.thermal_load=clip(p.thermal_load+elapsed/3600.*heat_balance*.35)
             if before_contacts[p.number][0]!=4 and before_contacts[p.number][1]==0:
-                b.attachment_need=max(0.,b.attachment_need-elapsed/10800.*b.drives.attachment)
+                b.attachment_need=max(0.,b.attachment_need-elapsed/14400.*b.drives.attachment)
+                p.peer_affinity=min(1.,p.peer_affinity+elapsed/21600.*b.drives.attachment)
+                if self.ticks-p.last_peer_contact>120 and p.last_peer_contact>=0:
+                    p.counters["reunions"]+=1
+                    self.event("reunion",p.name,list(b.position))
+                p.last_peer_contact=self.ticks
+                p.counters["social_contact_seconds"]+=elapsed
+            elif not p.sleep_ticks:
+                p.peer_affinity=max(0.,p.peer_affinity-elapsed/(14*DAY_SECONDS)*.08)
+                b.attachment_need=min(b.drives.attachment,b.attachment_need+elapsed/43200.*b.drives.attachment*.22)
+                if before_contacts[p.number][2]!=4:
+                    p.counters["heard_peer_seconds"]+=elapsed
             damage={"hunger":elapsed/DAY_SECONDS*.16*max(0.,(b.hunger-.83)/.17),
                     "thirst":elapsed/DAY_SECONDS*.68*max(0.,(b.thirst-.82)/.18),
                     "fatigue":elapsed/DAY_SECONDS*.08*max(0.,(b.fatigue-.94)/.06),
@@ -930,7 +1094,7 @@ class Population:
                 self._death(p,max(damage,key=damage.get))
             elif p.age_days>=MAX_AGE_DAYS:
                 self._death(p,"natural_age_limit")
-            outcomes.append((old_deficit-b.deficit()+2*(b.health-old_health)+.25*(old_load-p.thermal_load)+.25*(old_hot-p.heat_load)+.16*(old_attachment-b.attachment_need),novelty,amount,mandatory))
+            outcomes.append((thermal_feedback+old_deficit-b.deficit()+2*(b.health-old_health)+.25*(old_load-p.thermal_load)+.25*(old_hot-p.heat_load)+.16*(old_attachment-b.attachment_need),novelty,amount,mandatory))
         self.ticks+=1
         reward=(SharedHabitat.resolve_offers(self,actions,prior_offers,before_contacts)
                 if not any(p.sleep_ticks or plan[-1] for p,plan in zip(self.people,self.plan)) else (0.,0.))
@@ -945,10 +1109,12 @@ class Population:
             peer=self.people[1-p.number]
             other_outcome=outcomes[1-p.number]
             other_action=actions[1-p.number]
-            observed_material=bool(other_outcome and other_action is not None and other_action>=PICK_MATERIAL and other_outcome[1]>.0)
-            if b.alive and not p.sleep_ticks and before_contacts[p.number][0]!=4 and other_outcome and (other_outcome[2]>0 and other_action in (4,5,GATHER) or observed_material):
+            observed_material=bool(other_outcome and other_action is not None and other_action>=PICK_MATERIAL and peer.last_material_result not in ("","no_effect","picked","placed","unwrapped"))
+            if b.alive and not p.sleep_ticks and before_contacts[p.number][0]!=4 and other_outcome and (action>=4 or self.nav.can_see(b.position,b.heading,p.light_band,peer.body.position)) and (other_outcome[2]>0 and other_action in (4,5,GATHER) or observed_material):
                 p.witnessed[POP_ACTIONS[other_action]]+=1
-                p.demonstration=(other_action,peer.body.position,self.ticks)
+                if p.demonstration is None or self.ticks-p.demonstration[2]>150 or observed_material and p.demonstration[0]!=other_action:
+                    p.demonstration=(other_action,peer.body.position,self.ticks)
+                p.peer_affinity=min(1.,p.peer_affinity+.004)
                 p.counters["observed_successes"]+=1
                 if observed_material:
                     p.counters["observed_material_successes"]+=1
@@ -1019,19 +1185,28 @@ class Population:
             if self.plan is not None and b.alive:
                 action,count,origin,dest,state,mandatory=self.plan[idx]
                 if action is not None and action<4 and count:
-                    length=count*CELL
-                    f=float(np.clip((seconds-self.time)*WALK_SPEED/length,0.,1.))
-                    a=self.nav.xy(origin); z=self.nav.xy(dest)
-                    x,y=a[0]+(z[0]-a[0])*f,a[1]+(z[1]-a[1])*f
-                    heading=action
-                    moving=f<1.
+                    traveled=float(np.clip((seconds-self.time)*WALK_SPEED/CELL,0.,count))
+                    whole=min(count,int(traveled))
+                    point=origin
+                    for direction in p.motion[:whole]:
+                        point=offset(point,direction)
+                    x,y=self.nav.xy(point)
+                    if whole<count:
+                        heading=p.motion[whole]
+                        dx,dy=DIRECTIONS[heading]
+                        frac=traveled-whole
+                        x+=dx*CELL*frac
+                        y-=dy*CELL*frac
+                    else:
+                        heading=p.motion[-1]
+                    moving=whole<count
             result.append(HumanFrame(p.name,x,y,-90.*heading,p.last_action,moving,b.alive,b.health,b.hunger,b.thirst,b.fatigue,
                                      p.sleep_ticks>0,p.mood,p.fear,p.thermal_load,self.nav.sheltered(b.position),float(p.carried.sum()),
                                      p.bot.decisions,p.last_mode,len(p.known_cells),p.age_days,p.heat_load,p.ambient,p.felt,p.fire_heat,p.smoke,len(p.known_fires),
                                      tuple((v.kind,v.burning) for v in self.materials.hands(p)),
                                      self.materials.worn(p).kind if self.materials.worn(p) else "",
                                      self.materials.worn(p).area if self.materials.worn(p) else 0.,
-                                     p.insulation,p.shivering,len(p.material_seen)))
+                                     p.insulation,p.shivering,len(p.material_seen),p.fire_cue,p.peer_affinity))
         return tuple(result)
 
     def summary(self):
@@ -1047,7 +1222,7 @@ class Population:
         result=self.summary() | {"version":VERSION,"seed":self.model.seed,"world_fingerprint":self.model.world["meta"]["fingerprint"],
                                 "step_seconds":STEP,"grid_m":CELL,"ledger":dict(self.ledger),"history":self.history,
                                 "mutual_bond_offers":self.bond_agreements,"mutual_offspring_offers":self.offspring_agreements,
-                                "events":list(self.events),"start_date":self.model.calendar_time(0).isoformat(),"weather":self.weather.report(),"materials":self.materials.report()}
+                                "events":list(self.events),"key_events":list(self.key_events),"first_events":list(self.milestones.values()),"start_date":self.model.calendar_time(0).isoformat(),"weather":self.weather.report(),"materials":self.materials.report()}
         result["food_caches"]=[{"x_m":self.nav.xy(cell)[0],"y_m":self.nav.xy(cell)[1],
                                 "kg_by_food":{str(f):float(stock[f]) for f in range(1,5)}} for cell,stock in sorted(self.cache.items())]
         result["food_balance_error_kg"]=float(self.ledger["plant_kg_removed"]-self.ledger["food_kg_eaten"]-
@@ -1060,6 +1235,7 @@ class Population:
                                 "held_materials":[self.materials.items[i].kind for i in p.hands if i in self.materials.items],
                                 "wrapped_material":self.materials.worn(p).kind if self.materials.worn(p) else None,
                                 "material_trials":[{"action":k[0],"observed_materials":list(k[1]),"result":k[2],"count":n} for k,n in sorted(p.material_trials.items())],
+                                "peer_affinity":p.peer_affinity,"warmth_memory_c":dict(p.warmth_memory),"warmth_trials":dict(p.warmth_trials),
                                 "counters":dict(p.counters),
                                 "observed_peer_successes":dict(p.witnessed),"damage":dict(p.body.cumulative_damage),
                                 "carried_food_kg":float(p.carried.sum()),"skills":[{"cue":k[0],"action":POP_ACTIONS[k[1]],"trials":n,
@@ -1077,7 +1253,7 @@ class Population:
         path.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         for p in self.people:
             snapshot=p.bot.snapshot() | {"spatial_memory":p.body.memory.snapshot(),"known_cells":[list(c) for c in sorted(p.known_cells)],
-                                         "known_shelter":[list(c) for c in sorted(p.known_shelter)],"observed_materials":[[i,list(c)] for i,c in sorted(p.material_seen.items())],"known_fire_cells":[list(c) for c in sorted(p.known_fires)],"observed_peer_successes":dict(p.witnessed)}
+                                         "known_shelter":[list(c) for c in sorted(p.known_shelter)],"warmth_memory_c":dict(p.warmth_memory),"peer_affinity":p.peer_affinity,"observed_materials":[[i,list(c)] for i,c in sorted(p.material_seen.items())],"known_fire_cells":[list(c) for c in sorted(p.known_fires)],"observed_peer_successes":dict(p.witnessed)}
             (directory/(p.name.lower()+"-world-model.json")).write_text(json.dumps(snapshot,allow_nan=False),encoding="utf-8")
         return path
 

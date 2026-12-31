@@ -85,7 +85,7 @@ class LocalWeatherTests(unittest.TestCase):
         v.body.heading=0
         from genesis.learning import DIRECTIONS
         dx,dy=DIRECTIONS[0]
-        p.weather.fire_frame=((x+dx*60,y-dy*60,.9),)
+        p.weather.fire_frame=((x+dx*100,y-dy*100,.9),)
         p._sense(v,45.,())
         self.assertFalse(v.known_fires)
         self.assertEqual(v.plume_direction,0)
