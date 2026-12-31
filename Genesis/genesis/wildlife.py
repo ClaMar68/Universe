@@ -573,6 +573,23 @@ class LocalWildlife:
                 self._add(g,points[self.rng.integers(len(points))],age_days)
                 self.events["immigration"]+=1
 
+    def close_sightings(self,seconds,centers,radius=28.):
+        if not self.agents:
+            return tuple(() for _ in centers)
+        if self.plan is None:
+            xy=np.asarray([v["pos"] for v in self.agents])
+            moving=np.zeros(len(self.agents),bool)
+        else:
+            p,end,heading,actions,food,patch,duration=self.plan
+            f=np.clip((seconds-self.time)/duration,0.,1.)
+            xy=p+(end-p)*f[:,None]
+            moving=(np.linalg.norm(end-p,axis=1)>.05)&(f<1.)
+        delta=xy[None,:,:]-np.asarray(centers,dtype=float).reshape(-1,1,2)
+        near=np.sum(delta*delta,axis=2)<=radius*radius
+        return tuple(tuple((self.agents[j]["id"],self.agents[j]["g"],float(xy[j,0]),
+                            float(xy[j,1]),bool(moving[j])) for j in np.flatnonzero(row))
+                     for row in near)
+
     def frame(self,seconds,*,guild=None):
         if self.plan is None:
             return tuple(WildlifeFrame(v["id"],v["g"],*map(float,v["pos"]),v["heading"],v["action"],v["hunger"],v["thirst"],v["health"],v["fatigue"],False,v["age"],v.get("species","")) for v in self.agents if guild is None or v["g"]==guild)

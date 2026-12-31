@@ -2,7 +2,7 @@
 
 Eigenständiges Forschungsprojekt zur Entstehung und Entwicklung einer künstlichen Population in einer simulierten Umgebung.
 
-**Erster gemeinsamer Weltversuch:** [Genesis Population 1.6 – Simulationsleistung](POPULATION.md). Der bisherige Laborversuch und das Ökosystem ohne Menschen bleiben separat verfügbar.
+**Erster gemeinsamer Weltversuch:** [Genesis Population 1.7 – Eigenständige Ursachenforschung](POPULATION.md). Der bisherige Laborversuch und das Ökosystem ohne Menschen bleiben separat verfügbar.
 
 ## Ziele
 

@@ -1,4 +1,4 @@
-# Genesis Population 1.6 – Simulationsleistung
+# Genesis Population 1.7 – Eigenständige Ursachenforschung
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -10,6 +10,14 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 ```
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
+
+## Neuerungen in Population 1.7
+
+- Jede Person hat ihr eigenes begrenztes Forschungsgedächtnis. Ausbleibende oder neuartige beobachtete Ergebnisse können offene Untersuchungen auslösen. Tatsächliche eigene Erfahrungen werden mit wahrgenommenen Bedingungen (unter anderem Ressourcen, Licht, Unterkunft, Materialien, Feuchtigkeit, Wärme, Hindernissen, anderen Menschen und nahen Tieren) gespeichert. Beobachtungen anderer werden getrennt erfasst und können eine gezielte Nachahmung anregen.
+- Bei ausreichender Sicherheit und niedrigerem unmittelbarem Bedarf können die Lernenden gezielt erneut ausprobieren, beobachtete Bedingungen vergleichen, bereits erlebte Zustandsübergänge für Vorbereitung nutzen oder bekannte Orte aufsuchen. Dafür gelten dieselben verfügbaren Aktionen und Wahrnehmungsgrenzen wie zuvor. Kein vorgegebenes Erfolgsrezept, keine versteckten Tierpositionen und kein Zugriff auf den Wissensspeicher anderer Bewohner. Eine Untersuchung kann unterbrochen oder zurückgestellt werden.
+- Ein beobachteter nützlicher Zustand kann wieder verschwinden, etwa wenn Feuer erlischt. Ein kurzfristig am selben Ort beobachteter Verlust kann eine neue Untersuchung anregen. Wiederholte Resultate und Kontraste werden erst bei mindestens zwei eigenen Beobachtungen desselben Ergebnisses bzw. zweier abweichender Ergebnisse unter jeweils wiederholten Bedingungen gezählt. Das sind empirische Anhaltspunkte, kein Beweis für Kausalität. Die begrenzten Merkmale, Zeitfenster und Schwellen sind experimentelle Implementierungsentscheidungen.
+- Nahe sichtbare Tiere können absichtlich beobachtet werden. Die beobachteten Merkmale sind Artgruppe und Bewegung; Jagdhandlungen, komplexe Tierkommunikation und eine sprachliche Frage-Antwort-Schnittstelle sind noch nicht Teil der großen Welt. Die allgemeine Lernschicht ist nicht auf Feuer beschränkt. Naturgesetze, Körperbedürfnisse, Jahreszeiten, Ressourcen und Startpopulation bleiben bestehen.
+- Die kompakte Gemeinschaftsanzeige und der bestehende Bericht enthalten aggregierte Forschungskennzahlen unter `development.research`: unter anderem offene und entstandene Untersuchungen, absichtliche Versuche, erfolgreiche Versuche, geänderte Bedingungen, wiederholte Resultate und Kontraste, Vorbereitungsschritte, beobachtete Zustandsverluste, Tierbeobachtungen und beobachtete Beispiele anderer. Es entstehen keine zusätzlichen individuellen Berichtsdateien. Ein höherer Erkenntnisstand oder besseres Überleben ist nicht garantiert.
 
 ## Neuerungen in Population 1.6
 

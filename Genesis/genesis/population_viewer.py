@@ -672,5 +672,7 @@ class PopulationViewer(EcosystemViewer):
               f"Warmth: {clothing['effective_items']} effective covers | {fire['effective_sources']} helpful ground fires",
               f"Community: {c['contact_encounters']} encounters | {c['distinct_contact_pairs']} pairs",
               f"Sharing: {c['food_shares']} | Successful imitation: {c['successful_imitations']}"]
+        research=d.get("research",{})
+        rows.append(f"Research: {research.get('open_questions',0)} open | {research.get('intentional_tests',0)} tests | {research.get('reproduced_results',0)} repeated | {research.get('repeated_contrasts',0)} contrasts")
         self.human_info.setText("\n".join(rows))
         return result
