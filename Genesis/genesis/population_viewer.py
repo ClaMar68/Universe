@@ -10,6 +10,8 @@ from .inhabitant_viewer import person_geometry, skin_shader, SceneryBatch
 from .population import Population, VERSION, population_directory
 from .solar import DAY_SECONDS, sun_state
 from .local_weather import SUMMER_START, FIRE_CELL
+from .material_viewer import MaterialVisual, material_geometry, wrap_geometry
+from .materials import SUBSTANCES
 
 
 class PopulationWorker(EcosystemWorker):
@@ -21,6 +23,9 @@ class PopulationWorker(EcosystemWorker):
         self.directory=population_directory(output)
         self.human_frame=self.population.frame()
         self.cache_frame=()
+        self.material_frame=self.population.materials.frame()
+        self.material_fire_frame=()
+        self.wildlife_frame=self.model.wildlife.frame(0.)
         self.speed_index=0
         self.speed_revision=0
         self.cancel_day=False
@@ -47,6 +52,8 @@ class PopulationWorker(EcosystemWorker):
         self.human_frame=self.population.frame(second)
         self.cache_frame=tuple((self.population.nav.xy(cell),float(stock.sum())) for cell,stock in self.population.cache.items()
                                if stock.sum()>.001)
+        self.material_frame=self.population.materials.frame()
+        self.material_fire_frame=self.population.weather.material_fires
         self.plant_frame=self.model.wildlife.plant_frame()
         self.wildlife_frame=self.model.wildlife.frame(second)
         self.weather_frame=self.population.weather.frame(second)
@@ -157,6 +164,17 @@ class HumanVisual:
             self.poses.append(node)
         self.poses[0].show()
         self.index=0
+        self.accessory=self.node.attachNewNode("physical coverings and carried objects")
+        self.accessory.setShaderOff(10)
+        self.covering=None
+        self.covering_kind=("",0.)
+        self.hand_nodes=[]
+        self.hand_kinds=()
+        self.wrap_mesh={(k,area):wrap_geometry(k,area) for k,v in SUBSTANCES.items() if v.flexibility>.5 and k!="meat" for area in (.12,.32,.60,1.)}
+        self.hand_mesh={k:material_geometry(k) for k in SUBSTANCES if k!="carcass"}
+        b=SceneryBatch()
+        b.tube((0,0,.03),(0,0,.22),.048,.002,(1.,.51,.10),6)
+        self.hand_flame=b.node("burning held material")
 
     def update(self,frame,region,time_seconds,vector,offset=(0.,0.)):
         x,y=frame.x+offset[0],frame.y+offset[1]
@@ -180,6 +198,34 @@ class HumanVisual:
             self.poses[self.index].hide()
             self.poses[index].show()
             self.index=index
+        area=min((.12,.32,.60,1.),key=lambda level:abs(level-frame.wrapped_area)) if frame.wrapped_material else 0.
+        cover_key=(frame.wrapped_material,area)
+        if cover_key!=self.covering_kind:
+            if self.covering is not None:
+                self.covering.removeNode()
+            self.covering_kind=cover_key
+            self.covering=None
+            if cover_key in self.wrap_mesh:
+                self.covering=self.accessory.attachNewNode(self.wrap_mesh[cover_key].makeCopy())
+                self.covering.setTwoSided(True)
+        if frame.material_hands!=self.hand_kinds:
+            for node in self.hand_nodes:
+                node.removeNode()
+            self.hand_nodes=[]
+            self.hand_kinds=frame.material_hands
+            for i,(kind,fire) in enumerate(frame.material_hands):
+                node=self.accessory.attachNewNode("carried "+kind)
+                node.setPos((-.42 if i==0 else .42),.04,.78)
+                node.setScale(.75)
+                node.attachNewNode(self.hand_mesh[kind].makeCopy()).setTwoSided(True)
+                if fire:
+                    flame=node.attachNewNode(self.hand_flame.makeCopy())
+                    flame.setColorScaleOff(10)
+                self.hand_nodes.append(node)
+        if frame.shivering and not frame.sleeping and frame.alive:
+            self.node.setR(.5*sin(time_seconds*23.))
+        else:
+            self.node.setR(0.)
 
 
 class WeatherVisual:
@@ -304,6 +350,8 @@ class PopulationViewer(EcosystemViewer):
         self.human_visuals=[]
         self.cache_nodes={}
         self.fire_seek_until=0.
+        self.material_seek_until=0.
+        self.material_seek_label=""
         print("Genesis | preparing resident body models...",flush=True)
         people_data=prepare_people()
         super().__init__(world,output,days,seed)
@@ -315,15 +363,17 @@ class PopulationViewer(EcosystemViewer):
             self.cache_geom.ellipsoid((.13*cos(angle),.13*sin(angle),.055),(.045,.037,.036),(.45,.32,.16),rng,7,5,.12)
         self.cache_mesh=self.cache_geom.node("gathered food")
         self.weather_visual=WeatherVisual(self.local_scene,self.region)
+        self.material_visual=MaterialVisual(self.local_scene,self.region)
         self.human_info=OnscreenText(text="",parent=self.a2dTopLeft,pos=(.055,-.68),scale=.030,
                                      align=TextNode.ALeft,fg=(.95,.98,.93,1),shadow=(0,0,0,.94),mayChange=True)
         self.eco_labels.append(self.human_info)
-        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 follow Adam | 2 follow Eva | V free view\nG habitat | C cave | R river | T animals | P food | L fire | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | H HUD | ESC save")
+        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 follow Adam | 2 follow Eva | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | H HUD | ESC save")
         self.accept("1",self.follow,[0])
         self.accept("2",self.follow,[1])
         self.accept("v",self.free)
         self.accept("0",self.worker.realtime)
         self.accept("l",self.seek_fire)
+        self.accept("k",self.seek_material)
         for i in range(8):
             self.accept("f"+str(i+1),self._layer,[i])
         props=WindowProperties()
@@ -346,7 +396,7 @@ class PopulationViewer(EcosystemViewer):
         self.tracking=None
 
     def seek_fire(self):
-        fires=self.worker.weather_frame.fires
+        fires=(*self.worker.weather_frame.fires,*self.worker.material_fire_frame)
         if not fires:
             self.fire_seek_until=perf_counter()+4.
             return
@@ -357,6 +407,19 @@ class PopulationViewer(EcosystemViewer):
         r=self.region.radius-2.
         px,py=float(np.clip(x+13.,-r,r)),float(np.clip(y+10.,-r,r))
         self._position_at(px,py,8.,(x,y,self._view_ground(x,y)+2.))
+
+    def seek_material(self):
+        frames=self.worker.material_frame
+        if not frames or not self._enter_local():
+            return
+        cx,cy,_=map(float,self.camera.getPos(self.local_scene))
+        material=min(frames,key=lambda v:(v.kind!="carcass",hypot(v.x-cx,v.y-cy),v.identity))
+        x,y=material.x,material.y
+        r=self.region.radius-2.
+        px,py=float(np.clip(x+3.1,-r,r)),float(np.clip(y+2.6,-r,r))
+        self._position_at(px,py,2.4,(x,y,self._view_ground(x,y)+.12))
+        self.material_seek_label=f"{material.species or material.kind}: {material.mass:.2f} kg dry" if material.kind!="carcass" else f"Animal remains ({material.species or material.guild}), {material.mass:.2f} kg dry"
+        self.material_seek_until=perf_counter()+5.
 
     def follow(self,index):
         if not self._enter_local():
@@ -397,6 +460,8 @@ class PopulationViewer(EcosystemViewer):
             if off!=(0.,0.) and not self.region.can_stand(frame.x+off[0],frame.y):
                 off=(0.,0.)
             visual.update(frame,self.region,time_seconds,vector,off)
+        if self.local_mode:
+            self.material_visual.update(self.worker.material_frame,self.camera,time_seconds)
         wanted={}
         for (x,y),amount in self.worker.cache_frame:
             key=(x,y)
@@ -449,9 +514,12 @@ class PopulationViewer(EcosystemViewer):
                    f"Day {day+fraction+1:.2f} | {'REAL TIME 1x' if rate==1 else f'TIME x{rate:,}'} | {self.worker.actual_rate*DAY_SECONDS:.1f}x measured",
                    f"Observer | {('following '+self.worker.human_frame[self.tracking].name) if self.tracking is not None else 'free flight'}",
                    f"Plant food in habitat {available:.1f} kg dry | River {self.river_velocity:.2f} m/s",
-                   f"Wildlife {len(self.worker.wildlife_frame)} individuals | Gathered food caches {len(self.worker.cache_frame)}",
+                   f"Wildlife {len(self.worker.wildlife_frame)} individuals | Food caches {len(self.worker.cache_frame)}",
+                   f"Materials on ground {len(self.worker.material_frame):,} | Animal remains {sum(v.kind=='carcass' for v in self.worker.material_frame)}",
                    f"{'THUNDERSTORM' if self.worker.weather_frame.storm else 'Weather'} | {self.worker.weather_frame.ambient:.1f} C | Rain {self.worker.weather_frame.rain:.1f} mm/h",
                    f"Lightning {self.worker.weather_frame.strikes} | Ignitions {self.worker.weather_frame.ignitions} | Burning areas {len(self.worker.weather_frame.fires)}"]
+            if perf_counter()<self.material_seek_until:
+                lines.append(self.material_seek_label)
             if perf_counter()<self.fire_seek_until:
                 lines.append("No active wildfire in the detailed habitat")
             if self.worker.error:
@@ -465,6 +533,8 @@ class PopulationViewer(EcosystemViewer):
                          f"{f.goals} | Knowledge {f.learned_cells:,} cells | Decisions {f.decisions:,}",
                          f"Carried {f.food_kg:.3f} kg | Affect {f.mood:+.2f} | Fear {f.fear:.0%}",
                          f"Air {f.ambient:.1f} C | Felt {f.felt:.1f} C | Cold {f.thermal_load:.0%} | Heat {f.heat_load:.0%}",
-                         f"Fire seen {f.fires_seen} areas | Fire warmth +{f.fire_heat:.1f} C | Smoke {f.smoke:.0%}"))
+                         f"Fire seen {f.fires_seen} areas | Fire warmth +{f.fire_heat:.1f} C | Smoke {f.smoke:.0%}",
+                         f"Hands: {', '.join(k+(' (burning)' if fire else '') for k,fire in f.material_hands) or '-'}",
+                         f"Cover: {f.wrapped_material or '-'} | Insul. {f.insulation:.0%} | Objects seen {f.materials_seen}"+(" | Shivering" if f.shivering else "")))
         self.human_info.setText("\n".join(rows))
         return result

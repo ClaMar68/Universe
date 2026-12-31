@@ -3,7 +3,9 @@ import numpy as np
 from .inhabitant_viewer import SceneryBatch
 
 
-from .wildlife import VISUAL_GUILDS, LIMITS
+from .wildlife import VISUAL_GUILDS, LIMITS, HERBIVORES
+
+ANIMAL_SCALE={"deer":1.,"wild_sheep":.70,"wild_goat":.68,"wild_horse":1.29,"wild_cattle":1.36,"rabbit":1.}
 
 
 def local_counts(region,snapshot,model):
@@ -31,7 +33,7 @@ def visual_count(expected,threshold,limit):
     return min(limit,max(0,int(np.floor(max(0,expected)+threshold))))
 
 
-def animal_geometry(guild):
+def animal_geometry(guild,species=""):
     b=SceneryBatch()
     rng=np.random.default_rng(744+guild)
     def ell(p,s,c):
@@ -57,15 +59,36 @@ def animal_geometry(guild):
             limb((side*.032,.017,.127),(side*.037,.023,.018),.009,.006,(.52,.40,.22))
         limb((0,-.09,.19),(0,-.237,.22),.045,.009,wings)
     elif guild==4:
-        fur=(.48,.33,.20); leg=(.35,.24,.16)
-        ell((0,0,.89),(.245,.62,.31),fur)
-        limb((0,.32,.92),(0,.57,1.30),.22,.13,fur)
-        ell((0,.67,1.31),(.133,.235,.127),fur)
-        ell((0,.835,1.26),(.106,.13,.099),(.53,.43,.31))
+        fur={"wild_sheep":(.68,.62,.49),"wild_goat":(.42,.39,.33),"wild_horse":(.31,.22,.16),"wild_cattle":(.29,.22,.18)}.get(species,(.48,.33,.20))
+        leg=(.35,.24,.16)
+        broad=1.38 if species=="wild_cattle" else 1.15 if species=="wild_sheep" else .85 if species=="wild_goat" else 1.
+        length=1.12 if species in ("wild_horse","wild_cattle") else 1.
+        ell((0,0,.89),(.245*broad,.62*length,.31*broad),fur)
+        height=1.25 if species in ("wild_sheep","wild_goat","wild_cattle") else 1.38 if species=="wild_horse" else 1.31
+        limb((0,.32,.92),(0,.57,height),.22,.13,fur)
+        ell((0,.67,height),(.133*broad,.235 if species!="wild_horse" else .29,.127*broad),fur)
+        ell((0,.835,height-.05),(.106*broad,.13,.099),(.53,.43,.31) if species!="wild_horse" else (.27,.20,.16))
+        if species=="wild_sheep":
+            for j in range(13):
+                angle=2*pi*j/13
+                ell((.22*cos(angle),.37*sin(angle),.93),(.18,.22,.20),fur)
         for side in (-1,1):
-            ell((side*.15,.61,1.43),(.057,.12,.08),fur)
-            ell((side*.117,.74,1.34),(.018,.021,.018),(.04,.04,.03))
+            ell((side*.15,.61,height+.12),(.057,.12,.08),fur)
+            ell((side*.117*broad,.74,height+.03),(.018,.021,.018),(.04,.04,.03))
+            if species in ("wild_cattle","wild_goat","wild_sheep"):
+                a=(side*.12,.58,height+.09)
+                mid=(side*(.33 if species=="wild_cattle" else .24),.51,height+.23)
+                limb(a,mid,.05,.024,(.63,.57,.45))
+                limb(mid,(side*.38,.48,height+.36 if species!="wild_sheep" else height+.10),.024,.003,(.56,.49,.39))
+            elif species=="deer":
+                limb((side*.09,.53,height+.12),(side*.19,.39,height+.49),.028,.012,(.49,.38,.26))
+                limb((side*.15,.43,height+.34),(side*.29,.54,height+.52),.013,.002,(.55,.43,.30))
         ell((0,-.65,.91),(.065,.13,.07),(.56,.46,.34))
+        if species=="wild_horse":
+            limb((0,-.55,.96),(0,-.78,.44),.068,.025,(.14,.11,.08))
+            limb((0,.34,1.10),(0,.53,height+.13),.14,.07,(.14,.11,.08))
+        elif species=="wild_goat":
+            limb((0,.79,height-.08),(0,.78,height-.30),.04,.007,fur)
     elif guild==6:
         fur=(.50,.24,.11); dark=(.22,.16,.13)
         ell((0,0,.36),(.125,.33,.135),fur)
@@ -132,7 +155,9 @@ class HabitatFauna:
     def __init__(self,parent,region,model):
         self.region=region
         self.root=parent.attachNewNode("individual wildlife")
-        self.prototypes={g:animal_geometry(g) for g in VISUAL_GUILDS}
+        self.prototypes={(g,""):animal_geometry(g) for g in VISUAL_GUILDS}
+        if getattr(model.wildlife,"population_species",False):
+            self.prototypes.update({(4,s):animal_geometry(4,s) for s in set(HERBIVORES)})
         self.animals={}
         self.parts={}
         self.part_templates={g:articulated_parts(g) for g in VISUAL_GUILDS}
@@ -152,7 +177,8 @@ class HabitatFauna:
             g=v.guild
             if v.identity not in self.animals:
                 node=self.root.attachNewNode("animal %d"%v.identity)
-                node.attachNewNode(self.prototypes[g].makeCopy()).setTwoSided(True)
+                node.attachNewNode(self.prototypes.get((g,v.species),self.prototypes[g,""]).makeCopy()).setTwoSided(True)
+                node.setScale(ANIMAL_SCALE.get(v.species,1.))
                 self.animals[v.identity]=node
                 pieces=[]
                 for pivot,mesh,axis,phase,amplitude in self.part_templates[g]:

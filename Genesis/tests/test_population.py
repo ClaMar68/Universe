@@ -149,6 +149,22 @@ class PopulationViewerTests(unittest.TestCase):
                 self.assertEqual(v.worker.speed_index,0)
                 self.assertEqual(v.worker.model.calendar_time(0).month,7)
                 v.worker.pause()
+                from dataclasses import replace
+                from genesis.materials import MaterialFrame
+                from genesis.solar import sun_state
+                original=v.worker.material_frame
+                f=v.worker.human_frame[0]
+                material=MaterialFrame(999999,"carcass",f.x+2.,f.y+2.,10.,0.,False,0.,"deer",4)
+                v.worker.material_frame=(material,)
+                v.seek_material()
+                v.material_visual.update(v.worker.material_frame,v.camera,0.)
+                self.assertIn(material.identity,v.material_visual.nodes)
+                covered=replace(f,wrapped_material="hide",wrapped_area=.55,material_hands=(("flint",False),))
+                vector,_,_,_=sun_state(v.worker.model.calendar_time(0),float(v.worker.model.latitude[v.worker.model.start]))
+                v.human_visuals[0].update(covered,v.region,0.,vector)
+                self.assertIsNotNone(v.human_visuals[0].covering)
+                self.assertEqual(len(v.human_visuals[0].hand_nodes),1)
+                v.worker.material_frame=original
                 from genesis.local_weather import WeatherFrame
                 fire=WeatherFrame(30.,4.,.95,(3.,1.),True,(0.,0.,0.),((0.,0.,.9),),((0.,0.),),1,1,.1)
                 v.weather_visual.update(fire,10.,v.camera)

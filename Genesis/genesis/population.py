@@ -15,14 +15,18 @@ from .learning import (ACTIONS, DIRECTIONS, Body, Drives, Learner, SharedHabitat
 from .solar import calendar_time, sun_state, DAY_SECONDS
 from .ecosystem import Ecosystem, FOOD_DECAY, new_run_directory
 from .local_weather import LocalWeather, SUMMER_START
+from .materials import MaterialWorld, CODE
 
-VERSION = "1.1"
+VERSION = "1.2"
 STEP = 30.
 CELL = 2.
 WALK_SPEED = 1.15
 MAX_STRIDE = 5
 GATHER, DROP, WATCH = range(len(ACTIONS), len(ACTIONS)+3)
-POP_ACTIONS = (*ACTIONS, "gather", "drop", "watch")
+BASE_ACTIONS = (*ACTIONS, "gather", "drop", "watch")
+MATERIAL_ACTIONS=("pick_material","put_material","strike_material","scrape_material","wrap_material","unwrap_material","heat_material","taste_material")
+PICK_MATERIAL,PUT_MATERIAL,STRIKE_MATERIAL,SCRAPE_MATERIAL,WRAP_MATERIAL,UNWRAP_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL=range(len(BASE_ACTIONS),len(BASE_ACTIONS)+len(MATERIAL_ACTIONS))
+POP_ACTIONS = (*BASE_ACTIONS,*MATERIAL_ACTIONS)
 FOOD_KG = .55
 WATER_L = 2.3
 CARRY_KG = .65
@@ -199,6 +203,15 @@ class Individual:
     skill_relief: dict = field(default_factory=dict)
     last_peer_seen: int = -1
     demonstration: tuple | None = None
+    hands: list = field(default_factory=list)
+    wrap: int | None = None
+    material_seen: dict = field(default_factory=dict)
+    material_attempts: Counter = field(default_factory=Counter)
+    material_trials: Counter = field(default_factory=Counter)
+    material_candidate: object | None = None
+    material_destination: tuple | None = None
+    shivering: bool = False
+    insulation: float = 0.
 
 
 class WorldLearner(Learner):
@@ -208,7 +221,8 @@ class WorldLearner(Learner):
     @lru_cache(maxsize=40000)
     def features(state,action):
         basic=state[:20]
-        cave,light,carrying,cold,fear,mood,cache,peer_demo,hot,smoke,fire=state[20:]
+        cave,light,carrying,cold,fear,mood,cache,peer_demo,hot,smoke,fire=state[20:31]
+        here,first,second,wrapped,ground,hot_source,carcass,pickable=state[31:]
         if action<len(ACTIONS):
             result=Learner.features(basic,action)
         else:
@@ -218,7 +232,7 @@ class WorldLearner(Learner):
         group="move" if action<4 else POP_ACTIONS[action]
         return result+((group,"light",light),(group,"shelter",cave,cold),
                        (group,"inventory",carrying,cache),(group,"fear",fear),
-                       (group,"affect",mood),(group,"demonstration",peer_demo),(group,"heat",hot),(group,"smoke",smoke),(group,"fire",fire))
+                       (group,"affect",mood),(group,"demonstration",peer_demo),(group,"heat",hot),(group,"smoke",smoke),(group,"fire",fire)) + (((group,"material",here,first,second),(group,"wrap",wrapped,cold,hot),(group,"material_heat",hot_source)) if action>=PICK_MATERIAL else ((group,"wrapped",bool(wrapped),cold),))
 
     def action_weights(self,state):
         weights=super().action_weights(state)
@@ -234,13 +248,25 @@ class WorldLearner(Learner):
             weights[SIGNAL]+=self.drives.attachment
         if state[22]:
             weights[DROP]+=(.3+state[20]) * self.drives.curiosity
+        here,first,second,wrapped,ground,hot_source,carcass,pickable=state[31:]
+        allowed=(bool(pickable and not second),bool(first),bool(first and (second or ground)),
+                 bool(first and (second or ground)),bool(first and not wrapped),bool(wrapped),
+                 bool(first and hot_source),bool(first))
+        curiosity=self.drives.curiosity*(1-.65*max(h,t))
+        for action,valid in zip(range(PICK_MATERIAL,len(POP_ACTIONS)),allowed):
+            weights[action]=(.18+1.15*curiosity) if valid else 0.
         for action in range(4):
             if state[19]&(1<<action):
                 weights[action]*=.10
         return weights
 
+    def action_values(self,state):
+        weights=self.action_weights(state)
+        return [(-1e9 if action>=PICK_MATERIAL and weights[action]<=0. else self.value(state,action) if self.weights else 0.)
+                for action in range(len(POP_ACTIONS))]
+
     def snapshot(self):
-        return super().snapshot() | {"schema":"genesis-world-feature-q-v2"}
+        return super().snapshot() | {"schema":"genesis-world-feature-q-v3-materials"}
 
 
 @dataclass(frozen=True)
@@ -272,6 +298,12 @@ class HumanFrame:
     fire_heat: float
     smoke: float
     fires_seen: int
+    material_hands: tuple
+    wrapped_material: str
+    wrapped_area: float
+    insulation: float
+    shivering: bool
+    materials_seen: int
 
 
 class Population:
@@ -283,6 +315,9 @@ class Population:
         self.region=self.wildlife.region
         self.nav=HabitatNavigation(self.region,self.wildlife.food_sites)
         self.weather=LocalWeather(model)
+        self.materials=MaterialWorld(model,self.nav,self.weather)
+        self.wildlife.enable_population_species()
+        self.wildlife.carcass_sink=self.materials.add_carcass
         self.rng=Random(model.seed^0x905E51)
         self.people=[]
         entrance=tuple(map(float,self.region.xy(0.,0.)))
@@ -368,8 +403,11 @@ class Population:
         x,y=self.nav.xy(p.body.position)
         sheltered=self.nav.sheltered(p.body.position)
         p.ambient,p.felt,p.fire_heat,p.smoke,nearest=self.weather.microclimate(x,y,sheltered,second)
+        p.insulation=self.materials.insulation(p)
+        p.felt+=10.*p.insulation
         p.cold=clip((10.-p.felt)/22.)
         p.hot=clip((p.felt-29.)/18.)
+        p.shivering=p.cold>.18 and p.body.health>.10 and p.body.hunger<.92
         return nearest
 
     def _sense_fire(self,p,sun):
@@ -381,7 +419,7 @@ class Population:
             visible=[]
             plumes=[]
             heading=DIRECTIONS[b.heading]
-            for x,y,intensity in self.weather.fire_frame:
+            for x,y,intensity in (*self.weather.fire_frame,*self.weather.material_fires):
                 target=self.nav.cell(x,y)
                 if self.nav.can_see(b.position,b.heading,p.light_band,target,48. if sun<0 else 32.):
                     visible.append((distance(b.position,target),target))
@@ -465,13 +503,14 @@ class Population:
         p.fear=max(p.fear*.985,danger)
         sheltered=self.nav.sheltered(b.position)
         fire_visible=self._sense_fire(p,sun)
+        material=self.materials.observe(p,visible)
         p.state=(need_band(b.hunger),need_band(b.thirst),need_band(b.fatigue),
                  int(food_here),int(water_here),food[0],water[0],*contact,
                  need_band(b.intimacy_need),need_band(b.offspring_need),need_band(b.attachment_need),
                  offer,food[1],water[1],food[2],water[2],need_band(1-b.health),walls,
                  int(sheltered),p.light_band,int(min(4,p.carried.sum()/CARRY_KG*4+.99)),need_band(p.cold),
                  need_band(p.fear),int((p.mood+1)*2),int(b.position in self.cache),
-                 int(bool(p.witnessed)),need_band(p.hot),need_band(p.smoke),fire_visible)
+                 int(bool(p.witnessed)),need_band(p.hot),need_band(p.smoke),fire_visible,*material)
         return p.state
 
     def _path(self,p,target):
@@ -523,7 +562,7 @@ class Population:
         if p.demonstration is not None:
             action,seen_cell,tick=p.demonstration
             if self.ticks-tick<=120:
-                if b.position==seen_cell and self.rng.random()<.30*p.bot.drives.curiosity:
+                if b.position==seen_cell and (action<PICK_MATERIAL or p.bot.action_weights(state)[action]>0.) and self.rng.random()<.30*p.bot.drives.curiosity:
                     p.counters["imitation_attempts"]+=1
                     p.last_mode="imitate_observed_action"
                     return action,1
@@ -541,7 +580,10 @@ class Population:
             evidence=min(1.,relief/(.12*max(1,attempts)))
             for target in destinations:
                 d=distance(b.position,target)
-                score=max(0.,need-.13)*(.69+.31*evidence)/(1+d/63.)
+                scale=63. if kind!="shelter" else 63.+180.*p.thermal_load
+                score=max(0.,need-.13)*(.69+.31*evidence)/(1+d/scale)
+                if kind=="shelter" and p.thermal_load>.30:
+                    score+=.60*p.thermal_load*p.bot.drives.survival/(1+d/scale)
                 if not attempts:
                     score*=.84+.16*p.bot.drives.curiosity
                 if kind=="shelter" and target==b.position:
@@ -571,6 +613,17 @@ class Population:
                 options.append((score,"observed_fire",target,SharedHabitat.bearing(b.position,target),ORIENT))
         if p.plume_direction!=4 and p.fire_target is None:
             options.append((.19*p.bot.drives.curiosity,"distant_smoke",None,p.plume_direction,ORIENT))
+        if p.material_destination is not None and len(p.hands)<2:
+            target=p.material_destination
+            d=distance(b.position,target)
+            score=(.17+.20*p.bot.drives.curiosity)/(1+d/18.)*(1-.8*max(b.hunger,b.thirst,b.fatigue))
+            options.append((score,"material",target,SharedHabitat.bearing(b.position,target),PICK_MATERIAL))
+        if state[38] and not state[33]:
+            item=p.material_candidate
+            seen=0 if item is None else p.material_attempts[item.identity]
+            if seen<2:
+                score=.41*p.bot.drives.curiosity*(1-.7*max(b.hunger,b.thirst,b.fatigue))/(1+seen)
+                options.append((score,"material_contact",b.position,PICK_MATERIAL,PICK_MATERIAL))
         options.sort(key=lambda v:v[0],reverse=True)
         for score,kind,target,direct,act in options:
             if score<.035:
@@ -715,6 +768,7 @@ class Population:
         p.body.offer=0
         p.death=cause
         p.sleep_ticks=0
+        self.materials.release(p)
         self.event("death",p.name,cause)
 
     def _complete(self):
@@ -722,6 +776,7 @@ class Population:
         if self.plan is None:
             return
         self.weather.advance(self.end,elapsed)
+        self.materials.advance(self.end,elapsed,self.people)
         before_contacts=[self._contact(p) for p in self.people]
         prior_offers=[b.offer for b in self.bodies]
         actions=[v[0] for v in self.plan]
@@ -743,7 +798,7 @@ class Population:
             p.age_days+=elapsed/DAY_SECONDS
             b.ticks+=1
             p.counters["action_"+POP_ACTIONS[action]]+=1
-            b.hunger=clip(b.hunger+elapsed/DAY_SECONDS*(1+.35*p.cold)+count*.00020)
+            b.hunger=clip(b.hunger+elapsed/DAY_SECONDS*(1+.35*p.cold+(.45*p.cold if p.shivering else 0.))+count*.00020)
             b.thirst=clip(b.thirst+elapsed/DAY_SECONDS*(1+.12*count+.9*p.hot))
             b.fatigue=clip(b.fatigue+elapsed/(18*3600.)+count*.00024)
             for name,strength,rate in (("intimacy_need",b.drives.sexual_drive,.001),("offspring_need",b.drives.desire_for_children,.0005),("attachment_need",b.drives.attachment,.0008)):
@@ -817,8 +872,13 @@ class Population:
                     novelty=.009/(1+p.counters["drop_success"])
                     p.counters["drop_success"]+=1
                     self.event("drop",p.name,amount)
-            if p.last_mode=="imitate_observed_action" and amount>0:
+            elif action>=PICK_MATERIAL:
+                kind="material"
+                novelty=self.materials.interact(p,POP_ACTIONS[action])
+            if p.last_mode=="imitate_observed_action" and (amount>0 or action>=PICK_MATERIAL and novelty>0):
                 p.counters["imitation_successes"]+=1
+                if action>=PICK_MATERIAL:
+                    p.counters["material_imitation_successes"]+=1
             if action!=6:
                 p.rest_ticks=0
             sheltered=self.nav.sheltered(b.position)
@@ -831,12 +891,18 @@ class Population:
                 if not p.counters["smoke_seconds"]:
                     self.event("first_smoke_exposure",p.name,round(p.smoke,2))
                 p.counters["smoke_seconds"]+=elapsed
+            if p.shivering:
+                p.counters["shivering_seconds"]+=elapsed
+            if p.sleep_ticks and p.cold>.16 and p.thermal_load>.20:
+                p.sleep_ticks=0
+                p.rest_ticks=0
+                p.counters["cold_wakeups"]+=1
             if p.sleep_ticks and (p.fire_heat>12. or p.smoke>.4):
                 p.sleep_ticks=0
                 p.rest_ticks=0
                 p.counters["fire_wakeups"]+=1
             p.heat_load=clip(p.heat_load+elapsed/3600.*(p.hot*(.65+.08*count)-.22*(1-p.hot))*.35)
-            heat_balance=p.cold*(.95 if p.sleep_ticks else .45)-(.15 if count else 0.)-(.18 if sheltered else 0.)
+            heat_balance=p.cold*(.95 if p.sleep_ticks else .45)-(.15 if count else 0.)-(.18 if sheltered else 0.)-(.12*p.cold if p.shivering else 0.)
             p.thermal_load=clip(p.thermal_load+elapsed/3600.*heat_balance*.35)
             if before_contacts[p.number][0]!=4 and before_contacts[p.number][1]==0:
                 b.attachment_need=max(0.,b.attachment_need-elapsed/10800.*b.drives.attachment)
@@ -846,12 +912,15 @@ class Population:
                     "cold":elapsed/DAY_SECONDS*(.12*p.cold*p.cold+.40*p.thermal_load*p.thermal_load),
                     "heat":elapsed/DAY_SECONDS*(.18*p.hot*p.hot+.35*p.heat_load*p.heat_load),
                     "fire":elapsed/3600.*max(0.,(p.fire_heat-17)/35.)*.45,
-                    "smoke":elapsed/3600.*p.smoke*p.smoke*.10}
+                    "smoke":elapsed/3600.*p.smoke*p.smoke*.10,
+                    "contact_burn":elapsed/30.*.014*sum(bool(item.burning) for item in self.materials.hands(p))}
             b.cumulative_damage.update(damage)
             recovery=elapsed/DAY_SECONDS*(.05 if p.sleep_ticks else .02)*(1-max(p.thermal_load,p.heat_load)) if max(b.hunger,b.thirst,b.fatigue)<.65 else 0.
             b.health=clip(b.health-sum(damage.values())+recovery)
             relief=max(0.,before[0]-b.hunger,before[1]-b.thirst,before[2]-b.fatigue)
             p.mood=float(np.clip(p.mood*.998+relief*.7-max(0.,old_health-b.health)*3-(.004 if action in (4,5) and amount==0 else 0.),-1.,1.))
+            if kind=="shelter":
+                relief+=max(0.,old_load-p.thermal_load,old_hot-p.heat_load)
             if action in (4,5,6):
                 p.skill_trials[kind,action]+=1
                 p.skill_relief[kind,action]=p.skill_relief.get((kind,action),0.)+relief
@@ -876,10 +945,13 @@ class Population:
             peer=self.people[1-p.number]
             other_outcome=outcomes[1-p.number]
             other_action=actions[1-p.number]
-            if b.alive and not p.sleep_ticks and before_contacts[p.number][0]!=4 and other_outcome and other_outcome[2]>0 and other_action in (4,5,GATHER):
+            observed_material=bool(other_outcome and other_action is not None and other_action>=PICK_MATERIAL and other_outcome[1]>.0)
+            if b.alive and not p.sleep_ticks and before_contacts[p.number][0]!=4 and other_outcome and (other_outcome[2]>0 and other_action in (4,5,GATHER) or observed_material):
                 p.witnessed[POP_ACTIONS[other_action]]+=1
                 p.demonstration=(other_action,peer.body.position,self.ticks)
                 p.counters["observed_successes"]+=1
+                if observed_material:
+                    p.counters["observed_material_successes"]+=1
                 self.event("witnessed",p.name,POP_ACTIONS[other_action])
             observed_before=len(p.known_fires)
             after=self._sense(p,sun,animals) if b.alive and not p.sleep_ticks else state
@@ -932,6 +1004,7 @@ class Population:
         self.end=0.
         self.plan=None
         self.weather.new_day()
+        self.materials.new_day(self.people)
         self._begin()
         self.history.append(self.summary())
 
@@ -954,7 +1027,11 @@ class Population:
                     moving=f<1.
             result.append(HumanFrame(p.name,x,y,-90.*heading,p.last_action,moving,b.alive,b.health,b.hunger,b.thirst,b.fatigue,
                                      p.sleep_ticks>0,p.mood,p.fear,p.thermal_load,self.nav.sheltered(b.position),float(p.carried.sum()),
-                                     p.bot.decisions,p.last_mode,len(p.known_cells),p.age_days,p.heat_load,p.ambient,p.felt,p.fire_heat,p.smoke,len(p.known_fires)))
+                                     p.bot.decisions,p.last_mode,len(p.known_cells),p.age_days,p.heat_load,p.ambient,p.felt,p.fire_heat,p.smoke,len(p.known_fires),
+                                     tuple((v.kind,v.burning) for v in self.materials.hands(p)),
+                                     self.materials.worn(p).kind if self.materials.worn(p) else "",
+                                     self.materials.worn(p).area if self.materials.worn(p) else 0.,
+                                     p.insulation,p.shivering,len(p.material_seen)))
         return tuple(result)
 
     def summary(self):
@@ -970,7 +1047,7 @@ class Population:
         result=self.summary() | {"version":VERSION,"seed":self.model.seed,"world_fingerprint":self.model.world["meta"]["fingerprint"],
                                 "step_seconds":STEP,"grid_m":CELL,"ledger":dict(self.ledger),"history":self.history,
                                 "mutual_bond_offers":self.bond_agreements,"mutual_offspring_offers":self.offspring_agreements,
-                                "events":list(self.events),"start_date":self.model.calendar_time(0).isoformat(),"weather":self.weather.report()}
+                                "events":list(self.events),"start_date":self.model.calendar_time(0).isoformat(),"weather":self.weather.report(),"materials":self.materials.report()}
         result["food_caches"]=[{"x_m":self.nav.xy(cell)[0],"y_m":self.nav.xy(cell)[1],
                                 "kg_by_food":{str(f):float(stock[f]) for f in range(1,5)}} for cell,stock in sorted(self.cache.items())]
         result["food_balance_error_kg"]=float(self.ledger["plant_kg_removed"]-self.ledger["food_kg_eaten"]-
@@ -979,7 +1056,11 @@ class Population:
         result["individuals"]=[{"name":p.name,"seed":p.bot.seed,"drives":vars(p.bot.drives),"age_days":p.age_days,
                                 "death":p.death,"learned_features":len(p.bot.weights),"known_cells":len(p.known_cells),
                                 "remembered_food_cells":len(p.body.memory.food),"remembered_water_cells":len(p.body.memory.water),
-                                "mood_signal":p.mood,"fear_signal":p.fear,"cold_stress":p.thermal_load,"heat_stress":p.heat_load,"ambient_c":p.ambient,"felt_c":p.felt,"known_fire_cells":len(p.known_fires),"counters":dict(p.counters),
+                                "mood_signal":p.mood,"fear_signal":p.fear,"cold_stress":p.thermal_load,"heat_stress":p.heat_load,"ambient_c":p.ambient,"felt_c":p.felt,"known_fire_cells":len(p.known_fires),"known_materials":len(p.material_seen),"insulation":p.insulation,
+                                "held_materials":[self.materials.items[i].kind for i in p.hands if i in self.materials.items],
+                                "wrapped_material":self.materials.worn(p).kind if self.materials.worn(p) else None,
+                                "material_trials":[{"action":k[0],"observed_materials":list(k[1]),"result":k[2],"count":n} for k,n in sorted(p.material_trials.items())],
+                                "counters":dict(p.counters),
                                 "observed_peer_successes":dict(p.witnessed),"damage":dict(p.body.cumulative_damage),
                                 "carried_food_kg":float(p.carried.sum()),"skills":[{"cue":k[0],"action":POP_ACTIONS[k[1]],"trials":n,
                                                                               "relief":p.skill_relief[k]} for k,n in sorted(p.skill_trials.items())]}
@@ -996,7 +1077,7 @@ class Population:
         path.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         for p in self.people:
             snapshot=p.bot.snapshot() | {"spatial_memory":p.body.memory.snapshot(),"known_cells":[list(c) for c in sorted(p.known_cells)],
-                                         "known_shelter":[list(c) for c in sorted(p.known_shelter)],"known_fire_cells":[list(c) for c in sorted(p.known_fires)],"observed_peer_successes":dict(p.witnessed)}
+                                         "known_shelter":[list(c) for c in sorted(p.known_shelter)],"observed_materials":[[i,list(c)] for i,c in sorted(p.material_seen.items())],"known_fire_cells":[list(c) for c in sorted(p.known_fires)],"observed_peer_successes":dict(p.witnessed)}
             (directory/(p.name.lower()+"-world-model.json")).write_text(json.dumps(snapshot,allow_nan=False),encoding="utf-8")
         return path
 

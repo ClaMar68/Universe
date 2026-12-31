@@ -56,6 +56,7 @@ class LocalWeather:
         self.events=deque(maxlen=400)
         self.stats=Counter()
         self.fire_frame=()
+        self.material_fires=()
         self.char_frame=()
         self.last_strike=None
         self.day=-1
@@ -152,6 +153,13 @@ class LocalWeather:
                 downwind=(wx*(x-fx)+wy*(y-fy))/speed
                 if downwind>=-3:
                     smoke+=intensity*max(0.,1-d/45.)*max(0.,1-abs(-wy*(x-fx)+wx*(y-fy))/speed/14.)
+                if nearest is None or d<nearest[0]:
+                    nearest=(d,fx,fy)
+        for fx,fy,intensity in self.material_fires:
+            d=hypot(x-fx,y-fy)
+            if d<=12.:
+                heat+=intensity*min(36.,100./max(1.0,d)**1.5)
+                smoke+=intensity*max(0.,1-d/12.)*(.65 if shelter else .30)
                 if nearest is None or d<nearest[0]:
                     nearest=(d,fx,fy)
         return min(70.,heat),min(1.,smoke),nearest

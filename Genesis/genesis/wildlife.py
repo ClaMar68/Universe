@@ -14,6 +14,8 @@ DIETS = {0:(0,1,2,8), 2:(0,2,3,4), 3:(0,1,2,3), 4:(0,1,2,4), 5:(6,9), 6:()}
 RIPARIAN = {0:1.6,2:3.0,3:2.6,4:2.0,5:1.0,6:1.5}
 GESTATION = {0:12, 2:30, 3:21, 4:180, 5:25, 6:63}
 ACTIONS = ("rest", "explore", "forage", "drink", "flee", "hunt")
+HERBIVORES = ("deer","wild_sheep","wild_goat","wild_horse","wild_cattle","deer")
+HERBIVORE_MASS = {"deer":18.,"wild_sheep":13.,"wild_goat":10.,"wild_horse":75.,"wild_cattle":95.}
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,7 @@ class WildlifeFrame:
     fatigue: float
     moving: bool
     age_days: float
+    species: str = ""
 
 
 class LocalWildlife:
@@ -110,6 +113,8 @@ class LocalWildlife:
                             food_density+=np.exp(-((points[:,0]-site.x)**2+(points[:,1]-site.y)**2)/(2*15.**2))
                     weights=.08+1.1*np.exp(-np.maximum(0.,bank-half)/40.)+6.5*food_density
                 self.habitat_weights[g]=weights/weights.sum()
+        self.carcass_sink=None
+        self.population_species=False
         self.agents=[]
         self.human_positions=()
         self.fire_positions=()
@@ -144,8 +149,57 @@ class LocalWildlife:
             return ()
         return tuple(float(stock[j,p.food]) for j,p in enumerate(self.food_sites))
 
-    def _add(self,g,pos,age):
-        self.agents.append({"id":self.next_id,"g":g,"pos":np.array(pos,float),"age":age,"range_center":np.array(pos,float),
+    def enable_population_species(self):
+        if self.population_species:
+            return
+        self.population_species=True
+        for v in self.agents:
+            if v["g"]==2:
+                v["species"]="rabbit"
+        local=[v for v in self.agents if v["g"]==4]
+        rng=np.random.default_rng(self.model.seed^0x411B6A9)
+        stock=self.model.animals[4,:,self.home[4]]
+        for k,species in enumerate(HERBIVORES):
+            if k<len(local):
+                local[k]["species"]=species
+                continue
+            available=stock*(stock>=1.)
+            if available.sum()<1 or not len(self.land_points):
+                break
+            stage=int(rng.choice(3,p=available/available.sum()))
+            stock[stage]-=1
+            spec=self.specs[4]
+            durations=(spec.juvenile_days,spec.adult_days,spec.old_days)
+            age=sum(durations[:stage])+float(rng.uniform(0.,durations[stage]))
+            point=self.land_points[rng.choice(len(self.land_points),p=self.habitat_weights[4])]
+            self._add(4,point,age,species)
+        self.initial=self.counts()
+        self.plan=None
+        self.time=self.end=0.
+        self._plan()
+
+    def mass(self,v):
+        spec=self.specs[v["g"]]
+        base=HERBIVORE_MASS.get(v.get("species"),spec.mass)
+        age=v["age"]
+        if not self.population_species:
+            return spec.mass
+        if age<spec.juvenile_days:
+            return base*(.28+.72*age/spec.juvenile_days)
+        return base
+
+    def demand(self,v,kind):
+        spec=self.specs[v["g"]]
+        base=getattr(spec,kind)
+        if self.population_species and v["g"]==4:
+            return base*(self.mass(v)/spec.mass)**.75
+        return base
+
+    def _add(self,g,pos,age,species=None):
+        if self.population_species and species is None:
+            species=str(self.rng.choice(HERBIVORES)) if g==4 else "rabbit" if g==2 else ""
+
+        self.agents.append({"id":self.next_id,"g":g,"pos":np.array(pos,float),"age":age,"species":species or "","range_center":np.array(pos,float),
             "sex":int(self.rng.integers(2)),"hunger":float(self.rng.uniform(.25,.68)),
             "thirst":float(self.rng.uniform(.1,.55)) if g!=5 else 0.,
             "fatigue":float(self.rng.uniform(.05,.4)),"health":1.,"food":None,"water":None,
@@ -336,7 +390,7 @@ class LocalWildlife:
         i=self.home[g]
         if food<0:
             return
-        need=self.specs[g].intake
+        need=self.demand(v,"intake")
         taken=min(need*v["hunger"],self.food_budget[group][patch,food],self.model.food[food,i])
         if taken<=0:
             v["food"]=None
@@ -358,11 +412,14 @@ class LocalWildlife:
         v["food"]=v["pos"].copy()
         self.events["fed"]+=1
 
-    def _die(self,v,cause,carcass=True):
+    def _die(self,v,cause,carcass=True,remaining=None):
         g=v["g"]
         self.model.deaths[cause][g]+=1
-        if carcass:
-            self.model.food[9 if g==5 else 8,self.home[g]]+=self.specs[g].mass*.7
+        if carcass or remaining is not None:
+            mass=self.mass(v)*.7 if remaining is None else remaining
+            kept=bool(self.carcass_sink and g in (2,3,4,6) and self.carcass_sink(v,mass,cause))
+            if not kept:
+                self.model.food[9 if g==5 else 8,self.home[g]]+=mass
         self.events["death"]+=1
 
     def _complete(self):
@@ -387,7 +444,7 @@ class LocalWildlife:
                 self._consume(v,int(food[j]),int(patch[j]))
             if action=="drink" and self.region.river_distance(*v["pos"])<half+5.5:
                 i=self.home[5]
-                need=self.specs[g].water
+                need=self.demand(v,"water")
                 taken=min(need*v["thirst"],self.water_budget,self.model.surface_water[i])
                 if taken>0:
                     self.model.surface_water[i]-=taken
@@ -410,10 +467,9 @@ class LocalWildlife:
                 i=min(choices,key=lambda index:distances[index])
                 prey=a[i]
                 killed.add(i)
-                bite=min(v["hunger"]*self.specs[v["g"]].intake,self.specs[prey["g"]].mass*.7)
-                v["hunger"]=max(0.,v["hunger"]-bite/self.specs[v["g"]].intake)
-                self.model.food[8,self.home[prey["g"]]]+=max(0.,self.specs[prey["g"]].mass*.7-bite)
-                self._die(prey,"predation",False)
+                bite=min(v["hunger"]*self.demand(v,"intake"),self.mass(prey)*.7)
+                v["hunger"]=max(0.,v["hunger"]-bite/self.demand(v,"intake"))
+                self._die(prey,"predation",False,remaining=max(0.,self.mass(prey)*.7-bite))
         survivors=[]
         for j,v in enumerate(a):
             if j in killed:
@@ -451,12 +507,12 @@ class LocalWildlife:
             if v["pregnant"]>0:
                 v["pregnant"]-=1
                 if v["pregnant"]<=0 and counts[g]<LIMITS[g] and v["health"]>.6:
-                    self._add(g,v["pos"],0.)
+                    self._add(g,v["pos"],0.,v.get("species") or None)
                     counts[g]+=1
                     self.model.births[g]+=1
                     self.events["birth"]+=1
             elif v["sex"]==0 and v["age"]>=spec.juvenile_days and v["health"]>.8 and v["hunger"]<.55 and v["thirst"]<.65:
-                mate=any(b["g"]==g and b["sex"]==1 and b["age"]>=spec.juvenile_days and b["health"]>.7 and np.linalg.norm(b["pos"]-v["pos"])<SENSE[g] for b in self.agents)
+                mate=any(b["g"]==g and b.get("species")==v.get("species") and b["sex"]==1 and b["age"]>=spec.juvenile_days and b["health"]>.7 and np.linalg.norm(b["pos"]-v["pos"])<SENSE[g] for b in self.agents)
                 if mate and counts[g]<LIMITS[g] and self.model.temperature[self.home[g]]>0 and self.rng.random()<min(.5,spec.offspring_per_adult_year/365*2):
                     v["pregnant"]=float(GESTATION[g])
 
@@ -494,12 +550,12 @@ class LocalWildlife:
 
     def frame(self,seconds):
         if self.plan is None:
-            return tuple(WildlifeFrame(v["id"],v["g"],*map(float,v["pos"]),v["heading"],v["action"],v["hunger"],v["thirst"],v["health"],v["fatigue"],False,v["age"]) for v in self.agents)
+            return tuple(WildlifeFrame(v["id"],v["g"],*map(float,v["pos"]),v["heading"],v["action"],v["hunger"],v["thirst"],v["health"],v["fatigue"],False,v["age"],v.get("species","")) for v in self.agents)
         p,end,heading,actions,food,patch,duration=self.plan
         f=np.clip((seconds-self.time)/duration,0.,1.)
         xy=p+(end-p)*f[:,None]
         moving=(np.linalg.norm(end-p,axis=1)>.05)&(f<1.)
-        return tuple(WildlifeFrame(v["id"],v["g"],*map(float,xy[j]),float(heading[j]),actions[j],v["hunger"],v["thirst"],v["health"],v["fatigue"],bool(moving[j]),v["age"]) for j,v in enumerate(self.agents))
+        return tuple(WildlifeFrame(v["id"],v["g"],*map(float,xy[j]),float(heading[j]),actions[j],v["hunger"],v["thirst"],v["health"],v["fatigue"],bool(moving[j]),v["age"],v.get("species","")) for j,v in enumerate(self.agents))
 
     def report(self):
         return {"initial":self.initial.tolist(),"living":self.counts().tolist(),"events":dict(self.events),"completed_local_seconds":self.time,
