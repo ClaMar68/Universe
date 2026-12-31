@@ -47,6 +47,18 @@ class NatureTests(unittest.TestCase):
         self.assertTrue(np.array_equal(a.animals,b.animals))
         self.assertTrue(np.array_equal(a.food,b.food))
 
+    def test_selective_frames_and_skipping_unused_frames(self):
+        a,b=Ecosystem(self.world,51),Ecosystem(self.world,51)
+        for t in (0.,30.,900.,1800.,2500.):
+            full=a.wildlife.advance(t)
+            self.assertIsNone(b.wildlife.advance(t,return_frame=False))
+            self.assertEqual(full,b.wildlife.frame(t))
+            for guild in (0,2,3,4,5,6):
+                self.assertEqual(tuple(v for v in full if v.guild==guild),b.wildlife.frame(t,guild=guild))
+        self.assertEqual(a.wildlife.report(),b.wildlife.report())
+        self.assertEqual(a.wildlife.rng.bit_generator.state,b.wildlife.rng.bit_generator.state)
+        self.assertTrue(np.array_equal(a.food,b.food))
+
     def test_local_extinction_not_repopulated_when_continental_stock_zero(self):
         e=Ecosystem(self.world,14)
         w=e.wildlife

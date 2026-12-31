@@ -205,7 +205,7 @@ class MaterialWorld:
     def observe(self,p,visible):
         cell=p.body.position
         local=self.ground_items(cell)
-        cells=visible.intersection(self.cells.keys())
+        cells={c for c in visible if c in self.cells}
         for c in sorted(cells):
             for i in sorted(self.cells[c]):
                 if i not in p.material_seen:

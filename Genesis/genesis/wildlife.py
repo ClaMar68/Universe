@@ -270,7 +270,19 @@ class LocalWildlife:
         now=self.model.calendar_time(self.model.day+self.time/DAY_SECONDS)
         _,sun,_az,_hours=sun_state(now,float(self.model.latitude[self.model.start]))
         active=(sun>-8)|(np.isin(g,(2,6)))|(g==5)
-        d=np.linalg.norm(p[:,None]-p[None,:],axis=2)
+        predators=np.flatnonzero(g==6)
+        prey_groups={6:np.flatnonzero(np.isin(g,(0,2,3))),3:np.flatnonzero(g==0)}
+        humans=np.asarray(self.human_positions,dtype=float).reshape(-1,2)
+        fires=np.asarray(self.fire_positions,dtype=float).reshape(-1,2)
+        food_options={}
+        def closest(indices,position,sense,exclude_zero=False):
+            if not len(indices):
+                return None
+            distances=np.linalg.norm(position-p[indices],axis=1)
+            valid=(distances<sense)&((distances>0) if exclude_zero else True)
+            if not valid.any():
+                return None
+            return int(indices[np.argmin(np.where(valid,distances,np.inf))])
         goals=p.copy()
         actions=[]
         chosen_food=np.full(n,-1,int)
@@ -278,12 +290,9 @@ class LocalWildlife:
         for j,v in enumerate(a):
             k=g[j]
             sense=SENSE[k]*(.5 if sun<-8 and k not in (2,5,6) else 1.)
-            danger=np.where((g==6)&(d[j]<sense)&(k in (2,3,4,0)),d[j],np.inf)
-            hunt=(np.isin(g,(0,2,3)) if k==6 else (g==0) if k==3 else np.zeros(n,bool))
-            prey=np.where(hunt&(d[j]<sense)&(d[j]>0),d[j],np.inf)
-            humans=np.asarray(self.human_positions,dtype=float).reshape(-1,2)
+            danger=closest(predators,p[j],sense) if k in (2,3,4,0) else None
+            prey=closest(prey_groups[k],p[j],sense,True) if k in prey_groups and v["hunger"]>.34 else None
             human_dist=np.linalg.norm(humans-p[j],axis=1) if len(humans) and k in (2,3,4) else np.empty(0)
-            fires=np.asarray(self.fire_positions,dtype=float).reshape(-1,2)
             fire_dist=np.linalg.norm(fires-p[j],axis=1) if len(fires) and k!=5 else np.empty(0)
             if len(fire_dist) and fire_dist.min()<18.:
                 threat=fires[fire_dist.argmin()]
@@ -299,11 +308,11 @@ class LocalWildlife:
                 v["fear"]=1.
                 v["danger"]=threat.copy()
                 action="flee"
-            elif np.isfinite(danger).any():
-                target=p[j]-p[np.argmin(danger)]
+            elif danger is not None:
+                target=p[j]-p[danger]
                 goals[j]=p[j]+target/max(1.,np.linalg.norm(target))*60
                 v["fear"]=1.
-                v["danger"]=p[np.argmin(danger)].copy()
+                v["danger"]=p[danger].copy()
                 action="flee"
             elif v["fear"]>.25 and v["danger"] is not None and np.linalg.norm(p[j]-v["danger"])<sense*.7:
                 target=p[j]-v["danger"]
@@ -321,16 +330,19 @@ class LocalWildlife:
                         action="explore"
                 else:
                     action="explore"
-            elif v["hunger"]>.34 and np.isfinite(prey).any():
-                goals[j]=p[np.argmin(prey)]
+            elif prey is not None:
+                goals[j]=p[prey]
                 action="hunt"
             elif v["hunger"]>.28 and DIETS[k]:
-                group=5 if k==5 else 0
-                stock=self.food_budget[group]
-                options=np.array(DIETS[k],int)
-                points=self.patches[group]
-                if len(points):
+                if k not in food_options:
+                    group=5 if k==5 else 0
+                    stock=self.food_budget[group]
+                    options=np.array(DIETS[k],int)
+                    points=self.patches[group]
                     available=stock[:,options].sum(axis=1)>1e-12
+                    food_options[k]=stock,options,points,available
+                stock,options,points,available=food_options[k]
+                if len(points):
                     distances=np.linalg.norm(points-p[j],axis=1)
                     sensed=available&(distances<sense)
                     ix=int(np.argmin(np.where(sensed,distances,np.inf))) if sensed.any() else -1
@@ -500,7 +512,7 @@ class LocalWildlife:
                 survivors.append(v)
         self.agents=survivors
 
-    def advance(self,seconds):
+    def advance(self,seconds,*,return_frame=True):
         seconds=float(np.clip(seconds,0,DAY_SECONDS))
         while self.end<=seconds and self.time<DAY_SECONDS:
             self._complete()
@@ -509,7 +521,7 @@ class LocalWildlife:
                 self.plan=None
                 break
             self._plan()
-        return self.frame(seconds)
+        return self.frame(seconds) if return_frame else None
 
     def finish_day(self):
         self.advance(DAY_SECONDS)
@@ -561,14 +573,14 @@ class LocalWildlife:
                 self._add(g,points[self.rng.integers(len(points))],age_days)
                 self.events["immigration"]+=1
 
-    def frame(self,seconds):
+    def frame(self,seconds,*,guild=None):
         if self.plan is None:
-            return tuple(WildlifeFrame(v["id"],v["g"],*map(float,v["pos"]),v["heading"],v["action"],v["hunger"],v["thirst"],v["health"],v["fatigue"],False,v["age"],v.get("species","")) for v in self.agents)
+            return tuple(WildlifeFrame(v["id"],v["g"],*map(float,v["pos"]),v["heading"],v["action"],v["hunger"],v["thirst"],v["health"],v["fatigue"],False,v["age"],v.get("species","")) for v in self.agents if guild is None or v["g"]==guild)
         p,end,heading,actions,food,patch,duration=self.plan
         f=np.clip((seconds-self.time)/duration,0.,1.)
         xy=p+(end-p)*f[:,None]
         moving=(np.linalg.norm(end-p,axis=1)>.05)&(f<1.)
-        return tuple(WildlifeFrame(v["id"],v["g"],*map(float,xy[j]),float(heading[j]),actions[j],v["hunger"],v["thirst"],v["health"],v["fatigue"],bool(moving[j]),v["age"],v.get("species","")) for j,v in enumerate(self.agents))
+        return tuple(WildlifeFrame(v["id"],v["g"],*map(float,xy[j]),float(heading[j]),actions[j],v["hunger"],v["thirst"],v["health"],v["fatigue"],bool(moving[j]),v["age"],v.get("species","")) for j,v in enumerate(self.agents) if guild is None or v["g"]==guild)
 
     def report(self):
         return {"initial":self.initial.tolist(),"living":self.counts().tolist(),"events":dict(self.events),"completed_local_seconds":self.time,

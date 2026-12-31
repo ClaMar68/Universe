@@ -1,7 +1,8 @@
 from collections import Counter, deque
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from heapq import heappop, heappush
+from heapq import heappop, heappush, nsmallest
+from itertools import repeat
 from math import hypot, exp
 from pathlib import Path
 from random import Random
@@ -17,7 +18,7 @@ from .ecosystem import Ecosystem, FOOD_DECAY, new_run_directory
 from .local_weather import LocalWeather, SUMMER_START
 from .materials import MaterialWorld, CODE
 
-VERSION = "1.5"
+VERSION = "1.6"
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")
@@ -139,6 +140,7 @@ class HabitatNavigation:
         cells=offsets[clear&valid]+np.asarray(cell)
         return frozenset((int(a),int(b)) for a,b in cells if self.passable((int(a),int(b))))
 
+    @lru_cache(maxsize=65536)
     def can_see(self,cell,heading,light_band,target,max_range=None):
         if distance(cell,target)>((2.1,7.,26.)[light_band] if max_range is None else max_range):
             return False
@@ -317,6 +319,9 @@ class WorldLearner(Learner):
             if state[19]&(1<<action):
                 weights[action]*=.10
         return weights
+
+    def value(self,state,action):
+        return sum(map(self.weights.get,self.features(state,action),repeat(0.)))
 
     def action_values(self,state):
         weights=self.action_weights(state)
@@ -688,7 +693,9 @@ class Population:
         sheltered=self.nav.sheltered(b.position)
         fire_visible=self._sense_fire(p,sun)
         material=self.materials.observe(p,visible)
-        for c in visible.intersection(self.materials.cells):
+        for c in visible:
+            if c not in self.materials.cells:
+                continue
             for identity in self.materials.cells[c]:
                 item=self.materials.get(identity)
                 if item:
@@ -767,7 +774,7 @@ class Population:
             if kind=="food" and state[3] or kind=="water" and state[4] or kind=="shelter" and state[20]:
                 destinations=[b.position]
             else:
-                destinations=sorted(sites,key=lambda c:(distance(b.position,c),c))[:3]
+                destinations=nsmallest(3,sites,key=lambda c:(distance(b.position,c),c))
             attempts=p.skill_trials[kind,act]
             relief=p.skill_relief.get((kind,act),0.)
             evidence=min(1.,relief/(.12*max(1,attempts)))
@@ -914,7 +921,7 @@ class Population:
             self.end=DAY_SECONDS
             return
         _,sun,_,_=sun_state(self.model.calendar_time(self.model.day+self.time/DAY_SECONDS),float(self.model.latitude[self.model.start]))
-        animals=self.wildlife.frame(self.time)
+        animals=self.wildlife.frame(self.time,guild=6)
         planned=[]
         for p in self.people:
             b=p.body
@@ -1297,7 +1304,7 @@ class Population:
         reward=self._resolve_offers(actions,prior_offers,before_contacts,peer_ids,prior_targets)
         self.time=self.end
         _,sun,_,_=sun_state(self.model.calendar_time(self.model.day+self.time/DAY_SECONDS),float(self.model.latitude[self.model.start]))
-        animals=self.wildlife.frame(self.time)
+        animals=self.wildlife.frame(self.time,guild=6)
         for p,plan,outcome in zip(self.people,self.plan,outcomes):
             action,count,origin,dest,state,mandatory=plan
             action=actions[p.number]
@@ -1340,8 +1347,8 @@ class Population:
     def advance(self,seconds):
         target=float(np.clip(seconds,0.,DAY_SECONDS))
         while self.end<=target and self.time<DAY_SECONDS and not self.all_dead:
-            self.wildlife.human_positions=tuple((f.x,f.y) for f in self.frame(self.time) if f.alive)
-            self.wildlife.advance(self.end)
+            self.wildlife.human_positions=tuple(self.nav.xy(p.body.position) for p in self.people if p.body.alive)
+            self.wildlife.advance(self.end,return_frame=False)
             self._complete()
             if self.time>=DAY_SECONDS:
                 self.plan=None
@@ -1351,7 +1358,7 @@ class Population:
             target=self.time
         self.frame_time=target
         self.wildlife.human_positions=tuple((f.x,f.y) for f in self.frame(target) if f.alive)
-        self.wildlife.advance(target)
+        self.wildlife.advance(target,return_frame=False)
         return self.frame(target)
 
     def new_day(self):

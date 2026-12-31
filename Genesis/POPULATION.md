@@ -1,4 +1,4 @@
-# Genesis Population 1.5 – Gemeinschaftsentwicklung und Beobachtung
+# Genesis Population 1.6 – Simulationsleistung
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -10,6 +10,13 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 ```
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
+
+## Neuerungen in Population 1.6
+
+- Materialwahrnehmung prüft die bereits bestimmten sichtbaren Zellen direkt, anstatt pro Person den gesamten Materialbestand zu durchsuchen. Statische Sichtprüfungen und identische atmosphärische Berechnungen werden begrenzt zwischengespeichert; die drei nächstgelegenen bekannten Ziele werden ohne vollständiges Sortieren ausgewählt.
+- Die Tiersteuerung berechnet Räuber- und Beutedistanzen nur für die relevanten Artgruppen. Bei der Auswahl bleiben die ursprünglichen Entfernungen, Sichtgrenzen, Reihenfolgen bei Gleichstand und Zufallsentscheidungen erhalten. Die für die Nahrungssuche benötigten unveränderten Daten werden pro Planungsschritt wiederverwendet.
+- Nicht benötigte vollständige Tier-Grafikframes entfallen in internen Simulationsschritten; die KI erhält weiterhin die benötigten Raubtierdaten. Die vollständigen Grafikframes bleiben beim Anzeigen verfügbar.
+- Keine Vergrößerung der 30-Sekunden-Entscheidungsschritte, keine Kürzung der Tierpopulation und keine Änderung von Hunger, Durst, Winter, Lernen oder Mortalität. Der eingestellte Zeitfaktor ist eine Obergrenze; der gemessene Zeitfaktor bleibt von der tatsächlich ausgeführten Arbeit abhängig. Insbesondere 2.592.000× (30 simulierte Tage je Echtzeitsekunde) ist keine garantierte Rechenleistung.
 
 ## Neuerungen in Population 1.5
 
