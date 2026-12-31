@@ -1,4 +1,4 @@
-# Genesis Population 1.7 – Eigenständige Ursachenforschung
+# Genesis Population 1.8 – Individuelle Beobachtung und Rechenleistung
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -10,6 +10,13 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 ```
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
+
+## Neuerungen in Population 1.8
+
+- Linksklick auf eine dargestellte Person folgt ihr und zeigt zwei dynamisch an die Fenstergröße angepasste individuelle Datenfelder. Auch die Auswahl mit 1, 2, J und den Klammer-Tasten verwendet diese Ansicht. Sie umfasst Körperzustand und Antriebe, Wärme- und Schlafzustand, Ressourcenwahrnehmung, Nahrungs- und Wasseraufnahme, Bewegungen, Erinnerungen, Handlung und Ziel, soziale Kontakte, Materialien, eigene Erfahrungen und offene Untersuchungen. Angezeigt werden die in der Kontinentwelt tatsächlich vorhandenen Modellgrößen, nicht zusätzliche nur im Labor implementierte Mechanismen. Die Mausauswahl verwendet angenäherte Volumen der dargestellten Körper und wählt den vordersten Treffer; sie ist keine pixelgenaue Körper-/Gelände-Kollisionsprüfung. V und manuelle Bewegung wechseln zurück zur Gesamtübersicht. H blendet weiterhin alle Texte aus.
+- Statische Sichtgeometrie und sichtbare Wasser-, Schutz- und mögliche Pflanzenzellen werden wiederverwendet. Dynamische Nahrungsbestände und Materialkontakte werden weiterhin bei jeder Wahrnehmung geprüft. Das individuelle Ortsgedächtnis erhält dieselben Einträge als zusammengefasste Aktualisierung. Keine Verringerung der Wahrnehmungsreichweite, der 30-Sekunden-Entscheidungsschritte, der Tierzahl oder der physikalischen Genauigkeit.
+- Bei laufender Zeitbeschleunigung ab 3.600× wird die Bildrate auf 15 FPS begrenzt; Wettergeometrie wird höchstens fünfmal je Echtzeitsekunde aktualisiert. Der Simulationsablauf bleibt unabhängig. Bei Pause und Rückkehr zu geringerer Beschleunigung bzw. Echtzeit wird die ursprüngliche Bildrate wiederhergestellt. Die angezeigte gemessene Zeitbeschleunigung ist maßgeblich; 2.592.000× wäre eine Anforderung von 30 simulierten Tagen je Sekunde bzw. bis zu 86.400 30-Sekunden-Schritten pro Sekunde.
+- Referenzvergleich mit Seed 20334247 über vier simulierte Stunden: identischer Hash der geprüften Bewohner-, Lern-, Gedächtnis-, Zufalls-, Tier- und Bilanzdaten gegenüber 1.7. Für 12.000 simulierte Sekunden benötigte der reine Simulationslauf in der Testumgebung 8,67 statt 11,93 Sekunden (rund 27 % weniger Zeit, 1,38-facher Durchsatz). Dies ist kein Langzeit- oder Windows-Grafikleistungsnachweis. Der Berichtsmodus bleibt unverändert kompakt; keine zusätzlichen Personenberichte.
 
 ## Neuerungen in Population 1.7
 
@@ -84,10 +91,11 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 
 | Taste | Funktion |
 | --- | --- |
-| 1 / 2 | Adam / Eva beobachten, mit Kameranachführung |
+| Linksklick | Sichtbare Person auswählen und individuelle Daten zeigen |
+| 1 / 2 | Adam / Eva beobachten, mit Kameranachführung und individuellen Daten |
 | J | Nächste lebende Person beobachten |
 | [ / ] | Vorherige / nächste Person beobachten, auch Verstorbene |
-| V | Freier Beobachter |
+| V | Freier Beobachter, kompakte Gemeinschaftsübersicht |
 | WASD, Q/E, Pfeiltasten | Freiflug; beendet gegebenenfalls die Kameranachführung |
 | G / C / R | Startregion / Höhle / Fluss |
 | T / P | Tier / Nahrungspflanze |

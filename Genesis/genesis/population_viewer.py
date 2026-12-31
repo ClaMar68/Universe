@@ -1,7 +1,7 @@
 from math import hypot, sin, cos, radians, pi
 from time import perf_counter
 import numpy as np
-from panda3d.core import WindowProperties, TextNode, ClockObject, LineSegs, TransparencyAttrib, GeomNode
+from panda3d.core import WindowProperties, TextNode, ClockObject, LineSegs, TransparencyAttrib, GeomNode, Point2, Point3, ConfigVariableDouble
 from direct.gui.OnscreenText import OnscreenText
 
 from .ecosystem_viewer import EcosystemViewer, EcosystemWorker, SPEEDS
@@ -12,6 +12,8 @@ from .solar import DAY_SECONDS, sun_state
 from .local_weather import SUMMER_START, FIRE_CELL
 from .material_viewer import MaterialVisual, material_geometry, wrap_geometry
 from .materials import SUBSTANCES
+from .population_hud import resident_snapshot, resident_panels, nearest_resident
+from .hud_layout import fit_panel
 
 
 class PopulationWorker(EcosystemWorker):
@@ -23,6 +25,7 @@ class PopulationWorker(EcosystemWorker):
         self.population=Population(self.model,community=True)
         self.directory=population_directory(output)
         self.human_frame=self.population.frame()
+        self.resident_frame=(self.human_frame,tuple(resident_snapshot(self.population,p) for p in self.population.people))
         self.progress_frame=self.population.progress()
         self.cache_frame=()
         self.material_frame=self.population.materials.frame()
@@ -52,6 +55,7 @@ class PopulationWorker(EcosystemWorker):
 
     def _publish(self,second):
         self.human_frame=self.population.frame(second)
+        self.resident_frame=(self.human_frame,tuple(resident_snapshot(self.population,p) for p in self.population.people))
         self.cache_frame=tuple((self.population.nav.xy(cell),float(stock.sum())) for cell,stock in self.population.cache.items()
                                if stock.sum()>.001)
         self.material_frame=self.population.materials.frame()
@@ -419,6 +423,9 @@ class PopulationViewer(EcosystemViewer):
         self._graphics_refresh={}
         self._follow_key=None
         self.nearby_residents=0
+        self._hud_text_key=None
+        self._render_limit=False
+        self._clock_state=None
         print("Genesis | preparing resident body models...",flush=True)
         people_data=prepare_people()
         children_data=(prepare_child(1.02,0),prepare_child(1.28,1))
@@ -438,13 +445,19 @@ class PopulationViewer(EcosystemViewer):
         self.material_visual=MaterialVisual(self.local_scene,self.region)
         self.human_info=OnscreenText(text="",parent=self.a2dTopLeft,pos=(.055,-.68),scale=.030,
                                      align=TextNode.ALeft,fg=(.95,.98,.93,1),shadow=(0,0,0,.94),mayChange=True)
-        self.eco_labels.append(self.human_info)
-        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 Adam | 2 Eva | J next living resident | [ / ] all residents | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | H HUD | ESC save")
+        self.resident_info=OnscreenText(text="",parent=self.aspect2d,pos=(.055,.865),scale=.026,
+                                        align=TextNode.ALeft,fg=(.95,.98,.93,1),shadow=(0,0,0,.94),mayChange=True)
+        self.resident_info.hide()
+        self.eco_labels.extend((self.human_info,self.resident_info))
+        clock=ClockObject.getGlobalClock()
+        self._clock_state=(clock.getMode(),ConfigVariableDouble("clock-frame-rate").getValue())
+        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 Adam | 2 Eva | Click resident / J next | [ / ] all | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | H HUD | ESC save")
         self.accept("1",self.follow,[0])
         self.accept("2",self.follow,[1])
         self.accept("[",self.cycle_person,[-1])
         self.accept("]",self.cycle_person,[1])
         self.accept("j",self.next_person)
+        self.accept("mouse1",self.pick_resident)
         self.accept("v",self.free)
         self.accept("0",self.worker.realtime)
         self.accept("l",self.seek_fire)
@@ -477,6 +490,9 @@ class PopulationViewer(EcosystemViewer):
             item=getattr(self,name,None)
             if item is not None:
                 item.show() if self.hud and not self.local_mode else item.hide()
+        detail=getattr(self,"resident_info",None)
+        if detail is not None:
+            detail.show() if self.hud and self.local_mode and self.tracking is not None else detail.hide()
 
     def _hud(self):
         super()._hud()
@@ -484,6 +500,38 @@ class PopulationViewer(EcosystemViewer):
 
     def free(self):
         self.tracking=None
+        self._hud_text_key=None
+        self._sync_ecology_overlay()
+
+    def pick_resident(self):
+        if not self.local_mode or not self.mouseWatcherNode.hasMouse():
+            return
+        mouse=self.mouseWatcherNode.getMouse()
+        self.pick_resident_at(mouse[0],mouse[1])
+
+    def pick_resident_at(self,x,y):
+        if not self.local_mode:
+            return None
+        start,end=Point3(),Point3()
+        if not self.camLens.extrude(Point2(x,y),start,end):
+            return None
+        origin=self.local_scene.getRelativePoint(self.cam,start)
+        target=self.local_scene.getRelativePoint(self.cam,end)
+        rays=[]
+        for index,visual in enumerate(self.human_visuals):
+            if visual.node.isHidden():
+                continue
+            a=visual.node.getRelativePoint(self.local_scene,origin)
+            b=visual.node.getRelativePoint(self.local_scene,target)
+            height=2*visual.half_length
+            if visual.index==10:
+                height*=.72
+            width=.23*2*visual.half_length
+            rays.append((index,tuple(a),tuple(b),(-width,-width,-.06),(width,width,height+.06)))
+        index=nearest_resident(rays)
+        if index is not None:
+            self.follow(index)
+        return index
 
     def seek_fire(self):
         fires=(*self.worker.weather_frame.fires,*self.worker.material_fire_frame)
@@ -526,6 +574,8 @@ class PopulationViewer(EcosystemViewer):
         if not self._enter_local():
             return
         self.tracking=index
+        self._hud_text_key=None
+        self._sync_ecology_overlay()
         self._follow_pose()
         self._update_people()
 
@@ -636,11 +686,39 @@ class PopulationViewer(EcosystemViewer):
             if frame.storm or flash:
                 self.setBackgroundColor(*(min(1.,v*dark+(.55 if flash else 0.)) for v in sky),1.)
                 self.clouds.setShaderInput("skyColor",*(min(1.,v*dark+(.55 if flash else 0.)) for v in sky))
-            self.weather_visual.update(frame,(day+fraction)*DAY_SECONDS,self.camera)
+            fast=SPEEDS[self.worker.speed_index]>=3600
+            if self._graphics_due("weather",.20 if fast else 0.):
+                self.weather_visual.update(frame,(day+fraction)*DAY_SECONDS,self.camera)
+
+    def _update_render_limit(self):
+        fast=SPEEDS[self.worker.speed_index]>=3600 and not self.worker.paused and not self.worker.done
+        if fast==self._render_limit or self._clock_state is None:
+            return
+        clock=ClockObject.getGlobalClock()
+        if fast:
+            clock.setMode(ClockObject.MLimited)
+            clock.setFrameRate(15.)
+        else:
+            mode,rate=self._clock_state
+            if rate>0.:
+                clock.setFrameRate(rate)
+            clock.setMode(mode)
+        self._render_limit=fast
+
+    def destroy(self):
+        if getattr(self,"_render_limit",False) and self._clock_state is not None:
+            mode,rate=self._clock_state
+            clock=ClockObject.getGlobalClock()
+            if rate>0.:
+                clock.setFrameRate(rate)
+            clock.setMode(mode)
+        super().destroy()
 
     def update(self,task):
+        if hasattr(self,"worker"):
+            self._update_render_limit()
         if self.tracking is not None and self.keys.intersection(("w","a","s","d","q","e","arrow_left","arrow_right","arrow_up","arrow_down")):
-            self.tracking=None
+            self.free()
         if self.tracking is not None:
             self._follow_pose()
         result=super().update(task)
@@ -648,7 +726,9 @@ class PopulationViewer(EcosystemViewer):
             return result
         self._update_people()
         status="ERROR" if self.worker.error else "FINISHED" if self.worker.done else "PAUSED" if self.worker.paused else "RUNNING"
-        self.text.setText(f"GENESIS / POPULATION {VERSION} | {status}")
+        title=f"GENESIS / POPULATION {VERSION} | {status}"
+        if self.text.getText()!=title:
+            self.text.setText(title)
         if self.local_mode:
             day,fraction=self.worker.clock
             rate=SPEEDS[self.worker.speed_index]
@@ -662,8 +742,35 @@ class PopulationViewer(EcosystemViewer):
                 lines.append("No active wildfire in the detailed habitat")
             if self.worker.error:
                 lines.append(self.worker.error[:150])
-            self.info.setText("\n".join(lines))
+            description="\n".join(lines)
+            if self.info.getText()!=description:
+                self.info.setText(description)
+        if not self.hud:
+            return result
+        aspect=self.getAspectRatio()
+        if self.tracking is not None and self.local_mode:
+            frames,details=self.worker.resident_frame
+            key=("resident",self.tracking,id(frames),aspect)
+            if key!=self._hud_text_key:
+                self._hud_text_key=key
+                left,right=resident_panels(frames[self.tracking],details[self.tracking])
+                text,scale=fit_panel(left,aspect,top=.47,bottom=.15,maximum=.030,columns=66)
+                self.human_info.setPos(.055,-.47)
+                self.human_info.setScale(scale)
+                self.human_info.setText(text)
+                text,scale=fit_panel(right,aspect,top=.135,bottom=.15,maximum=.029,columns=66)
+                self.resident_info.setScale(scale)
+                self.resident_info.setText(text)
+            self.resident_info.show()
+            return result
+        self.resident_info.hide()
         progress=self.worker.progress_frame
+        key=("summary",id(progress),self.nearby_residents,aspect,self.local_mode)
+        if key==self._hud_text_key:
+            return result
+        self._hud_text_key=key
+        self.human_info.setPos(.055,-.68)
+        self.human_info.setScale(.030)
         d,f,t,w,c=(progress[k] for k in ("development","fire","tools","warmth","community"))
         clothing,fire=w["clothing"],w["ground_fire"]
         rows=[f"Population: {d['alive']} / {d['initial_population']} alive | {d['dead']} deceased"+(f" | {self.nearby_residents} nearby" if self.local_mode else ""),
@@ -674,5 +781,7 @@ class PopulationViewer(EcosystemViewer):
               f"Sharing: {c['food_shares']} | Successful imitation: {c['successful_imitations']}"]
         research=d.get("research",{})
         rows.append(f"Research: {research.get('open_questions',0)} open | {research.get('intentional_tests',0)} tests | {research.get('reproduced_results',0)} repeated | {research.get('repeated_contrasts',0)} contrasts")
-        self.human_info.setText("\n".join(rows))
+        display,scale=fit_panel("\n".join(rows),aspect,top=.68,bottom=.15,maximum=.030,columns=74)
+        self.human_info.setText(display)
+        self.human_info.setScale(scale)
         return result

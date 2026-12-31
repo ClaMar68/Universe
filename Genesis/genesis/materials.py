@@ -208,6 +208,9 @@ class MaterialWorld:
         cells={c for c in visible if c in self.cells}
         for c in sorted(cells):
             for i in sorted(self.cells[c]):
+                item=self.get(i)
+                if item:
+                    p.material_kinds[i]=item.kind
                 if i not in p.material_seen:
                     p.material_seen[i]=c
                     p.counters["materials_seen"]+=1

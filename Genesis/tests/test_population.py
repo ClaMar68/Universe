@@ -185,6 +185,31 @@ class PopulationViewerTests(unittest.TestCase):
                         v.taskMgr.step()
                     im=PNMImage()
                     self.assertTrue(v.win.getScreenshot(im))
+                from panda3d.core import Point2, Point3, ClockObject
+                v.follow(1)
+                v.taskMgr.step()
+                self.assertIn("Eva",v.human_info.getText())
+                self.assertIn("INDIVIDUAL LEARNING",v.resident_info.getText())
+                visual=v.human_visuals[1]
+                for i,other in enumerate(v.human_visuals):
+                    if i!=1:
+                        other.node.hide()
+                center=Point3(0.,0.,visual.half_length)
+                projected=Point2()
+                self.assertTrue(v.camLens.project(v.cam.getRelativePoint(visual.node,center),projected))
+                self.assertEqual(v.pick_resident_at(projected[0],projected[1]),1)
+                v.free()
+                v.taskMgr.step()
+                self.assertIn("Population:",v.human_info.getText())
+                self.assertTrue(v.resident_info.isHidden())
+                v.worker.speed_index=3
+                v.worker.paused=False
+                v._update_render_limit()
+                self.assertEqual(ClockObject.getGlobalClock().getMode(),ClockObject.MLimited)
+                v.worker.paused=True
+                v._update_render_limit()
+                self.assertFalse(v._render_limit)
+                v.worker.speed_index=0
                 self.assertEqual(len(v.human_visuals),22)
                 self.assertTrue(v.human_visuals[20].child)
                 self.assertNotEqual(v.human_visuals[0].poses[0].getChild(0).node(),

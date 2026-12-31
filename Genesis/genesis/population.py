@@ -19,7 +19,7 @@ from .local_weather import LocalWeather, SUMMER_START
 from .materials import MaterialWorld, CODE
 from .inquiry import InquiryMemory, Study, NO_EFFECT
 
-VERSION = "1.7"
+VERSION = "1.8"
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")
@@ -91,6 +91,13 @@ class HabitatNavigation:
         self.offsets=offsets
         self.rays=np.rint(offsets[:,None,:]*np.linspace(0.,1.,16)[None,:,None]*CELL).astype(int)
         self.offset_range=np.linalg.norm(offsets,axis=1)*CELL
+        self.view_rays={}
+        for heading,direction in enumerate(DIRECTIONS):
+            facing=(self.offsets@np.asarray(direction)*CELL>=self.offset_range*.44)|(self.offset_range<=2.1)
+            for light_band,radius in enumerate((2.1,7.,26.)):
+                choose=(self.offset_range<=radius)&facing
+                self.view_rays[heading,light_band]=(self.offsets[choose],self.rays[choose])
+        self.ray_steps=np.linspace(0,1,16)[:,None]
 
     @staticmethod
     def xy(cell):
@@ -129,28 +136,35 @@ class HabitatNavigation:
 
     @lru_cache(maxsize=4096)
     def visible(self,cell,heading,light_band):
-        r=(2.1,7.,26.)[light_band]
-        direction=np.array(DIRECTIONS[heading])
-        choose=(self.offset_range<=r)&((self.offsets@direction*CELL>=self.offset_range*.44)|(self.offset_range<=2.1))
-        offsets=self.offsets[choose]
-        rays=self.rays[choose]+np.array(self.indices(cell))
+        offsets,relative_rays=self.view_rays[heading,light_band]
+        origin=np.asarray(self.indices(cell))
+        rays=relative_rays+origin
         bounded=(rays>=0)&(rays<=2*self.r)
         valid=bounded.all(axis=(1,2))
         rays=np.clip(rays,0,2*self.r)
         clear=~self.opaque[rays[:,:,1],rays[:,:,0]].any(axis=1)
-        cells=offsets[clear&valid]+np.asarray(cell)
-        return frozenset((int(a),int(b)) for a,b in cells if self.passable((int(a),int(b))))
+        ends=rays[:,-1,:]
+        cells=offsets[clear&valid&self.stand[ends[:,1],ends[:,0]]]+np.asarray(cell)
+        return frozenset((int(a),int(b)) for a,b in cells)
+
+    @lru_cache(maxsize=4096)
+    def visible_resources(self,cell,heading,light_band):
+        visible=self.visible(cell,heading,light_band)
+        return (frozenset(c for c in visible if self.drinkable(c)),
+                frozenset(c for c in visible if self.sheltered(c)),
+                frozenset(c for c in visible if c in self.plants))
 
     @lru_cache(maxsize=65536)
     def can_see(self,cell,heading,light_band,target,max_range=None):
         if distance(cell,target)>((2.1,7.,26.)[light_band] if max_range is None else max_range):
             return False
-        dx,dy=np.asarray(target)-cell
-        if hypot(dx,dy)>1.05 and dx*DIRECTIONS[heading][0]+dy*DIRECTIONS[heading][1]<.44*hypot(dx,dy):
+        dx,dy=target[0]-cell[0],target[1]-cell[1]
+        d=hypot(dx,dy)
+        if d>1.05 and dx*DIRECTIONS[heading][0]+dy*DIRECTIONS[heading][1]<.44*d:
             return False
         origin=np.asarray(self.indices(cell))
         end=np.asarray(self.indices(target))
-        rays=np.rint(origin+(end-origin)*np.linspace(0,1,16)[:,None]).astype(int)
+        rays=np.rint(origin+(end-origin)*self.ray_steps).astype(int)
         if (rays<0).any() or (rays>2*self.r).any():
             return False
         return not self.opaque[rays[:-1,1],rays[:-1,0]].any() if max_range is not None else not self.opaque[rays[:,1],rays[:,0]].any()
@@ -458,8 +472,11 @@ class Population:
             self.milestones.setdefault((actor or "world",kind),item)
 
     def _plant_stock(self,cell):
+        sites=self.nav.plants.get(cell)
+        if not sites:
+            return 0.
         budget=self.wildlife.food_budget[0]
-        return sum(float(budget[j,self.wildlife.food_sites[j].food]) for j in self.nav.plants.get(cell,()))
+        return sum(float(budget[j,self.wildlife.food_sites[j].food]) for j in sites)
 
     def _food_at(self,cell):
         return self._plant_stock(cell)+(float(self.cache[cell].sum()) if cell in self.cache else 0.)
@@ -650,12 +667,18 @@ class Population:
         p.known_cells.update(visible)
         p.known_cells.add(b.position)
         b.memory.remember(b.position,self._food_at(b.position)>.0005,self.nav.drinkable(b.position),self.ticks)
-        for cell in visible:
-            food=self._food_at(cell)>.0005
-            water=self.nav.drinkable(cell)
-            b.memory.remember(cell,food,water,self.ticks)
-            if self.nav.sheltered(cell):
-                p.known_shelter.add(cell)
+        water_visible,shelter_visible,plant_visible=self.nav.visible_resources(b.position,b.heading,p.light_band)
+        food_candidates=plant_visible.union(c for c in self.cache if c in visible)
+        food_visible={c for c in food_candidates if self._food_at(c)>.0005}
+        tick=self.ticks
+        b.memory.cells.update(dict.fromkeys(visible,(False,False,tick)))
+        b.memory.cells.update(dict.fromkeys(water_visible,(False,True,tick)))
+        b.memory.cells.update((c,(True,c in water_visible,tick)) for c in food_visible)
+        b.memory.food.difference_update(visible)
+        b.memory.food.update(food_visible)
+        b.memory.water.difference_update(visible)
+        b.memory.water.update(water_visible)
+        p.known_shelter.update(shelter_visible)
         walls=0
         for action in range(4):
             edge=(b.position,offset(b.position,action))
@@ -699,13 +722,6 @@ class Population:
         sheltered=self.nav.sheltered(b.position)
         fire_visible=self._sense_fire(p,sun)
         material=self.materials.observe(p,visible)
-        for c in visible:
-            if c not in self.materials.cells:
-                continue
-            for identity in self.materials.cells[c]:
-                item=self.materials.get(identity)
-                if item:
-                    p.material_kinds[identity]=item.kind
         p.state=(need_band(b.hunger),need_band(b.thirst),need_band(b.fatigue),
                  int(food_here),int(water_here),food[0],water[0],*contact,
                  need_band(b.intimacy_need),need_band(b.offspring_need),need_band(b.attachment_need),
