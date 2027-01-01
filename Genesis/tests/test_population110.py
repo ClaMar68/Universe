@@ -7,7 +7,7 @@ import numpy as np
 from test_habitat import fixture
 from genesis.ecosystem import Ecosystem
 from genesis.local_weather import SUMMER_START
-from genesis.population import Population, TASTE_MATERIAL, DIP_MATERIAL
+from genesis.population import Population, TASTE_MATERIAL, DIP_MATERIAL, VERSION
 from genesis.materials import MASS_LIMIT, NATURAL_CAVITIES
 from genesis.foresight import Foresight
 
@@ -131,7 +131,7 @@ class Population110Tests(unittest.TestCase):
         self.assertAlmostEqual(m.water_report(p.people)["balance_error_l"],0.,places=7)
         with TemporaryDirectory() as output:
             report=json.loads(p.save(output).read_text())
-            self.assertEqual(report["version"],"1.10")
+            self.assertEqual(report["version"],VERSION)
             self.assertEqual(len(report["thirst_death_diagnostics"]),1)
             self.assertIn("water",report)
 

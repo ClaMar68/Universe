@@ -190,6 +190,8 @@ class PopulationViewerTests(unittest.TestCase):
                 v.taskMgr.step()
                 self.assertIn("Eva",v.human_info.getText())
                 self.assertIn("INDIVIDUAL LEARNING",v.resident_info.getText())
+                self.assertEqual(v.resident_info.getParent(),v.a2dTopRight)
+                self.assertAlmostEqual(v.resident_info.getPos()[0]+v.resident_info.textNode.getWidth()*v.resident_info.getScale()[0],-.055,places=4)
                 visual=v.human_visuals[1]
                 for i,other in enumerate(v.human_visuals):
                     if i!=1:

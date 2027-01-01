@@ -1,4 +1,4 @@
-from math import hypot, sin, cos, radians, pi
+from math import hypot, sin, cos, radians, pi, floor
 from time import perf_counter
 import numpy as np
 from panda3d.core import WindowProperties, TextNode, ClockObject, LineSegs, TransparencyAttrib, GeomNode, Point2, Point3, ConfigVariableDouble
@@ -15,6 +15,7 @@ from .material_viewer import MaterialVisual, material_geometry, wrap_geometry, c
 from .materials import SUBSTANCES, NATURAL_CAVITIES, FOLDABLE
 from .population_hud import resident_panels, nearest_resident
 from .hud_layout import fit_panel
+from .physical_space import separate_bodies, material_size, box_circle_clear
 
 
 def prepare_people():
@@ -122,7 +123,8 @@ class HumanVisual:
         if not frame.alive or frame.sleeping:
             self.node.setP(90.)
             a=radians(frame.heading)
-            self.node.setPos(x-sin(a)*self.half_length,y+cos(a)*self.half_length,z+self.clearance)
+            length=self.half_length*self.node.getSx()
+            self.node.setPos(x-sin(a)*length,y+cos(a)*length,z+self.clearance*self.node.getSz())
         else:
             self.node.setPos(x,y,z)
             if frame.moving:
@@ -324,9 +326,11 @@ class PopulationViewer(EcosystemViewer):
         self.cache_mesh=self.cache_geom.node("gathered food")
         self.weather_visual=WeatherVisual(self.local_scene,self.region)
         self.material_visual=MaterialVisual(self.local_scene,self.region)
+        self._material_collision_frame=None
+        self._material_collision_cells={}
         self.human_info=OnscreenText(text="",parent=self.a2dTopLeft,pos=(.055,-.68),scale=.030,
                                      align=TextNode.ALeft,fg=(.95,.98,.93,1),shadow=(0,0,0,.94),mayChange=True)
-        self.resident_info=OnscreenText(text="",parent=self.aspect2d,pos=(.055,.865),scale=.026,
+        self.resident_info=OnscreenText(text="",parent=self.a2dTopRight,pos=(-.055,-.135),scale=.026,
                                         align=TextNode.ALeft,fg=(.95,.98,.93,1),shadow=(0,0,0,.94),mayChange=True)
         self.resident_info.hide()
         self.eco_labels.extend((self.human_info,self.resident_info))
@@ -436,7 +440,7 @@ class PopulationViewer(EcosystemViewer):
         x,y=material.x,material.y
         r=self.region.radius-2.
         px,py=float(np.clip(x+3.1,-r,r)),float(np.clip(y+2.6,-r,r))
-        self._position_at(px,py,2.4,(x,y,self._view_ground(x,y)+.12))
+        self._position_at(px,py,2.4,(x,y,self._view_ground(x,y)+material.stack_z+.12))
         self.material_seek_label=f"{material.species or material.kind}: {material.mass:.2f} kg dry" if material.kind!="carcass" else f"Animal remains ({material.species or material.guild}), {material.mass:.2f} kg dry"
         self.material_seek_until=perf_counter()+5.
 
@@ -509,6 +513,15 @@ class PopulationViewer(EcosystemViewer):
             for i in self.worker.burned_sites:
                 self.food_plants.plants[i][0].hide()
 
+    def _lying_clear(self,x,y,hx,hy):
+        ix,iy=floor(x/4),floor(y/4)
+        for dx in (-1,0,1):
+            for dy in (-1,0,1):
+                for ox,oy,r in self._material_collision_cells.get((ix+dx,iy+dy),()):
+                    if not box_circle_clear(x,y,hx,hy,ox,oy,r):
+                        return False
+        return True
+
     def _update_people(self):
         if not self.human_visuals or not self.local_mode:
             return
@@ -521,7 +534,15 @@ class PopulationViewer(EcosystemViewer):
         lat=float(self.worker.model.latitude[self.worker.model.start])
         vector,_,_,_=sun_state(self.worker.model.calendar_time(day+fraction),lat)
         time_seconds=(day+fraction)*DAY_SECONDS
-        colocated={}
+        materials=self.worker.material_frame
+        if materials is not self._material_collision_frame:
+            self._material_collision_frame=materials
+            cells={}
+            for v in materials:
+                radius,_=material_size(v.kind,v.mass,v.capacity_l,v.guild,v.species)
+                cells.setdefault((floor(v.x/4),floor(v.y/4)),[]).append((v.x,v.y,radius))
+            self._material_collision_cells=cells
+        placement=separate_bodies(frames,self.region.can_stand,self._lying_clear)
         self.nearby_residents=0
         for index,(visual,frame) in enumerate(zip(self.human_visuals,frames)):
             if index!=self.tracking and hypot(frame.x-cx,frame.y-cy)>350.:
@@ -529,13 +550,7 @@ class PopulationViewer(EcosystemViewer):
                 continue
             visual.node.show()
             self.nearby_residents+=int(frame.alive)
-            key=(round(frame.x,1),round(frame.y,1))
-            previous=colocated.get(key,0)
-            colocated[key]=previous+1
-            off=(.42*cos(previous*2.4),.42*sin(previous*2.4)) if previous else (0.,0.)
-            if off!=(0.,0.) and not self.region.can_stand(frame.x+off[0],frame.y+off[1]):
-                off=(0.,0.)
-            visual.update(frame,self.region,time_seconds,vector,off)
+            visual.update(frame,self.region,time_seconds,vector,placement[index])
         if self._graphics_due("materials",.10,(cx,cy)):
             self.material_visual.update(self.worker.material_frame,self.camera,time_seconds)
         wanted={}
@@ -641,8 +656,11 @@ class PopulationViewer(EcosystemViewer):
                 self.human_info.setScale(scale)
                 self.human_info.setText(text)
                 text,scale=fit_panel(right,aspect,top=.135,bottom=.15,maximum=.029,columns=66)
-                self.resident_info.setScale(scale)
                 self.resident_info.setText(text)
+                width=self.resident_info.textNode.getWidth()
+                scale=min(scale,max(.12,aspect-.11)/max(.01,width))
+                self.resident_info.setScale(scale)
+                self.resident_info.setPos(-.055-width*scale,-.135)
             self.resident_info.show()
             return result
         self.resident_info.hide()

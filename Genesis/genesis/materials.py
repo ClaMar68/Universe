@@ -4,6 +4,7 @@ from math import hypot, exp
 from random import Random
 
 from .solar import DAY_SECONDS
+from .physical_space import material_size, place_ground, settle_ground, box_circle_clear, lying_extent
 
 @dataclass(frozen=True)
 class Substance:
@@ -102,6 +103,7 @@ class MaterialFrame:
     species: str
     guild: int
     capacity_l: float=0.
+    stack_z: float=0.
 
 class MaterialWorld:
     def __init__(self,model,nav,weather):
@@ -111,6 +113,7 @@ class MaterialWorld:
         self.rng=Random(model.seed^0x8B3310)
         self.items={}
         self.cells=defaultdict(set)
+        self.ground_places={}
         self.next_id=1
         self.stats=Counter()
         self.events=deque(maxlen=400)
@@ -141,16 +144,45 @@ class MaterialWorld:
         elif item.capacity_l>0.:
             self.vessels.add(item.identity)
         self.cells[item.cell].add(item.identity)
+        self._place(item)
         self.next_id+=1
         self.revision+=1
         return item
 
+    def _place(self,item):
+        x,y=self.nav.xy(item.cell)
+        radius,height=material_size(item.kind,item.mass,item.capacity_l,item.guild,item.species)
+        others=[self.ground_places[i] for i in sorted(self.cells[item.cell]) if i!=item.identity and i in self.ground_places]
+        def allowed(dx,dy):
+            if not hasattr(self.nav,"stand"):
+                return True
+            ix=int(round(x+dx+self.nav.r)); iy=int(round(-y-dy+self.nav.r))
+            return 0<=ix<self.nav.stand.shape[1] and 0<=iy<self.nav.stand.shape[0] and bool(self.nav.stand[iy,ix])
+        self.ground_places[item.identity]=place_ground(item.identity,radius,height,others,allowed)
+
+    def rest_clear(self,cell,heading,child=False,carrying=False):
+        x,y=self.nav.xy(cell)
+        hx,hy=lying_extent(heading,child,carrying)
+        for dx in (-1,0,1):
+            for dy in (-1,0,1):
+                near=(cell[0]+dx,cell[1]+dy)
+                nx,ny=self.nav.xy(near)
+                for i in self.cells.get(near,()):
+                    item=self.items.get(i)
+                    place=self.ground_places.get(i)
+                    if item and item.owner is None and place and not box_circle_clear(x,y,hx,hy,nx+place.x,ny+place.y,place.radius):
+                        return False
+        return True
+
     def _remove_from_ground(self,item):
+        place=self.ground_places.pop(item.identity,None)
         ids=self.cells.get(item.cell)
         if ids is not None:
             ids.discard(item.identity)
             if not ids:
                 del self.cells[item.cell]
+            elif place is not None:
+                self.ground_places.update(settle_ground({i:self.ground_places[i] for i in ids if i in self.ground_places}))
         self.revision+=1
 
     def _remove(self,item):
@@ -171,6 +203,7 @@ class MaterialWorld:
         item.wrapped=False
         item.cell=tuple(cell)
         self.cells[item.cell].add(item.identity)
+        self._place(item)
         self.revision+=1
 
     def _generate(self):
@@ -806,8 +839,17 @@ class MaterialWorld:
 
     def frame(self):
         if self.cached_revision!=self.revision:
-            self.cached_frame=tuple(MaterialFrame(v.identity,v.kind,*self.nav.xy(v.cell),v.mass,v.area,v.burning,v.sharpness,v.species,v.guild,v.capacity_l)
-                                    for v in self.items.values() if v.owner is None)
+            frames=[]
+            for v in self.items.values():
+                if v.owner is not None:
+                    continue
+                x,y=self.nav.xy(v.cell)
+                place=self.ground_places.get(v.identity)
+                if place is None:
+                    self._place(v)
+                    place=self.ground_places[v.identity]
+                frames.append(MaterialFrame(v.identity,v.kind,x+place.x,y+place.y,v.mass,v.area,v.burning,v.sharpness,v.species,v.guild,v.capacity_l,place.z))
+            self.cached_frame=tuple(frames)
             self.cached_revision=self.revision
         return self.cached_frame
 

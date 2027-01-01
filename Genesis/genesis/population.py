@@ -19,8 +19,9 @@ from .local_weather import LocalWeather, SUMMER_START
 from .materials import MaterialWorld, CODE, water_band
 from .inquiry import InquiryMemory, Study, NO_EFFECT
 from .foresight import Foresight
+from .physical_space import lying_extent
 
-VERSION = "1.10"
+VERSION = "1.10.1"
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")
@@ -218,6 +219,8 @@ class Individual:
     fear: float = 0.
     sleep_ticks: int = 0
     rest_ticks: int = 0
+    sleep_allowed: bool = True
+    sleep_heading: int | None = None
     death: str | None = None
     goal: tuple | None = None
     route: tuple = ()
@@ -924,20 +927,21 @@ class Population:
         start=p.body.position
         if start==target:
             return ()
-        if target not in p.known_cells:
+        avoid=frozenset(c for c in getattr(self,"_occupied_rest_cells",()) if c!=start and (c in p.last_visible or distance(start,c)<=CELL+0.1))
+        if target not in p.known_cells or target in avoid:
             return None
         if p.goal==target and p.route:
             cell=start
             for direction in p.route:
                 nxt=offset(cell,direction)
-                if nxt not in p.known_cells or (cell,nxt) in p.blocked:
+                if nxt in avoid or nxt not in p.known_cells or (cell,nxt) in p.blocked:
                     break
                 cell=nxt
             else:
                 if cell==target:
                     self.performance["reused_paths"]+=1
                     return p.route
-        failed=(start,target,len(p.known_cells),len(p.blocked))
+        failed=(start,target,len(p.known_cells),len(p.blocked),avoid)
         if failed in p.failed_paths:
             self.performance["cached_failed_paths"]+=1
             return None
@@ -957,7 +961,7 @@ class Population:
                 return tuple(result[::-1])
             for action in range(4):
                 nxt=offset(cell,action)
-                if nxt not in p.known_cells or (cell,nxt) in p.blocked:
+                if nxt in avoid or nxt not in p.known_cells or (cell,nxt) in p.blocked:
                     continue
                 new=g+1
                 if new<cost.get(nxt,1e9):
@@ -1296,6 +1300,18 @@ class Population:
                 p.last_mode="retain_experienced_cover"
         return action,MAX_STRIDE if action<4 else 1
 
+    def _sleep_heading(self,p,cell):
+        if self.cache.get(cell) is not None and float(self.cache[cell].sum())>.001:
+            return None
+        x,y=self.nav.xy(cell)
+        for heading in (p.body.heading,(p.body.heading+1)%4):
+            hx,hy=lying_extent(heading,p.child,bool(p.hands))
+            if not self.materials.rest_clear(cell,heading,p.child,bool(p.hands)):
+                continue
+            if all(self.region.can_stand(x+dx,y+dy) for dx,dy in ((hx,0.),(-hx,0.),(0.,hy),(0.,-hy))):
+                return heading
+        return None
+
     def _begin(self,reuse_state=False):
         if self.time>=DAY_SECONDS:
             self.plan=None
@@ -1305,6 +1321,10 @@ class Population:
         animals=self.wildlife.frame(self.time,guild=6)
         sightings=self.wildlife.close_sightings(self.time,[self.nav.xy(p.body.position) for p in self.people]) if not reuse_state else None
         planned=[]
+        occupied=Counter(p.body.position for p in self.people)
+        reserved={p.body.position for p in self.people if p.sleep_ticks>0 or not p.body.alive}
+        self._occupied_rest_cells=reserved
+        claimed=set()
         for p in self.people:
             b=p.body
             if not b.alive:
@@ -1313,24 +1333,55 @@ class Population:
             state=self._sense(p,sun,animals,sightings[p.number]) if p.sleep_ticks<=0 and not reuse_state else p.state
             if state is None:
                 state=self._sense(p,sun,animals,sightings[p.number] if sightings is not None else ())
+            already_sleeping=p.sleep_ticks>0
             action,stride=self._choose(p,state)
+            p.sleep_allowed=True
+            p.sleep_heading=None
             if action in (BOND,OFFSPRING) and (p.child or not state[39]):
                 action,stride=WATCH if state[7]!=4 else TURN_LEFT,1
             origin=b.position
             dest=origin
             count=0
             p.motion=()
+            if action==6 and not already_sleeping and (p.sleep_ticks>0 or (b.fatigue>.469 and p.rest_ticks>=1 and self.ticks>=p.wake_until)):
+                heading=self._sleep_heading(p,origin) if occupied[origin]==1 and origin not in claimed else None
+                if heading is not None:
+                    reserved.add(origin)
+                    p.sleep_heading=heading
+                    if p.sleep_ticks:
+                        b.heading=heading
+                else:
+                    if p.sleep_ticks:
+                        p.sleep_ticks=0
+                        p.counters["involuntary_sleep"]-=1
+                    p.sleep_allowed=False
+                    p.counters["sleep_space_blocked"]+=1
+                    options=[]
+                    for direction in range(4):
+                        nxt=offset(origin,direction)
+                        if nxt not in occupied and nxt not in reserved and nxt not in claimed and self.nav.edge(origin,direction) and self._sleep_heading(p,nxt) is not None:
+                            options.append((self.nav.sheltered(origin)!=self.nav.sheltered(nxt),direction!=b.heading,direction,nxt))
+                    if options:
+                        _,_,action,p.goal=min(options)
+                        stride=1
+                        p.route=()
+                        p.last_mode="seek_sleep_space"
             if action<4:
                 stride=min(stride,int(min(STEP,DAY_SECONDS-self.time)*p.speed/CELL))
                 route=p.route[:stride] if p.route and p.route[0]==action else (action,)*stride
                 legs=[]
                 for direction in route:
                     nxt=offset(dest,direction)
+                    if nxt in reserved:
+                        p.counters["occupied_passage"]+=1
+                        p.route=()
+                        break
                     if not self.nav.edge(dest,direction):
                         p.blocked.add((dest,nxt)); p.blocked.add((nxt,dest))
                         p.route=()
                         break
                     dest=nxt
+                    claimed.add(dest)
                     legs.append(direction)
                     count+=1
                 p.motion=tuple(legs)
@@ -1547,8 +1598,10 @@ class Population:
             elif action==6:
                 kind="shelter" if self.nav.sheltered(b.position) else "rest"
                 p.rest_ticks+=1
-                if b.fatigue>.47 and p.rest_ticks>=2 and p.sleep_ticks==0 and self.ticks>=p.wake_until:
+                if b.fatigue>.47 and p.rest_ticks>=2 and p.sleep_ticks==0 and self.ticks>=p.wake_until and p.sleep_allowed:
                     p.sleep_ticks=30
+                    if p.sleep_heading is not None:
+                        b.heading=p.sleep_heading
                     p.counters["sleep_started"]+=1
                 if p.sleep_ticks:
                     b.fatigue=clip(b.fatigue-elapsed/(8*3600.)-elapsed/(18*3600.))

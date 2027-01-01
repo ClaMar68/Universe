@@ -1,4 +1,4 @@
-# Genesis Population 1.10 – Wassertransport und bedarfsorientiertes Lernen
+# Genesis Population 1.10.1 – Platzbedarf und Wassertransport
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -10,6 +10,12 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 ```
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
+
+## Korrekturen in Population 1.10.1
+
+- Die individuelle Lernanzeige wird am rechten Fensterrand verankert; die tatsächliche gerenderte Textbreite bestimmt den Abstand.
+- Eine Person prüft beim Hinlegen den Platzbedarf ihres Körpers, mitgeführte Gegenstände, Gelände und abgelegte Objekte. Belegte Ruheplätze werden vorübergehend bei der Bewegung berücksichtigt, ohne sie als dauerhafte Geländegrenzen einzutragen. Wache Personen können weiterhin dieselbe Navigationszelle verwenden. Ist der Platz zu eng, wird eine benachbarte geeignete Stelle gesucht; sonst ruht die Person wach. Die Darstellung trennt die groben Körperumrisse innerhalb enger Gruppen zusätzlich.
+- Abgelegte Materialien erhalten größenabhängige, feste Positionen unterhalb der Zellauflösung. Falls eine Zelle voll ist, erfolgt eine vereinfachte Höhenstapelung statt Durchdringung; bei Entnahme sinken darüberliegende Gegenstände. Körper- und Materialgrenzen sind konservative Näherungen, keine kontinuierliche Kontakt-, Starrkörper-, Haltungs- oder Reibungsphysik. Sehr dichte Gruppen oder große Tierkörper können weiterhin Grenzfälle bilden.
 
 ## Neuerungen in Population 1.10
 

@@ -143,7 +143,7 @@ class MaterialVisual:
                     self.nodes[i]=(node,flame)
                 node,flame=self.nodes[i]
                 angle=(i*71)%360
-                node.setPos(v.x+.16*cos(i),v.y+.16*sin(i),float(self.region.ground(v.x,v.y))+.018)
+                node.setPos(v.x,v.y,float(self.region.ground(v.x,v.y))+.018+v.stack_z)
                 node.setH(angle)
                 if v.kind=="carcass":
                     node.setScale(max(.27,min(1.,(v.mass/(8. if v.guild==4 else .25))**.333)))
