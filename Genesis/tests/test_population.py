@@ -241,6 +241,47 @@ class PopulationViewerTests(unittest.TestCase):
                         self.fail(v.worker.error)
                     time.sleep(.025)
                 self.assertGreaterEqual(v.worker.human_frame[0].decisions,10)
+                from direct.showbase.MessengerGlobal import messenger
+                from unittest.mock import patch
+                initial_speed=v.worker.speed_index
+                initial_pause=v.worker.paused
+                initial_time=v.worker.clock
+                self.assertFalse(initial_pause)
+                self.assertTrue(v.win.isActive())
+                with patch.object(v,"_update_people",side_effect=AssertionError("scene updated during graphics standby")):
+                    messenger.send("f9")
+                    v.taskMgr.step()
+                    self.assertTrue(v._graphics_standby.sleeping)
+                    self.assertFalse(v.win.isActive())
+                    self.assertTrue(v.worker.graphics_idle)
+                    self.assertEqual(v._render_limit,5.)
+                    until=time.monotonic()+120
+                    while (v.worker.clock<=initial_time or not v.worker.graphics_idle_active) and time.monotonic()<until:
+                        v.taskMgr.step()
+                        if v.worker.error:
+                            self.fail(v.worker.error)
+                        time.sleep(.025)
+                    self.assertGreater(v.worker.clock,initial_time)
+                    self.assertTrue(v.worker.graphics_idle_active)
+                    self.assertEqual(v.worker.speed_index,initial_speed)
+                    self.assertEqual(v.worker.paused,initial_pause)
+                old_snapshot=v.worker.snapshot
+                messenger.send("f9")
+                v.taskMgr.step()
+                self.assertFalse(v._graphics_standby.sleeping)
+                self.assertTrue(v.win.isActive())
+                self.assertFalse(v.worker.graphics_idle)
+                self.assertEqual(v._render_limit,15.)
+                until=time.monotonic()+120
+                while (v.worker.snapshot is old_snapshot or v.worker.graphics_idle_active) and time.monotonic()<until:
+                    v.taskMgr.step()
+                    if v.worker.error:
+                        self.fail(v.worker.error)
+                    time.sleep(.025)
+                self.assertIsNot(v.worker.snapshot,old_snapshot)
+                self.assertFalse(v.worker.graphics_idle_active)
+                self.assertEqual(v.worker.speed_index,initial_speed)
+                self.assertEqual(v.worker.paused,initial_pause)
             finally:
                 v.destroy()
             self.assertIsNone(v.worker.error)

@@ -16,6 +16,7 @@ from .materials import SUBSTANCES, NATURAL_CAVITIES, FOLDABLE
 from .population_hud import resident_panels, nearest_resident
 from .hud_layout import fit_panel
 from .physical_space import separate_bodies, material_size, box_circle_clear
+from .graphics_standby import GraphicsStandby
 
 
 def prepare_people():
@@ -307,8 +308,10 @@ class PopulationViewer(EcosystemViewer):
         self._follow_key=None
         self.nearby_residents=0
         self._hud_text_key=None
-        self._render_limit=False
+        self._render_limit=None
         self._clock_state=None
+        self._graphics_standby=None
+        self._standby_log_at=0.
         print("Genesis | preparing resident body models...",flush=True)
         people_data=prepare_people()
         children_data=(prepare_child(1.02,0),prepare_child(1.28,1))
@@ -336,7 +339,7 @@ class PopulationViewer(EcosystemViewer):
         self.eco_labels.extend((self.human_info,self.resident_info))
         clock=ClockObject.getGlobalClock()
         self._clock_state=(clock.getMode(),ConfigVariableDouble("clock-frame-rate").getValue())
-        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 Adam | 2 Eva | Click resident / J next | [ / ] all | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | H HUD | ESC save")
+        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 Adam | 2 Eva | Click resident / J next | [ / ] all | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | F9 graphics standby | H HUD | ESC save")
         self.accept("1",self.follow,[0])
         self.accept("2",self.follow,[1])
         self.accept("[",self.cycle_person,[-1])
@@ -353,6 +356,9 @@ class PopulationViewer(EcosystemViewer):
         props.setTitle("Genesis | Population "+VERSION+" - Community")
         if hasattr(self.win,"requestProperties"):
             self.win.requestProperties(props)
+        self._normal_window_title=props.getTitle()
+        self._graphics_standby=GraphicsStandby(self.win)
+        self.accept("f9",self._graphics_standby.toggle)
         self.follow(0)
         self.worker.pause()
         print(f"Genesis Population {VERSION} | {len(self.human_visuals)} independent learners | seed {self.worker.model.seed}",flush=True)
@@ -587,22 +593,59 @@ class PopulationViewer(EcosystemViewer):
                 self.weather_visual.update(frame,(day+fraction)*DAY_SECONDS,self.camera)
 
     def _update_render_limit(self):
+        standby=self._graphics_standby is not None and self._graphics_standby.sleeping
         fast=SPEEDS[self.worker.speed_index]>=3600 and not self.worker.paused and not self.worker.done
-        if fast==self._render_limit or self._clock_state is None:
+        target=5. if standby else 15. if fast else None
+        if target==self._render_limit or self._clock_state is None:
             return
         clock=ClockObject.getGlobalClock()
-        if fast:
+        if target is not None:
             clock.setMode(ClockObject.MLimited)
-            clock.setFrameRate(15.)
+            clock.setFrameRate(target)
         else:
             mode,rate=self._clock_state
             if rate>0.:
                 clock.setFrameRate(rate)
             clock.setMode(mode)
-        self._render_limit=fast
+        self._render_limit=target
+
+    def _update_graphics_standby(self):
+        standby=self._graphics_standby
+        if standby is None:
+            return False
+        if standby.update():
+            self.worker.set_graphics_idle(standby.sleeping)
+            self.keys.clear()
+            if standby.sleeping:
+                title=self._normal_window_title+" | GRAPHICS STANDBY - F9"
+                print(f"Genesis | Graphics standby: {standby.reason}; simulation controls unchanged.",flush=True)
+                self._standby_log_at=0.
+            else:
+                title=self._normal_window_title
+                self._graphics_refresh.clear()
+                self._hud_text_key=None
+                self._follow_key=None
+                self.last_map_key=None
+                print("Genesis | Graphics resumed; showing the current simulation.",flush=True)
+            if hasattr(self.win,"requestProperties"):
+                props=WindowProperties()
+                props.setTitle(title)
+                self.win.requestProperties(props)
+        if standby.sleeping:
+            now=perf_counter()
+            if now>=self._standby_log_at:
+                day,fraction=self.worker.clock
+                rate=0. if self.worker.paused or self.worker.done else self.worker.actual_rate*DAY_SECONDS
+                status="ERROR" if self.worker.error else "FINISHED" if self.worker.done else "PAUSED" if self.worker.paused else "RUNNING"
+                print(f"Genesis | Graphics standby | Day {day+fraction+1:.2f} | {status} | {rate:.1f}x measured",flush=True)
+                self._standby_log_at=now+15.
+        return standby.sleeping
 
     def destroy(self):
-        if getattr(self,"_render_limit",False) and self._clock_state is not None:
+        standby=getattr(self,"_graphics_standby",None)
+        if standby is not None:
+            standby.close()
+        if getattr(self,"_render_limit",None) is not None and self._clock_state is not None:
             mode,rate=self._clock_state
             clock=ClockObject.getGlobalClock()
             if rate>0.:
@@ -613,7 +656,10 @@ class PopulationViewer(EcosystemViewer):
     def update(self,task):
         if hasattr(self,"worker"):
             self.worker.poll()
+            asleep=self._update_graphics_standby()
             self._update_render_limit()
+            if asleep:
+                return task.cont
         if self.tracking is not None and self.keys.intersection(("w","a","s","d","q","e","arrow_left","arrow_right","arrow_up","arrow_down")):
             self.free()
         if self.tracking is not None:

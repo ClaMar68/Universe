@@ -1,6 +1,6 @@
-# Genesis Raspberry 1.0
+# Genesis Raspberry 1.1
 
-Eigenständige Linux-/ARM64-Ausgabe von Genesis Population 1.10.1 für Raspberry Pi 5 mit 8 GB RAM. Die Windows-Version unter `Genesis/` wird nicht verändert. Welt, 22 unabhängige Lernagenten, Flora, Fauna, Naturgesetze, Materialien, Wassertransport und Lernverfahren entsprechen dem Stand der Windows-Version 1.10.1.
+Eigenständige Linux-/ARM64-Ausgabe von Genesis Population 1.10.2 für Raspberry Pi 5 mit 8 GB RAM. Die Ausgabe unter `Genesis/` bleibt ein eigenständiges Windows-Projekt. Welt, 22 unabhängige Lernagenten, Flora, Fauna, Naturgesetze, Materialien, Wassertransport und Lernverfahren entsprechen weiterhin den unveränderten Modellen aus Population 1.10.1.
 
 ## Voraussetzungen
 
@@ -36,7 +36,7 @@ cd "$HOME/Universe/genesis"
 
 Der Grafiktest prüft OpenGL und kompiliert die fünf Umgebung-/Hautshader. Software-Rendering wird als Warnung gemeldet. Die Grafik läuft zunächst mit 1280 × 720, maximal 30 FPS im Normalbetrieb und mit der vorhandenen Begrenzung auf 15 FPS im beschleunigten Modus. Die Berechnung läuft wie in Population 1.10.1 getrennt vom Grafikprozess. Es werden keine Simulationsschritte ausgelassen, um eine höhere Geschwindigkeit vorzutäuschen.
 
-Die Simulation ist nach dem Start pausiert. Leertaste startet/pausiert; F erhöht das Zeittempo, O stellt Echtzeit ein; J wechselt zur nächsten lebenden Person, V zur freien Beobachtung. ESC beendet das Fenster und speichert den Beobachtungsbericht. `--days` begrenzt die simulierte Dauer, `--seed` erlaubt wiederholbare Startbedingungen.
+Leertaste startet/pausiert; F erhöht das Zeittempo, O stellt Echtzeit ein; J wechselt zur nächsten lebenden Person, V zur freien Beobachtung. F9 schaltet die 3D-Grafik aus/ein, ohne die Simulation zu unterbrechen. Minimieren oder Bildschirm-Standby via X11 DPMS schaltet die Grafik automatisch aus, wenn die Sitzung entsprechende Signale unterstützt. ESC beendet das Fenster und speichert den Beobachtungsbericht. `--days` begrenzt die simulierte Dauer, `--seed` erlaubt wiederholbare Startbedingungen.
 
 ## Ohne Grafik starten
 

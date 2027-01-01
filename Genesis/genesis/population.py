@@ -21,7 +21,7 @@ from .inquiry import InquiryMemory, Study, NO_EFFECT
 from .foresight import Foresight
 from .physical_space import lying_extent
 
-VERSION = "1.10.1"
+VERSION = "1.10.2"
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")

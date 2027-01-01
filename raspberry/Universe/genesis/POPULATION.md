@@ -1,4 +1,4 @@
-# Genesis Population 1.10.1 – Platzbedarf und Wassertransport
+# Genesis Population 1.10.2 – Grafik-Ruhemodus
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -10,6 +10,15 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 ```
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
+
+## Grafik-Ruhemodus in Population 1.10.2
+
+- F9 schaltet die 3D-Ausgabe manuell aus oder wieder ein. Fenster minimieren und wiederherstellen pausiert bzw. weckt automatisch die Grafik; ein manuell gewählter Ruhezustand bleibt bis F9 aktiv.
+- Windows (ab Windows 8) empfängt Bildschirm-Energieereignisse der eigenen Sitzung. Linux/X11 (darunter Raspberry Pi) fragt den DPMS-Zustand höchstens zweimal pro Sekunde ab. Andere Compositoren, deaktiviertes DPMS und nicht verfügbare Energiesignale greifen weiterhin auf F9 und Minimieren zurück. Ein ausgeschalteter Bildschirm ohne OS-Signal ist nicht erkennbar.
+- Im Grafik-Ruhemodus wird kein 3D-Bild gerendert, keine Szenengeometrie aktualisiert und der UI-Ereignisloop auf höchstens fünf Durchläufe pro Sekunde reduziert. Die Fenstertitelleiste weist auf den Ruhezustand hin; das alte Bild kann stehen bleiben. Simulations-Snapshots werden nur noch etwa alle zwei Sekunden übertragen. Beim Wiederaufwachen wird ein vollständiger aktueller Snapshot angefordert. Das gewählte Zeittempo, Pausenzustand, Naturgesetze und KI bleiben unverändert.
+- ESC bleibt verfügbar und beendet die Simulation mit dem bisherigen Abschlussbericht. Der Terminalstatus wird im Grafik-Ruhemodus alle 15 Sekunden ausgegeben. Ein Standby des gesamten Rechners unterbricht auch die Simulation; nur den Bildschirm abschalten, wenn die Welt weiterlaufen soll.
+- Die gewählte maximale Zeitbeschleunigung ist ein Sollwert, nicht der garantierte Durchsatz. Die tatsächlich gemessene Leistung schwankt abhängig von Zustand der Welt und Rechenlast. Es werden keine Simulationsschritte ausgelassen.
+
 
 ## Korrekturen in Population 1.10.1
 

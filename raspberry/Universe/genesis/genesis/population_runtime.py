@@ -60,9 +60,10 @@ def _simulation_main(world,seed,days,directory,control,wake,queue):
         revision=-1
         sent_day=sent_material=-1
         ready=False
+        published_idle=None
         while model.day<days and not population.all_dead:
             with control.get_lock():
-                speed,paused,once,stopping,current_revision,cancel=control[:]
+                speed,paused,once,stopping,current_revision,cancel,graphics_idle=control[:]
                 control[2]=control[5]=0
             if stopping:
                 break
@@ -97,21 +98,25 @@ def _simulation_main(world,seed,days,directory,control,wake,queue):
                             one_day=False
                             backlog=0.
             now=perf_counter()
-            if not ready or now-attempted>=(.1 if rate<=600 else .40):
+            publish_interval=2. if graphics_idle else (.1 if rate<=600 else .40)
+            if not ready or published_idle!=graphics_idle or now-attempted>=publish_interval:
                 attempted=now
                 phase=perf_counter()
                 day=model.day
                 material=population.materials.revision
-                payload=frame_payload(model,population,second,day!=sent_day,material!=sent_material)
+                waking=published_idle==1 and not graphics_idle
+                payload=frame_payload(model,population,second,waking or day!=sent_day,waking or material!=sent_material)
                 absolute=day+second/DAY_SECONDS
                 if now-published>.05:
                     actual_rate=(absolute-published_time)/max(.001,now-published)
                 payload["actual_rate"]=actual_rate
+                payload["graphics_idle_active"]=bool(graphics_idle)
                 try:
                     queue.put_nowait(payload)
                     published,published_time=now,absolute
                     sent_day,sent_material=day,material
                     ready=True
+                    published_idle=graphics_idle
                     population.performance["published_frames"]+=1
                 except Full:
                     population.performance["skipped_frames"]+=1
@@ -160,8 +165,9 @@ class PopulationWorker:
         self.path=None
         self.elapsed=0.
         self.actual_rate=0.
+        self.graphics_idle_active=False
         ctx=get_context("spawn")
-        self.control=ctx.Array("q",[0,1,0,0,0,0],lock=True)
+        self.control=ctx.Array("q",[0,1,0,0,0,0,0],lock=True)
         self.wake=ctx.Event()
         self.queue=ctx.Queue(maxsize=1)
         self.process=ctx.Process(target=_simulation_main,args=(world,self.model.seed,days,self.directory,self.control,self.wake,self.queue),name="genesis-population-simulation",daemon=True)
@@ -189,6 +195,15 @@ class PopulationWorker:
         with self.control.get_lock():
             self.control[1]=int(bool(value))
             self.control[4]+=1
+        self.wake.set()
+
+    @property
+    def graphics_idle(self):
+        return bool(self.control[6])
+
+    def set_graphics_idle(self,value):
+        with self.control.get_lock():
+            self.control[6]=int(bool(value))
         self.wake.set()
 
     def start(self):

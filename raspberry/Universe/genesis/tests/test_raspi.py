@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class RaspberryProfileTests(unittest.TestCase):
     def test_version(self):
         result = subprocess.run([sys.executable, "-m", "genesis", "--version"], cwd=ROOT, capture_output=True, text=True, check=True)
-        self.assertIn("Raspberry 1.0 | Population 1.10.1", result.stdout)
+        self.assertIn("Raspberry 1.1 | Population 1.10.2", result.stdout)
 
     def test_thread_defaults_and_existing_override(self):
         with patch.dict(os.environ, {"OMP_NUM_THREADS": "2"}, clear=True):
