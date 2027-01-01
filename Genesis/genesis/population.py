@@ -18,8 +18,9 @@ from .ecosystem import Ecosystem, FOOD_DECAY, new_run_directory
 from .local_weather import LocalWeather, SUMMER_START
 from .materials import MaterialWorld, CODE
 from .inquiry import InquiryMemory, Study, NO_EFFECT
+from .foresight import Foresight
 
-VERSION = "1.8"
+VERSION = "1.9"
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")
@@ -276,6 +277,9 @@ class Individual:
     distress_signal: bool = False
     peer_memories: dict = field(default_factory=dict)
     affinities: dict = field(default_factory=dict)
+    foresight: Foresight = field(default_factory=Foresight)
+    anticipated: tuple = ()
+    practical_choice: tuple|None = None
     inquiry: InquiryMemory = field(default_factory=InquiryMemory)
     inquiry_context: tuple = ()
     research_study: Study|None = None
@@ -442,6 +446,7 @@ class Population:
         self.key_events=deque(maxlen=1500)
         self.milestones={}
         self.ledger=Counter()
+        self.performance=Counter()
         self.ticks=0
         self.time=0.
         self.end=0.
@@ -748,14 +753,92 @@ class Population:
             return 0 if item is None else 1+min(3,int(max(0.,item.wet)*4))
         return (state[3],state[4],state[20],state[21],int(state[7]!=4 and state[8]==0),
                 state[22],state[31],state[32],state[33],state[34],state[36],state[30],
-                int(bool(local and local.burning) or any(v.burning for v in held)),
+                int(bool(local and local.burning) or any(v.burning for v in held) or any(v.burning for v in self.materials.ground_items(p.body.position))),
                 wet(local),wet(held[0] if held else None),wet(held[1] if len(held)>1 else None),wet(worn),
                 p.animal_seen[2]+1 if p.animal_seen else 0,int(p.animal_seen[4]) if p.animal_seen else 0,state[19])
+
+    def _needs(self,p):
+        b=p.body
+        return b.hunger,b.thirst,b.fatigue,p.thermal_load,p.heat_load
+
+    def _practical_choice(self,p,state):
+        b=p.body
+        if b.thirst>.80 or b.fatigue>.92 or p.fear>.45 or p.smoke>.28 or p.fire_heat>9. or (b.hunger>.80 and (state[3] or b.memory.food)):
+            return None
+        if p.foresight.pending is not None:
+            _,cell,_,tick=p.foresight.pending
+            if cell==b.position and self.ticks-tick<=1:
+                p.last_mode="observe_delayed_effect"
+                p.goal=None
+                p.route=()
+                return WATCH,1
+        warmth=max(p.cold,p.anticipated[3])
+        hunger=p.anticipated[0] if not state[3] else 0.
+        demand=max(warmth,hunger)
+        if demand<.12 or not (p.foresight.practices or p.foresight.warm_places or p.fire_heat>=2.):
+            return None
+        if p.bot.rng.random()>=min(.85,.15+demand*p.bot.drives.survival):
+            return None
+        if warmth>=.12 and b.hunger<.80 and p.fire_heat>=2. and p.cold<.20:
+            p.last_mode="use_experienced_warmth"
+            p.goal=None
+            p.route=()
+            return 6,1
+        for cell,(gain,tick) in (sorted(p.foresight.warm_places.items(),key=lambda v:distance(b.position,v[0]))[:2] if warmth>=.12 and b.hunger<.80 else ()):
+            if cell!=b.position and cell in p.known_cells and self.ticks-tick<720 and distance(b.position,cell)<80.:
+                route=self._path(p,cell)
+                if route:
+                    p.goal,p.route=cell,route
+                    p.last_mode="seek_experienced_warmth"
+                    p.foresight.stats["warm_place_returns"]+=1
+                    return route[0],min(MAX_STRIDE,len(route))
+        allowed=[w>0. for w in p.bot.action_weights(state)]
+        for a in range(4):
+            allowed[a]=False
+        allowed[BOND]=allowed[OFFSPRING]=allowed[SIGNAL]=False
+        context=p.inquiry_context or self._inquiry_context(p,state)
+        plan=p.foresight.useful_practice(context,allowed,self.ticks,(hunger,0.,0.,warmth if b.hunger<.80 else 0.,0.))
+        if plan is None:
+            return None
+        key,kind,action,target=plan
+        if kind=="seek":
+            practice=p.foresight.practices[key]
+            desired=[code//3 for code in practice.context[:3] if code]
+            held=[code//3 for code in context[7:9] if code]
+            missing=[v for v in desired if v not in held]
+            local=p.material_candidate
+            if missing and len(p.hands)<2 and state[38] and local and CODE.get(local.kind) in missing:
+                kind,action="prepare",PICK_MATERIAL
+            elif missing:
+                targets=((distance(b.position,c),i,c) for i,c in p.material_seen.items()
+                         if CODE.get(p.material_kinds.get(i)) in missing and c!=b.position and
+                         (c not in p.last_visible or i in self.materials.cells.get(c,())) and distance(b.position,c)<80.)
+                best=min(targets,default=None)
+                if best is not None:
+                    target=best[2]
+            if kind=="seek":
+                if target==b.position or target not in p.known_cells or distance(b.position,target)>100.:
+                    p.foresight.cooldowns[key]=self.ticks+30
+                    return None
+                route=self._path(p,target)
+                if not route:
+                    p.foresight.cooldowns[key]=self.ticks+30
+                    return None
+                p.goal,p.route=target,route
+                p.foresight.attempt(key,"seek",self.ticks)
+                p.last_mode="prepare_experienced_action"
+                return route[0],min(MAX_STRIDE,len(route))
+        p.goal=None
+        p.route=()
+        p.foresight.attempt(key,kind,self.ticks)
+        p.practical_choice=(key,kind)
+        p.last_mode="repeat_experienced_action" if kind=="repeat" else "prepare_experienced_action"
+        return action,1
 
     def _research_choice(self,p,state):
         b=p.body
         need=max(b.hunger,b.thirst,b.fatigue,p.thermal_load,p.heat_load)
-        if (need>=.65 or p.fear>.45 or p.smoke>.28 or p.fire_heat>9. or
+        if (need>=.65 or (p.anticipated and max(p.anticipated)>=.76) or p.fear>.45 or p.smoke>.28 or p.fire_heat>9. or
             not (p.inquiry.questions or p.animal_seen)):
             return None
         if p.bot.rng.random()>=.40*p.bot.drives.curiosity*(1.-.55*need):
@@ -837,8 +920,15 @@ class Population:
                     heappush(heap,(new+distance(nxt,target)/CELL,new,nxt))
         return None
 
+    def _count_forecast(self,p,kind):
+        indexes={"food":(0,),"water":(1,),"shelter":(2,3,4)}.get(kind,())
+        if any(p.anticipated[i]-self._needs(p)[i]>.05 for i in indexes):
+            p.foresight.stats["choices_with_forecast"]+=1
+
     def _choose(self,p,state):
         p.research_study=None
+        p.practical_choice=None
+        p.anticipated=p.foresight.forecast(self._needs(p))
         b=p.body
         if p.sleep_ticks>0 or b.fatigue>.985 and self.ticks>=p.wake_until:
             if p.sleep_ticks<=0:
@@ -854,6 +944,9 @@ class Population:
                 p.route=()
                 p.last_mode="avoid_perceived_danger"
                 return direction,MAX_STRIDE
+        practical=self._practical_choice(p,state)
+        if practical is not None:
+            return practical
         research=self._research_choice(p,state)
         if research is not None:
             return research
@@ -870,9 +963,9 @@ class Population:
                     options.append((score,"observed_example",seen_cell,SharedHabitat.bearing(b.position,seen_cell),action))
             else:
                 p.demonstration=None
-        for kind,need,sites,act in (("food",b.hunger,b.memory.food,4),
-                                    ("water",b.thirst,b.memory.water,5),
-                                    ("shelter",max(.5*b.fatigue,p.cold*.8,p.thermal_load*.85,p.hot*.85,p.heat_load*.9),p.known_shelter,6)):
+        for kind,need,sites,act in (("food",p.anticipated[0],b.memory.food,4),
+                                    ("water",p.anticipated[1],b.memory.water,5),
+                                    ("shelter",max(.5*p.anticipated[2],p.cold*.8,p.anticipated[3]*.85,p.hot*.85,p.anticipated[4]*.9),p.known_shelter,6)):
             if kind=="food" and state[3] or kind=="water" and state[4] or kind=="shelter" and state[20]:
                 destinations=[b.position]
             else:
@@ -941,19 +1034,20 @@ class Population:
         if p.fire_target is None and self.ticks-p.last_fire_cue_tick<40 and p.last_fire_bearing!=4 and p.fire_heat<8. and p.smoke<.28:
             options.append(((.28*p.bot.drives.curiosity+.45*p.cold)*independence,"fire_cue",None,p.last_fire_bearing,ORIENT))
         held=self.materials.hands(p)
-        if p.cold>.07 and self.materials.worn(p) is None:
+        cold_need=max(p.cold,p.anticipated[3])
+        if cold_need>.07 and self.materials.worn(p) is None:
             if held:
                 benefit=p.warmth_memory.get(held[0].kind,0.)
                 if benefit>.15 or self.rng.random()<.12*p.bot.drives.curiosity:
-                    options.append((min(.9,p.cold*(.55+benefit*.45)+.25*p.thermal_load),"learned_cover" if benefit>.15 else "trial_cover",b.position,WRAP_MATERIAL,WRAP_MATERIAL))
+                    options.append((min(.9,cold_need*(.55+benefit*.45)+.25*p.thermal_load),"learned_cover" if benefit>.15 else "trial_cover",b.position,WRAP_MATERIAL,WRAP_MATERIAL))
             if len(held)<2:
                 candidates=[(distance(b.position,c),i,c) for i,c in p.material_seen.items() if p.warmth_memory.get(p.material_kinds.get(i),0.)>.15 and c!=b.position and distance(b.position,c)<80. and (c not in p.last_visible or i in self.materials.cells.get(c,()))]
                 if candidates:
                     d,identity,target=min(candidates)
-                    options.append(((p.cold+.4*p.thermal_load)*.85/(1+d/35.),"remembered_cover",target,SharedHabitat.bearing(b.position,target),PICK_MATERIAL))
+                    options.append(((cold_need+.4*p.thermal_load)*.85/(1+d/35.),"remembered_cover",target,SharedHabitat.bearing(b.position,target),PICK_MATERIAL))
                 item=p.material_candidate
                 if item and p.warmth_memory.get(item.kind,0.)>.15 and not held:
-                    options.append((p.cold+.4*p.thermal_load,"known_cover",b.position,PICK_MATERIAL,PICK_MATERIAL))
+                    options.append((cold_need+.4*p.thermal_load,"known_cover",b.position,PICK_MATERIAL,PICK_MATERIAL))
         if self.materials.worn(p) and p.cold>.08 and p.warmth_memory.get(self.materials.worn(p).kind,0.)>.15:
             p.counters["learned_cover_retention_checks"]+=1
         if p.material_destination is not None and len(p.hands)<2:
@@ -976,6 +1070,7 @@ class Population:
             if target==b.position:
                 p.goal=None; p.route=()
                 p.last_mode="experienced_"+kind if p.skill_relief.get((kind,act),0)>0 else "probe_"+kind
+                self._count_forecast(p,kind)
                 return direct,1
             if target is not None:
                 if p.goal!=target or not p.route:
@@ -986,6 +1081,7 @@ class Population:
                 action=p.route[0]
                 stride=min(MAX_STRIDE,len(p.route))
                 p.last_mode="seek_"+kind
+                self._count_forecast(p,kind)
                 return action,stride
             if direct<4 and state[19]&(1<<direct) and kind in ("fire_cue","observed_fire","peer_sound"):
                 p.last_mode="orient_"+kind
@@ -1011,7 +1107,7 @@ class Population:
         else:
             action=p.bot.action(state)
         worn=self.materials.worn(p)
-        if action==UNWRAP_MATERIAL and worn and (p.cold>.07 or p.ambient<10.) and p.warmth_memory.get(worn.kind,0.)>.15:
+        if action==UNWRAP_MATERIAL and worn and (p.cold>.07 or p.anticipated[3]>.10 or p.ambient<10.) and p.warmth_memory.get(worn.kind,0.)>.15:
             if self.rng.random()<min(.92,p.warmth_memory[worn.kind]*.25+p.cold*.65+.3*p.thermal_load):
                 action=WATCH if state[7]!=4 else TURN_LEFT
                 p.last_mode="retain_experienced_cover"
@@ -1167,8 +1263,10 @@ class Population:
         elapsed=self.end-self.time
         if self.plan is None:
             return
+        environment_started=time.perf_counter()
         self.weather.advance(self.end,elapsed)
         self.materials.advance(self.end,elapsed,self.people)
+        self.performance["environment_seconds"]+=time.perf_counter()-environment_started
         before_contacts=[self._contact(p) for p in self.people]
         peer_ids=[p.peer_id for p in self.people]
         self._record_social_contacts(before_contacts,peer_ids,elapsed)
@@ -1181,12 +1279,16 @@ class Population:
                 actions[p.number]=WATCH
         outcomes=[]
         research_results=[]
+        warmth_gains=[]
+        practice_relief=[]
         for p,(action,count,origin,dest,state,mandatory) in zip(self.people,self.plan):
             b=p.body
             action=actions[p.number]
             if action is None or not b.alive:
                 outcomes.append(None)
                 research_results.append(None)
+                warmth_gains.append(0.)
+                practice_relief.append((0.,)*5)
                 continue
             before=(b.hunger,b.thirst,b.fatigue)
             old_health=b.health
@@ -1417,6 +1519,12 @@ class Population:
             elif action==6:
                 result="relief" if b.fatigue<before[2] or p.thermal_load<old_load or p.heat_load<old_hot else NO_EFFECT
             research_results.append(result)
+            warmth_gains.append(max(0.,p.felt-old_felt) if action>=PICK_MATERIAL else 0.)
+            practice_relief.append(tuple(max(0.,a-b) for a,b in zip((*before,old_load,old_hot),self._needs(p))))
+            p.foresight.observe_needs((*before,old_load,old_hot),self._needs(p))
+            if b.alive:
+                p.foresight.observe_delayed(b.position,p.fire_heat,self.ticks)
+                p.foresight.remember_warm_place(b.position,p.fire_heat,self.ticks)
             outcomes.append((thermal_feedback+old_deficit-b.deficit()+2*(b.health-old_health)+.25*(old_load-p.thermal_load)+.25*(old_hot-p.heat_load)+.16*(old_attachment-b.attachment_need),novelty,amount,mandatory))
         self.ticks+=1
         reward=self._resolve_offers(actions,prior_offers,before_contacts,peer_ids,prior_targets)
@@ -1473,6 +1581,15 @@ class Population:
                     result="peer_present" if after[7]!=4 and after[8]==0 else NO_EFFECT
                 p.inquiry.observe_effects(context_after,b.position,self.ticks)
                 p.inquiry.remember_transition(action,context_before,context_after)
+                if action>=PICK_MATERIAL:
+                    p.foresight.observe_transition(action,context_before,context_after)
+                    key=p.foresight.remember(action,context_before,result,b.position,self.ticks,warmth_gains[p.number],practice_relief[p.number])
+                    if key is not None and context_after[12]>context_before[12]:
+                        p.foresight.watch_effect(key,b.position,p.fire_heat,self.ticks)
+                if p.practical_choice is not None and p.practical_choice[1]=="repeat":
+                    key=p.practical_choice[0]
+                    item=p.foresight.practices.get(key)
+                    p.foresight.outcome(key,item is not None and result==item.result,self.ticks)
                 p.inquiry.record(action,context_before,result,b.position,self.ticks,study=study,
                                  verify_novel=action in (STRIKE_MATERIAL,SCRAPE_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,WRAP_MATERIAL,WATCH))
                 if study is not None and study.kind in ("prepare","seek"):
@@ -1499,17 +1616,27 @@ class Population:
         target=float(np.clip(seconds,0.,DAY_SECONDS))
         while self.end<=target and self.time<DAY_SECONDS and not self.all_dead:
             self.wildlife.human_positions=tuple(self.nav.xy(p.body.position) for p in self.people if p.body.alive)
+            phase=time.perf_counter()
             self.wildlife.advance(self.end,return_frame=False)
+            self.performance["wildlife_seconds"]+=time.perf_counter()-phase
+            phase=time.perf_counter()
+            prior_environment=self.performance["environment_seconds"]
             self._complete()
+            self.performance["human_seconds"]+=max(0.,time.perf_counter()-phase-(self.performance["environment_seconds"]-prior_environment))
+            self.performance["ticks"]+=1
             if self.time>=DAY_SECONDS:
                 self.plan=None
                 break
+            phase=time.perf_counter()
             self._begin(reuse_state=True)
+            self.performance["planning_seconds"]+=time.perf_counter()-phase
         if self.all_dead:
             target=self.time
         self.frame_time=target
         self.wildlife.human_positions=tuple((f.x,f.y) for f in self.frame(target) if f.alive)
+        phase=time.perf_counter()
         self.wildlife.advance(target,return_frame=False)
+        self.performance["wildlife_seconds"]+=time.perf_counter()-phase
         return self.frame(target)
 
     def new_day(self):
@@ -1597,6 +1724,11 @@ class Population:
                     "questions_with_evidence","preparation_steps","effects_lost","animal_observations",
                     "peer_examples","targeted_peer_examples","peer_observation_steps")}
         research["open_questions"]=sum(len(p.inquiry.questions) for p in alive)
+        forecast=Counter()
+        for p in self.people:
+            forecast.update(p.foresight.stats)
+        foresight={k:int(forecast[k]) for k in ("practices_learned","delayed_warmth_associations","practical_seek","practical_prepare","practical_repeat","practical_reproductions","warm_place_returns","obsolete_places","plans_deferred","choices_with_forecast")}
+        foresight["remembered_practices"]=sum(len(p.foresight.practices) for p in alive)
         return {"day":self.model.day,"local_second":round(self.frame_time,3),
                 "date":self.model.calendar_time(self.model.day+self.frame_time/DAY_SECONDS).isoformat(),
                 "development":{"initial_population":len(self.people),"alive":len(alive),
@@ -1604,7 +1736,7 @@ class Population:
                                "adults_alive":sum(not p.child for p in alive),
                                "children_alive":sum(p.child for p in alive),
                                "deaths_by_cause":dict(Counter(p.death or "unknown" for p in self.people if not p.body.alive)),
-                               "decisions":sum(p.bot.decisions for p in self.people),"research":research},
+                               "decisions":sum(p.bot.decisions for p in self.people),"research":research,"foresight":foresight},
                 "fire":{"successful_ignitions":int(stats["human_ignitions"]),
                         "spark_ignitions":int(stats["spark_ignitions"]),
                         "fire_transfer_ignitions":int(stats["contact_ignitions"])},
@@ -1635,7 +1767,7 @@ class Population:
         return {"version":VERSION,"seed":self.model.seed,
                 "world_fingerprint":self.model.world["meta"]["fingerprint"],
                 "start_date":self.model.calendar_time(0).isoformat(),
-                **final,"history":history}
+                **final,"history":history,"performance":{key:round(value,3) for key,value in self.performance.items()}}
 
     def report(self):
         result=self.summary() | {"version":VERSION,"seed":self.model.seed,"world_fingerprint":self.model.world["meta"]["fingerprint"],
@@ -1714,8 +1846,10 @@ def run_headless(world,output,days,seed=None):
             if population.all_dead:
                 print(compact_progress_line(population.progress()),flush=True)
                 break
+            phase=time.perf_counter()
             model.step()
             population.new_day()
+            population.performance["daily_ecosystem_seconds"]+=time.perf_counter()-phase
             print(compact_progress_line(population.progress()),flush=True)
             if population.all_dead:
                 break

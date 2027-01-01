@@ -1,4 +1,4 @@
-# Genesis Population 1.8 – Individuelle Beobachtung und Rechenleistung
+# Genesis Population 1.9 – Vorausschau und getrennte Simulation
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -10,6 +10,14 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 ```
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
+
+## Neuerungen in Population 1.9
+
+- Jeder Bewohner schätzt aus den eigenen beobachteten Veränderungen von Hunger, Durst, Müdigkeit, Kälte- und Hitzebelastung eine Entwicklung über etwa drei Stunden ab. Erst nach 20 Beobachtungen wird ein begrenzter erwarteter Anstieg berücksichtigt. Bekannte Nahrungs-, Wasser- und Schutzorte können dadurch früher ein Ziel werden. Das Modell kennt weder zukünftiges Wetter noch den Verlauf der nächsten Jahreszeit.
+- Erfolgreiche Materialhandlungen, ihre beobachteten Bedingungen und Veränderungen bleiben im individuellen Praxisgedächtnis. Ein später beobachteter Wärmegewinn am selben Ort kann mit einer eigenen kurz zuvor erfolgten Entzündung in Verbindung gebracht werden. Gespeicherte Wirkungen, etwa eine wärmende Bedeckung oder tatsächlich erfahrene Hungerentlastung, können unter ähnlichen Bedingungen absichtlich erneut angestrebt werden. Vorbereitung benutzt bekannte Zustandsübergänge und wahrgenommene oder erinnerte Materialien; kein hinterlegtes Erfolgsrezept. Ein erfolgloses Vorhaben kann zurückgestellt werden. Das ist eine begrenzte empirische Vorausschau, keine allgemeine Kausalitäts- oder Sprachfähigkeit.
+- Das 3D-Fenster und die vollständige chronologische Bevölkerungs-/Ökosystemsimulation laufen in getrennten Betriebssystemprozessen (Python multiprocessing mit spawn). Das Fenster liest begrenzte Momentaufnahmen; der Simulationsprozess überspringt bei Belastung ausschließlich überzählige Anzeige-Frames, nicht die 30-Sekunden-Entscheidungen. Die 22 Lernenden bleiben innerhalb des Simulationsprozesses getrennte Modelle. Es wird nicht behauptet, dass 22 parallele Prozesse denselben Weltzustand korrekt fortschreiben könnten.
+- Im individuellen HUD werden Bedarfsvorausschau und Praxisgedächtnis angezeigt; im Gesamt-HUD und im kompakten Bericht unter `development.foresight` stehen beobachtete Praktiken, Wiederholungen, Vorbereitungen und Entscheidungen mit einbezogener Prognose. Der Zusatz `performance` misst im Bericht kumulierte Zeiten für Tierwelt, Umwelt, Bewohner, Planung, Tagesökologie und Datenaufbereitung; Prozess-ID, Initialisierungszeit und veröffentlichte bzw. übersprungene Frames bei grafischem Betrieb. Das sind verstrichene Zeiten pro Phase, keine CPU-Auslastungsmessungen oder Hardwaregarantien. Die Zeitbeschleunigung ist weiterhin eine Obergrenze.
+- Keine Änderung von Naturgesetzen, Ernährung, Jahreszeiten, 22 Startpersonen, Tierzahlen oder zeitlicher Auflösung. Der Bericht bleibt eine Datei. Ein vollständig überlebendes Dorf oder ein bestimmter Durchsatz ist nicht garantiert. Die neue Entscheidungslogik kann bei identischem Seed gegenüber 1.8 andere Ergebnisse erzeugen.
 
 ## Neuerungen in Population 1.8
 
@@ -129,6 +137,6 @@ Ordnungsgemäß beendete oder abgebrochene Läufe werden ebenfalls ausgewertet. 
 
 Fachlicher Hintergrund: [Watkins & Dayan – Q-learning](https://www.gatsby.ucl.ac.uk/~dayan/papers/wd92.html), [Keramati & Gutkin – Homeostatic reinforcement learning](https://pmc.ncbi.nlm.nih.gov/articles/PMC4270100/), [OpenStax – Verhaltensbiologie](https://openstax.org/books/biology/pages/45-7-behavioral-biology-proximate-and-ultimate-causes-of-behavior), [NOAA – Solar Position Calculations](https://gml.noaa.gov/grad/solcalc/solareqns.PDF), [Assetquellen](genesis/assets/humans/SOURCES.md). Die Quellen begründen allgemeine Mechanismen, nicht die konkreten Modellparameter.
 
-Tests: `python -m unittest discover -s tests -p test_population.py -v` und `python -m unittest discover -s tests -p test_materials.py -v`, sowie `python -m unittest discover -s tests -p test_population13.py -v`. Der optionale grafische Kontrolltest ist auf Linux mit `GENESIS_RENDER_TESTS=1` aktivierbar.
+V1.9: `python -m unittest discover -s tests -p test_population19.py -v`. Tests: `python -m unittest discover -s tests -p test_population.py -v` und `python -m unittest discover -s tests -p test_materials.py -v`, sowie `python -m unittest discover -s tests -p test_population13.py -v`. Der optionale grafische Kontrolltest ist auf Linux mit `GENESIS_RENDER_TESTS=1` aktivierbar.
 
 Gemeinschaftstest: `python -m unittest discover -s tests -p test_community.py -v`. Auswertungs- und Navigationstests: `python -m unittest discover -s tests -p test_population15.py -v`. Die dokumentierten 1.1–1.3-Abschnitte beschreiben den jeweiligen historischen Entwicklungsstand.

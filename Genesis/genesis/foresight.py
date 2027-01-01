@@ -1,0 +1,168 @@
+from collections import Counter, OrderedDict, deque
+from dataclasses import dataclass
+
+HORIZON=360
+PRACTICE_LIMIT=48
+TRANSITION_LIMIT=48
+PLACE_LIMIT=32
+
+
+def signature(context):
+    return tuple(context[index] for index in (6,7,8,9,10,12,13,14,15,16))
+
+
+@dataclass
+class Practice:
+    action: int
+    context: tuple
+    result: str
+    location: tuple
+    tick: int
+    successes: int=1
+    heat_gain: float=0.
+    failures: int=0
+    need_relief: tuple=(0.,0.,0.,0.,0.)
+
+
+class Foresight:
+    def __init__(self):
+        self.rates=[0.]*5
+        self.samples=[0]*5
+        self.practices=OrderedDict()
+        self.transitions=deque(maxlen=TRANSITION_LIMIT)
+        self.warm_places=OrderedDict()
+        self.pending=None
+        self.active=None
+        self.active_steps=0
+        self.cooldowns={}
+        self.stats=Counter()
+
+    def observe_needs(self,before,after):
+        for i,(a,b) in enumerate(zip(before,after)):
+            if a>=.995 and b>=a:
+                continue
+            change=max(0.,b-a)
+            self.samples[i]+=1
+            weight=1./min(120,self.samples[i])
+            self.rates[i]+=(change-self.rates[i])*weight
+
+    def forecast(self,needs):
+        return tuple(min(1.,v+min(.24,self.rates[i]*HORIZON))
+                     if self.samples[i]>=20 else v for i,v in enumerate(needs))
+
+    def observe_transition(self,action,before,after):
+        a,b=signature(before),signature(after)
+        if a!=b:
+            value=(action,a,b)
+            if value not in self.transitions:
+                self.transitions.append(value)
+
+    def remember(self,action,context,result,cell,tick,heat_gain=0.,need_relief=(0.,0.,0.,0.,0.)):
+        if not result or result=="no_effect":
+            return None
+        key=(action,signature(context),result)
+        item=self.practices.get(key)
+        if item is None:
+            if len(self.practices)>=PRACTICE_LIMIT:
+                victim=min(self.practices,key=lambda k:(self.practices[k].heat_gain>0. or max(self.practices[k].need_relief)>.03,
+                            self.practices[k].successes,self.practices[k].tick))
+                self.practices.pop(victim)
+                self.cooldowns.pop(victim,None)
+            item=self.practices[key]=Practice(action,signature(context),result,cell,tick)
+            self.stats["practices_learned"]+=1
+        else:
+            item.successes+=1
+            item.location=cell
+            item.tick=tick
+            self.practices.move_to_end(key)
+        if heat_gain>.15:
+            item.heat_gain=max(item.heat_gain,min(20.,heat_gain))
+        item.need_relief=tuple(max(a,min(1.,b)) for a,b in zip(item.need_relief,need_relief))
+        return key
+
+    def watch_effect(self,key,cell,heat,tick):
+        if key is not None:
+            self.pending=(key,cell,heat,tick)
+
+    def observe_delayed(self,cell,heat,tick):
+        if self.pending is None:
+            return
+        key,where,old,when=self.pending
+        if where!=cell or tick-when>3:
+            self.pending=None
+            return
+        if tick>when and heat-old>.5:
+            item=self.practices.get(key)
+            if item is not None:
+                item.heat_gain=max(item.heat_gain,min(20.,heat-old))
+                self.stats["delayed_warmth_associations"]+=1
+            self.pending=None
+
+    def remember_warm_place(self,cell,heat,tick):
+        if heat>=2.:
+            if cell not in self.warm_places and len(self.warm_places)>=PLACE_LIMIT:
+                self.warm_places.popitem(last=False)
+            self.warm_places[cell]=(heat,tick)
+            self.warm_places.move_to_end(cell)
+        elif cell in self.warm_places:
+            self.warm_places.pop(cell)
+            self.stats["obsolete_places"]+=1
+
+    def useful_practice(self,context,allowed,tick,needs=(0.,0.,0.,1.,0.)):
+        current=signature(context)
+        choices=[]
+        for key,p in self.practices.items():
+            benefit=max(p.heat_gain*.2*needs[3],*(5.*a*b for a,b in zip(p.need_relief,needs)))
+            if benefit<=.025 or tick<self.cooldowns.get(key,0):
+                continue
+            mismatch=sum(x!=y for x,y in zip(current,p.context))
+            choices.append((benefit/(1.+.4*mismatch+.25*p.failures),p.tick,key,p))
+        if not choices:
+            return None
+        _,_,key,p=max(choices,key=lambda a:(a[0],a[1]))
+        if self.active!=key:
+            self.active,self.active_steps=key,0
+        if self.active_steps>=12:
+            self.cooldowns[key]=tick+120
+            self.active=None
+            self.stats["plans_deferred"]+=1
+            return None
+        here,first,second,wrap=current[:4]
+        want_here,want_first,want_second,want_wrap=p.context[:4]
+        direct=(first==want_first and second==want_second and
+                (bool(second) or here==want_here) and
+                (not want_wrap or wrap==want_wrap))
+        if direct and allowed[p.action]:
+            return key,"repeat",p.action,None
+        distance=sum(a!=b for a,b in zip(current[:4],p.context[:4]))
+        useful=[]
+        for action,before,after in self.transitions:
+            if allowed[action] and before[:4]==current[:4]:
+                remaining=sum(a!=b for a,b in zip(after[:4],p.context[:4]))
+                if remaining<distance:
+                    useful.append((remaining,action))
+        if useful:
+            return key,"prepare",min(useful)[1],None
+        if p.location is not None:
+            return key,"seek",p.action,p.location
+        return None
+
+    def attempt(self,key,kind,tick):
+        if key!=self.active:
+            self.active,self.active_steps=key,0
+        self.active_steps+=1
+        self.stats["practical_"+kind]+=1
+        if kind=="repeat":
+            self.cooldowns[key]=tick+2
+
+    def outcome(self,key,success,tick):
+        item=self.practices.get(key)
+        if item is not None:
+            if success:
+                self.stats["practical_reproductions"]+=1
+                item.failures=max(0,item.failures-1)
+                self.active_steps=0
+            else:
+                item.failures+=1
+                if item.failures%4==0:
+                    self.cooldowns[key]=tick+30

@@ -4,141 +4,17 @@ import numpy as np
 from panda3d.core import WindowProperties, TextNode, ClockObject, LineSegs, TransparencyAttrib, GeomNode, Point2, Point3, ConfigVariableDouble
 from direct.gui.OnscreenText import OnscreenText
 
-from .ecosystem_viewer import EcosystemViewer, EcosystemWorker, SPEEDS
+from .ecosystem_viewer import EcosystemViewer
+from .population_runtime import PopulationWorker, SPEEDS
 from .inhabitant import archaic_adam, archaic_eva, eye_start
 from .inhabitant_viewer import person_geometry, skin_shader, SceneryBatch
-from .population import Population, VERSION, COMMUNITY_RADIUS, population_directory, next_living_index
+from .population import VERSION, next_living_index
 from .solar import DAY_SECONDS, sun_state
 from .local_weather import SUMMER_START, FIRE_CELL
 from .material_viewer import MaterialVisual, material_geometry, wrap_geometry
 from .materials import SUBSTANCES
-from .population_hud import resident_snapshot, resident_panels, nearest_resident
+from .population_hud import resident_panels, nearest_resident
 from .hud_layout import fit_panel
-
-
-class PopulationWorker(EcosystemWorker):
-    calendar_offset_days=SUMMER_START
-    habitat_radius=COMMUNITY_RADIUS
-
-    def __init__(self,world,output,days,seed):
-        super().__init__(world,output,days,seed)
-        self.population=Population(self.model,community=True)
-        self.directory=population_directory(output)
-        self.human_frame=self.population.frame()
-        self.resident_frame=(self.human_frame,tuple(resident_snapshot(self.population,p) for p in self.population.people))
-        self.progress_frame=self.population.progress()
-        self.cache_frame=()
-        self.material_frame=self.population.materials.frame()
-        self.material_fire_frame=()
-        self.wildlife_frame=self.model.wildlife.frame(0.)
-        self.speed_index=0
-        self.speed_revision=0
-        self.cancel_day=False
-        self.weather_frame=self.population.weather.frame(0.)
-        self.burned_sites=()
-        self.paused=True
-
-    def faster(self):
-        with self.condition:
-            self.speed_index=(self.speed_index+1)%len(SPEEDS)
-            self.speed_revision+=1
-            self.condition.notify_all()
-
-    def realtime(self):
-        with self.condition:
-            self.speed_index=0
-            self.speed_revision+=1
-            self.cancel_day=True
-            self.once=False
-            self.paused=False
-            self.condition.notify_all()
-
-    def _publish(self,second):
-        self.human_frame=self.population.frame(second)
-        self.resident_frame=(self.human_frame,tuple(resident_snapshot(self.population,p) for p in self.population.people))
-        self.cache_frame=tuple((self.population.nav.xy(cell),float(stock.sum())) for cell,stock in self.population.cache.items()
-                               if stock.sum()>.001)
-        self.material_frame=self.population.materials.frame()
-        self.material_fire_frame=self.population.weather.material_fires
-        self.plant_frame=self.model.wildlife.plant_frame()
-        self.wildlife_frame=self.model.wildlife.frame(second)
-        self.weather_frame=self.population.weather.frame(second)
-        self.burned_sites=tuple(sorted(self.population.weather.burned_sites))
-        self.progress_frame=self.population.progress()
-        self.clock=(self.model.day,second/DAY_SECONDS)
-
-    def _run(self):
-        started=last=published=perf_counter()
-        published_time=0.
-        backlog=0.
-        second=0.
-        one_day=False
-        revision=self.speed_revision
-        try:
-            while self.model.day<self.days and not self.population.all_dead:
-                with self.condition:
-                    if self.paused and not self.once and not one_day:
-                        self.condition.wait_for(lambda:self.stopping or not self.paused or self.once)
-                        last=perf_counter()
-                        backlog=0.
-                    if self.stopping:
-                        break
-                    if self.cancel_day:
-                        self.cancel_day=False
-                        one_day=False
-                    if revision!=self.speed_revision:
-                        revision=self.speed_revision
-                        last=perf_counter()
-                        backlog=0.
-                    if self.once:
-                        self.once=False
-                        one_day=True
-                    rate=SPEEDS[self.speed_index]
-                now=perf_counter()
-                backlog=min(DAY_SECONDS,backlog+max(0.,now-last)*rate)
-                last=now
-                amount=min(DAY_SECONDS-second,600.,DAY_SECONDS if one_day else backlog)
-                backlog=max(0.,backlog-amount)
-                if amount>0.:
-                    target=second+amount
-                    self.population.advance(target)
-                    second=self.population.frame_time
-                    self._publish(second)
-                    if self.population.all_dead:
-                        break
-                    if second>=DAY_SECONDS-1e-8:
-                        self.model.step()
-                        self.population.new_day()
-                        second=0.
-                        self.snapshot=self.model.snapshot()
-                        self._publish(second)
-                        if one_day:
-                            one_day=False
-                            backlog=0.
-                            with self.condition:
-                                self.paused=True
-                    now=perf_counter()
-                    if now-published>.25:
-                        absolute=self.model.day+second/DAY_SECONDS
-                        self.actual_rate=(absolute-published_time)/max(.001,now-published)
-                        published, published_time=now,absolute
-                with self.condition:
-                    if not self.stopping and not one_day:
-                        self.condition.wait(timeout=.025 if rate<=3600 else .001)
-            self._publish(second)
-            self.snapshot=self.model.snapshot()
-        except Exception as error:
-            import traceback
-            self.error=str(error)
-            traceback.print_exc()
-        finally:
-            self.elapsed=perf_counter()-started
-            try:
-                self.path=self.population.save(self.directory,self.elapsed)
-                print("Final observation:",self.path,flush=True)
-            except Exception as error:
-                self.error=(self.error+"; " if self.error else "")+str(error)
-            self.done=True
 
 
 def prepare_people():
@@ -716,6 +592,7 @@ class PopulationViewer(EcosystemViewer):
 
     def update(self,task):
         if hasattr(self,"worker"):
+            self.worker.poll()
             self._update_render_limit()
         if self.tracking is not None and self.keys.intersection(("w","a","s","d","q","e","arrow_left","arrow_right","arrow_up","arrow_down")):
             self.free()
@@ -725,7 +602,7 @@ class PopulationViewer(EcosystemViewer):
         if not self.human_visuals or not hasattr(self,"human_info"):
             return result
         self._update_people()
-        status="ERROR" if self.worker.error else "FINISHED" if self.worker.done else "PAUSED" if self.worker.paused else "RUNNING"
+        status="ERROR" if self.worker.error else "FINISHED" if self.worker.done else "INITIALIZING" if not self.worker.ready else "PAUSED" if self.worker.paused else "RUNNING"
         title=f"GENESIS / POPULATION {VERSION} | {status}"
         if self.text.getText()!=title:
             self.text.setText(title)
@@ -779,6 +656,8 @@ class PopulationViewer(EcosystemViewer):
               f"Warmth: {clothing['effective_items']} effective covers | {fire['effective_sources']} helpful ground fires",
               f"Community: {c['contact_encounters']} encounters | {c['distinct_contact_pairs']} pairs",
               f"Sharing: {c['food_shares']} | Successful imitation: {c['successful_imitations']}"]
+        foresight=d.get("foresight",{})
+        rows.append(f"Experience: {foresight.get('remembered_practices',0)} remembered | {foresight.get('practical_reproductions',0)} reproduced | {foresight.get('choices_with_forecast',0)} forecast choices")
         research=d.get("research",{})
         rows.append(f"Research: {research.get('open_questions',0)} open | {research.get('intentional_tests',0)} tests | {research.get('reproduced_results',0)} repeated | {research.get('repeated_contrasts',0)} contrasts")
         display,scale=fit_panel("\n".join(rows),aspect,top=.68,bottom=.15,maximum=.030,columns=74)
