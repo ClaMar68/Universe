@@ -1,9 +1,59 @@
-# Genesis für Raspberry Pi
+# Genesis Raspberry 1.0
 
-Separater Entwicklungsbereich für den zukünftigen Genesis-Dauerbetrieb auf Raspberry Pi 5 mit 8 GB RAM und Raspberry Pi OS (64 Bit).
+Eigenständige Linux-/ARM64-Ausgabe von Genesis Population 1.10.1 für Raspberry Pi 5 mit 8 GB RAM. Die Windows-Version unter `Genesis/` wird nicht verändert. Welt, 22 unabhängige Lernagenten, Flora, Fauna, Naturgesetze, Materialien, Wassertransport und Lernverfahren entsprechen dem Stand der Windows-Version 1.10.1.
 
-GitHub: `main/raspberry/Universe/genesis/`
+## Voraussetzungen
 
-Vorgesehener Installationspfad auf dem Raspberry Pi (Benutzer `raspi`): `/home/raspi/Universe/genesis/`.
+Raspberry Pi OS 64 Bit mit Desktop und funktionierendem OpenGL-Treiber (für 3D), Python 3.10 oder höher, NumPy und Panda3D 1.10.16. Die Installation verwendet eine eigene virtuelle Python-Umgebung; eine vorhandene `.venv` im Zielverzeichnis wird weiterverwendet.
 
-Die bestehende Windows-Version unter `Genesis/` bleibt unverändert. Dieses Verzeichnis enthält zunächst nur die Projektstruktur. Eine lauffähige Portierung, Installation, Netzwerkverbindung und Weltzustandssicherung sind noch nicht umgesetzt.
+```bash
+uname -m
+python3 --version
+sudo apt install -y git python3-venv libgl1 libegl1 libglx-mesa0 mesa-utils
+```
+
+Die Architektur soll `aarch64` sein. Hardwarebeschleunigung und Leistung müssen auf dem konkreten Pi geprüft werden.
+
+## Erstinstallation
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse --single-branch --branch main https://github.com/ClaMar68/Universe.git "$HOME/Universe-source"
+git -C "$HOME/Universe-source" sparse-checkout set raspberry/Universe/genesis
+bash "$HOME/Universe-source/raspberry/Universe/genesis/install.sh"
+```
+
+Bei Benutzer `raspi` ist der Programmpfad `/home/raspi/Universe/genesis`. Der Quellcode wird separat unter `$HOME/Universe-source` gehalten. Die Installation übernimmt die Programmdateien, Modelle, Tests und fehlende Standardkonfigurationen. Vorhandene Konfigurationsdateien, Simulationsergebnisse und die virtuelle Umgebung bleiben erhalten. Laufende Programme vor einem Update beenden.
+
+## Grafik prüfen und starten
+
+Im Terminal der grafischen Raspberry-Desktop-Sitzung:
+
+```bash
+cd "$HOME/Universe/genesis"
+./start.sh --check-graphics
+./start.sh --population --days 730 --seed 20334247
+```
+
+Der Grafiktest prüft OpenGL und kompiliert die fünf Umgebung-/Hautshader. Software-Rendering wird als Warnung gemeldet. Die Grafik läuft zunächst mit 1280 × 720, maximal 30 FPS im Normalbetrieb und mit der vorhandenen Begrenzung auf 15 FPS im beschleunigten Modus. Die Berechnung läuft wie in Population 1.10.1 getrennt vom Grafikprozess. Es werden keine Simulationsschritte ausgelassen, um eine höhere Geschwindigkeit vorzutäuschen.
+
+Die Simulation ist nach dem Start pausiert. Leertaste startet/pausiert; F erhöht das Zeittempo, O stellt Echtzeit ein; J wechselt zur nächsten lebenden Person, V zur freien Beobachtung. ESC beendet das Fenster und speichert den Beobachtungsbericht. `--days` begrenzt die simulierte Dauer, `--seed` erlaubt wiederholbare Startbedingungen.
+
+## Ohne Grafik starten
+
+```bash
+cd "$HOME/Universe/genesis"
+./start.sh --population --no-open --days 730 --seed 20334247
+```
+
+Dies berechnet eine eigene Simulation ohne 3D-Fenster. Ergebnisse stehen unter `output/`. Ein nachträgliches Verbinden eines grafischen Beobachters mit einem laufenden Headless-Prozess, ein Netzbetrieb über beide Pis und das Fortsetzen eines vollständig gespeicherten KI-Zustandes sind noch nicht implementiert.
+
+## Aktualisieren
+
+```bash
+git -C "$HOME/Universe-source" pull --ff-only origin main
+bash "$HOME/Universe-source/raspberry/Universe/genesis/install.sh"
+```
+
+Weitere Informationen zur Simulation: [POPULATION.md](POPULATION.md).
+
+Quellen: [Panda3D 1.10.16](https://pypi.org/project/Panda3D/1.10.16/), [Panda3D Konfiguration](https://docs.panda3d.org/1.10/python/programming/configuration/configuring-panda3d), [Genesis Population 1.10.1](https://github.com/ClaMar68/Universe/commit/2edacf8cc38637bdda2926365d52d54a952abe6a).

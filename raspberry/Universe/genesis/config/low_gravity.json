@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "Low-gravity experiment",
+  "gravity_law": "newtonian",
+  "constants": {
+    "gravitational_constant_m3_kg_s2": 6.67430e-11
+  },
+  "planet": {
+    "radius_m": 6371000.0,
+    "surface_gravity_m_s2": 1.44
+  }
+}
