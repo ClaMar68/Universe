@@ -30,11 +30,20 @@ SUBSTANCES = {
     "sinew": Substance(.17,.02,.96,.04,.15,.055,(.72,.60,.44)),
     "meat": Substance(.04,0.,.70,0.,.15,.18,(.43,.28,.20)),
     "carcass": Substance(.05,0.,.25,.04,0.,.075,(.40,.30,.21)),
+    "seed_shell": Substance(.43,.28,.10,0.,.70,.006,(.44,.27,.12)),
+    "gourd_husk": Substance(.32,.33,.15,0.,.65,.008,(.68,.51,.25)),
+    "hollow_wood": Substance(.25,.16,.22,.12,.95,.003,(.38,.26,.15)),
 }
 KINDS = tuple(SUBSTANCES)
 CODE = {kind:i+1 for i,kind in enumerate(KINDS)}
 COARSE = {"stone","flint","pyrite","bone"}
 MASS_LIMIT=7.0
+NATURAL_CAVITIES={"seed_shell":(1.7,.008),"gourd_husk":(3.4,.004),"hollow_wood":(.85,.025)}
+FOLDABLE={"leaf":(.85,.55),"bark":(1.25,.15),"hide":(2.6,.045),"clay":(1.4,.035)}
+
+def water_band(liters):
+    return min(4,int(liters/.15)+1) if liters>.002 else 0
+
 
 @dataclass
 class Material:
@@ -56,6 +65,22 @@ class Material:
     parts: dict = field(default_factory=dict)
     manufactured: bool = False
     human_lit: bool = False
+    capacity_l: float = 0.
+    water_l: float = 0.
+    leak_rate: float = 0.
+    aperture_m2: float = 0.
+    firing_seconds: float = 0.
+    fired: bool = False
+    carved_kg: float = 0.
+
+    @property
+    def load_kg(self):
+        return self.mass+self.water_l
+
+    @property
+    def form(self):
+        return self.kind+(":fired_cavity" if self.fired else ":cavity" if self.capacity_l>0. else "")
+
 
     @property
     def substance(self):
@@ -76,6 +101,7 @@ class MaterialFrame:
     sharpness: float
     species: str
     guild: int
+    capacity_l: float=0.
 
 class MaterialWorld:
     def __init__(self,model,nav,weather):
@@ -94,6 +120,14 @@ class MaterialWorld:
         self.burning=set()
         self.used_manufactured_tools=set()
         self.human_ground_fires=()
+        self.vessels=set()
+        self.wet_vessels=set()
+        self.filled_vessels=set()
+        self.drunk_vessels=set()
+        self.transported_vessels=set()
+        self.formed_vessels=set()
+        self.handled_vessels=set()
+        self.heated_clay=set()
         self._generate()
 
     def _add(self,kind,mass,cell,**kwargs):
@@ -101,6 +135,11 @@ class MaterialWorld:
             return None
         item=Material(self.next_id,kind,float(mass),tuple(cell),**kwargs)
         self.items[item.identity]=item
+        if kind in NATURAL_CAVITIES and item.capacity_l<=0.:
+            factor,leak=NATURAL_CAVITIES[kind]
+            self._make_cavity(item,min(1.6,item.mass*factor),leak)
+        elif item.capacity_l>0.:
+            self.vessels.add(item.identity)
         self.cells[item.cell].add(item.identity)
         self.next_id+=1
         self.revision+=1
@@ -117,6 +156,10 @@ class MaterialWorld:
     def _remove(self,item):
         if item.owner is None:
             self._remove_from_ground(item)
+        self._lose_water(item,item.water_l,"destroyed")
+        self.vessels.discard(item.identity)
+        self.wet_vessels.discard(item.identity)
+        self.heated_clay.discard(item.identity)
         self.items.pop(item.identity,None)
         self.burning.discard(item.identity)
         self.revision+=1
@@ -137,13 +180,14 @@ class MaterialWorld:
         finite_organic=0.
         rng=self.rng
         counts={"stone":320,"flint":100,"pyrite":48,"wood":230,"bark":85,"fiber":90,"grass":125,"leaf":90,"clay":70}
-        masses={"stone":(.12,1.3),"flint":(.10,.9),"pyrite":(.15,.55),"wood":(.10,.85),"bark":(.06,.32),"fiber":(.02,.12),"grass":(.05,.23),"leaf":(.02,.14),"clay":(.18,.50)}
+        counts.update({"seed_shell":9,"gourd_husk":6,"hollow_wood":12})
+        masses={"stone":(.12,1.3),"flint":(.10,.9),"pyrite":(.15,.55),"wood":(.10,.85),"bark":(.06,.32),"fiber":(.02,.12),"grass":(.05,.23),"leaf":(.02,.14),"clay":(.18,.50),"seed_shell":(.05,.24),"gourd_husk":(.09,.40),"hollow_wood":(.20,.85)}
         trees=[(obj.x,obj.y) for obj in self.model.wildlife.region.obstacles if obj.kind=="tree"]
         banks=self.model.wildlife.bank_points
         for kind,n in counts.items():
             for _ in range(round(n*(self.model.wildlife.region.radius/256.)**2)):
                 for _attempt in range(24):
-                    if kind in ("wood","bark","leaf") and trees and rng.random()<.86:
+                    if kind in ("wood","bark","leaf","seed_shell","gourd_husk","hollow_wood") and trees and rng.random()<.86:
                         x,y=rng.choice(trees)
                         x+=rng.uniform(-7.,7.)
                         y+=rng.uniform(-7.,7.)
@@ -211,6 +255,10 @@ class MaterialWorld:
                 item=self.get(i)
                 if item:
                     p.material_kinds[i]=item.kind
+                    if item.capacity_l>0.:
+                        p.water_vessels_seen[i]=(c,item.form)
+                        if len(p.water_vessels_seen)>128:
+                            p.water_vessels_seen.pop(next(iter(p.water_vessels_seen)))
                 if i not in p.material_seen:
                     p.material_seen[i]=c
                     p.counters["materials_seen"]+=1
@@ -229,13 +277,207 @@ class MaterialWorld:
                 held[1].perception() if len(held)>1 else 0,
                 worn.perception() if worn else 0,
                 int(bool(local)),int(p.fire_heat>2.),int(bool(here and here.kind=="carcass")),
-                int(bool(here and here.kind!="carcass" and here.mass+sum(h.mass for h in held)<=MASS_LIMIT*getattr(p,"food_scale",1.))))
+                int(bool(here and here.kind!="carcass" and here.load_kg+sum(h.load_kg for h in held)<=MASS_LIMIT*getattr(p,"food_scale",1.))))
 
     def insulation(self,p):
         item=self.worn(p)
         if not item:
             return 0.
         return min(1.,item.area/.95)*item.substance.insulation*(1-.65*item.wet)
+
+    def _make_cavity(self,item,capacity,leak):
+        item.capacity_l=max(.0,float(capacity))
+        item.leak_rate=leak
+        item.aperture_m2=min(.12,.018*(max(.01,capacity)/.2)**(2/3))
+        self.vessels.add(item.identity)
+
+    def draw_water(self,limit):
+        i=self.model.wildlife.home[5]
+        amount=max(0.,min(float(limit),self.model.wildlife.water_budget,float(self.model.surface_water[i])))
+        if amount:
+            self.model.wildlife.water_budget-=amount
+            self.model.surface_water[i]-=amount
+            self.model.puddles[i]=max(0.,self.model.puddles[i]-amount)
+        return amount
+
+    def _add_water(self,item,amount):
+        if amount<=0.:
+            return
+        item.water_l+=amount
+        self.wet_vessels.add(item.identity)
+        item.wet=max(item.wet,.35)
+
+    def _lose_water(self,item,amount,reason):
+        amount=min(item.water_l,max(0.,amount))
+        item.water_l-=amount
+        self.stats["water_"+reason+"_l"]+=amount
+        if item.water_l<=1e-10:
+            self.stats["water_"+reason+"_l"]+=item.water_l
+            item.water_l=0.
+            self.wet_vessels.discard(item.identity)
+        return amount
+
+    def accessible_water(self,p,held=None,local=None):
+        held=self.hands(p) if held is None else held
+        local=self.ground_items(p.body.position) if local is None else local
+        return next((v for v in (*held,*local) if v.water_l>.002 and not v.burning and not v.wrapped),None)
+
+    def available_space(self,p,item,held):
+        return max(0.,min(item.capacity_l-item.water_l,MASS_LIMIT*p.food_scale-sum(v.load_kg for v in held))) if item in held else max(0.,item.capacity_l-item.water_l)
+
+    def _drink_vessel(self,p,item):
+        amount=min(item.water_l,.42*p.food_scale,p.body.thirst*2.3*p.food_scale)
+        if amount<=0.:
+            return False
+        self._lose_water(item,amount,"drunk")
+        self.drunk_vessels.add(item.identity)
+        self.handled_vessels.add(item.identity)
+        p.body.thirst=max(0.,p.body.thirst-amount/(2.3*p.food_scale))
+        p.counters["water_l_drunk"]+=amount
+        p.counters["vessel_water_l_drunk"]+=amount
+        p.counters["water_drunk"]+=1
+        p.water_uses.add(item.form)
+        self.stats["vessel_drinks"]+=1
+        return True
+
+    def _shape(self,p,held,here):
+        if not held:
+            return None
+        item=held[0]
+        if item.capacity_l>0 or item.burning or item.wrapped:
+            return None
+        if item.kind in FOLDABLE and item.mass>.025:
+            factor,leak=FOLDABLE[item.kind]
+            self._make_cavity(item,min(1.8,item.mass*factor),leak)
+        elif item.kind=="wood" and item.mass>.12:
+            tools=[v for v in (*held[1:],here) if v is not None and v.sharpness>.50 and not v.burning]
+            if not tools:
+                return None
+            tool=max(tools,key=lambda v:v.sharpness)
+            target=(item.mass+item.carved_kg)*.22
+            removed=min(.014,max(0.,target-item.carved_kg))
+            if removed<=1e-8:
+                return None
+            item.mass-=removed
+            item.carved_kg+=removed
+            self._add("fiber",removed,p.body.position,wet=item.wet,area=removed*2)
+            tool.sharpness=max(.05,tool.sharpness-.009)
+            self.stats["successful_tool_uses"]+=1
+            if tool.manufactured:
+                self.used_manufactured_tools.add(tool.identity)
+                self.stats["successful_manufactured_tool_uses"]+=1
+            if item.carved_kg<target-1e-8:
+                self.revision+=1
+                return item,"carved_material"
+            self._make_cavity(item,min(1.0,item.carved_kg*3.2),.02)
+        else:
+            return None
+        self.formed_vessels.add(item.identity)
+        self.handled_vessels.add(item.identity)
+        self.stats["cavities_formed"]+=1
+        self.revision+=1
+        return item,"formed_cavity"
+
+    def transport_water(self,p,distance):
+        if distance<=0.:
+            return
+        for item in self.hands(p):
+            if item.water_l<=0.:
+                continue
+            self.transported_vessels.add(item.identity)
+            p.counters["water_l_m"]+=item.water_l*distance
+            self.stats["water_l_m"]+=item.water_l*distance
+            self._lose_water(item,item.water_l*min(.75,distance*(.004 if item.kind=="leaf" else .0007)),"spilled")
+
+    def _water_cycle(self,second,elapsed,people):
+        if not self.vessels:
+            return
+        air,rain,_,_,_=self.weather.atmosphere(second)
+        hours=elapsed/3600.
+        owners={p.name:p for p in people}
+        for i in sorted(self.wet_vessels):
+            item=self.items.get(i)
+            if item is None:
+                self.wet_vessels.discard(i)
+                continue
+            self._lose_water(item,min(item.water_l,item.capacity_l*item.leak_rate*hours),"leaked")
+            if item.water_l:
+                self._lose_water(item,item.aperture_m2*max(.015,.025+.003*air)*hours,"evaporated")
+            if item.burning:
+                self._lose_water(item,item.water_l,"destroyed")
+        if rain<=0. or self.model.wildlife.water_budget<=0.:
+            return
+        for i in sorted(self.vessels):
+            item=self.items.get(i)
+            if item is None or item.burning or item.wrapped or item.water_l>=item.capacity_l-1e-8:
+                continue
+            owner=owners.get(item.owner)
+            cell=owner.body.position if owner is not None else item.cell
+            if self.nav.sheltered(cell):
+                continue
+            space=self.available_space(owner,item,self.hands(owner)) if owner is not None else item.capacity_l-item.water_l
+            if space<=0.:
+                continue
+            x,y=self.nav.xy(cell)
+            a,b=self.weather.index(x,y)
+            factor=(float(self.weather.rain_pattern[b,a]) if hasattr(self.weather.rain_pattern,"shape") else float(self.weather.rain_pattern)) if self.weather.inside(a,b) else 0.
+            amount=self.draw_water(min(space,rain*factor*item.aperture_m2*hours))
+            self._add_water(item,amount)
+            self.stats["water_rain_l"]+=amount
+
+    def _fire_clay(self,elapsed):
+        hot=set()
+        sources=(*self.weather.fire_frame,*self.weather.material_fires)
+        cells={self.nav.cell(x,y) for x,y,strength in sources if strength>=.5}
+        for cell in sorted(cells):
+            for item in self.ground_items(cell):
+                if item.kind!="clay" or item.capacity_l<=0. or item.fired:
+                    continue
+                hot.add(item.identity)
+                if item.water_l>0.:
+                    self._lose_water(item,min(item.water_l,elapsed/3600.*.65),"evaporated")
+                    item.firing_seconds=0.
+                elif item.wet>.12:
+                    item.wet=max(.025,item.wet-elapsed/3600.*.40)
+                    item.firing_seconds=0.
+                else:
+                    item.firing_seconds+=elapsed
+                    if item.firing_seconds>=3600.:
+                        item.fired=True
+                        item.leak_rate=.002
+                        self.stats["clay_fired"]+=1
+                        self.revision+=1
+        for i in self.heated_clay-hot:
+            item=self.get(i)
+            if item is not None and not item.fired:
+                item.firing_seconds=0.
+        self.heated_clay=hot
+
+    def water_report(self,people):
+        carried=stored=placed=0.
+        for i in self.wet_vessels:
+            item=self.get(i)
+            if item is not None:
+                if item.owner is None:
+                    stored+=item.water_l
+                    if i in self.handled_vessels:
+                        placed+=item.water_l
+                else:
+                    carried+=item.water_l
+        s=self.stats
+        lost=sum(s["water_"+k+"_l"] for k in ("spilled","leaked","evaporated","destroyed"))
+        return {"natural_initial":sum(s["initial_"+k] for k in NATURAL_CAVITIES),
+                "formed":len(self.formed_vessels),"clay_fired":s["clay_fired"],"filled_by_people":len(self.filled_vessels),
+                "people_discovering_fill":sum(bool(p.water_fills) for p in people),
+                "people_discovering_drink":sum(bool(p.water_uses) for p in people),
+                "vessels_drunk_from":len(self.drunk_vessels),"vessels_transported":len(self.transported_vessels),
+                "fill_actions":s["vessel_fills"],"drink_actions":s["vessel_drinks"],
+                "source_l":round(s["water_filled_l"],6),"rain_l":round(s["water_rain_l"],6),
+                "drunk_l":round(s["water_drunk_l"],6),"carried_l":round(carried,6),"stored_l":round(stored,6),
+                "stored_in_handled_vessels_l":round(placed,6),"deposited_l":round(s["water_deposited_l"],6),
+                "transferred_l":round(s["water_transferred_l"],6),"transport_l_m":round(s["water_l_m"],6),
+                **{k+"_l":round(s["water_"+k+"_l"],6) for k in ("spilled","leaked","evaporated","destroyed")},
+                "balance_error_l":round(s["water_filled_l"]+s["water_rain_l"]-s["water_drunk_l"]-lost-carried-stored,8)}
 
     def _pair(self,p,held,here):
         if len(held)>=2:
@@ -257,7 +499,7 @@ class MaterialWorld:
         return -.004
 
     def _ignite(self,item,human=False):
-        if item.kind!="carcass" and item.substance.fuel>.45 and item.wet<.33 and not item.burning and item.mass>.012:
+        if item.kind!="carcass" and item.water_l<=.002 and item.substance.fuel>.45 and item.wet<.33 and not item.burning and item.mass>.012:
             item.burning=True
             item.human_lit=human
             self.burning.add(item.identity)
@@ -275,21 +517,26 @@ class MaterialWorld:
         if action=="pick_material" and here:
             contacted=[here]
             p.material_attempts[here.identity]+=1
-            if len(held)<2 and here.kind!="carcass" and sum(v.mass for v in held)+here.mass<=MASS_LIMIT*getattr(p,"food_scale",1.):
+            if len(held)<2 and here.kind!="carcass" and sum(v.load_kg for v in held)+here.load_kg<=MASS_LIMIT*getattr(p,"food_scale",1.):
                 self._remove_from_ground(here)
                 here.owner=p.name
                 p.hands.append(here.identity)
+                if here.capacity_l>0.:
+                    self.handled_vessels.add(here.identity)
                 result="picked"
         elif action=="put_material" and held:
             item=held[0]
             contacted=[item]
             p.hands.remove(item.identity)
             self._ground(item,p.body.position)
+            if item.capacity_l>0.:
+                self.handled_vessels.add(item.identity)
+                self.stats["water_deposited_l"]+=item.water_l
             result="placed"
         elif action=="wrap_material" and held and self.worn(p) is None:
             item=held[0]
             contacted=[item]
-            if item.substance.flexibility>.5 and item.area>.08 and not item.burning:
+            if item.substance.flexibility>.5 and item.area>.08 and not item.burning and item.capacity_l<=0.:
                 item.wrapped=True
                 p.wrap=item.identity
                 p.hands.remove(item.identity)
@@ -299,7 +546,7 @@ class MaterialWorld:
             contacted=[item]
             p.wrap=None
             item.wrapped=False
-            if len(held)<2 and sum(v.mass for v in held)+item.mass<=MASS_LIMIT*getattr(p,"food_scale",1.):
+            if len(held)<2 and sum(v.load_kg for v in held)+item.load_kg<=MASS_LIMIT*getattr(p,"food_scale",1.):
                 p.hands.append(item.identity)
             else:
                 self._ground(item,p.body.position)
@@ -331,7 +578,7 @@ class MaterialWorld:
         elif action=="scrape_material" and a and b:
             contacted=[a,b]
             tool,target=(a,b) if a.sharpness>=b.sharpness else (b,a)
-            if tool.sharpness>.50 and target.substance.hardness<.42 and not target.burning:
+            if tool.sharpness>.50 and target.substance.hardness<.42 and not target.burning and target.capacity_l<=0.:
                 if target.kind=="carcass":
                     part=next((k for k in ("hide","meat","sinew","bone") if target.parts.get(k,0)>.004),None)
                     if part:
@@ -375,6 +622,51 @@ class MaterialWorld:
                 self.stats["contact_ignitions"]+=1
             else:
                 result="heated"
+        elif action=="shape_material":
+            shaped=self._shape(p,held,here)
+            if shaped is not None:
+                item,result=shaped
+                contacted=[item]
+        elif action=="dip_material" and held and self.nav.drinkable(p.body.position):
+            item=next((v for v in held if v.capacity_l>v.water_l and not v.burning),held[0])
+            contacted=[item]
+            if item.capacity_l>0. and not item.burning:
+                amount=self.draw_water(self.available_space(p,item,held))
+                if amount>0.:
+                    self._add_water(item,amount)
+                    self.stats["water_filled_l"]+=amount
+                    self.stats["vessel_fills"]+=1
+                    self.filled_vessels.add(item.identity)
+                    self.handled_vessels.add(item.identity)
+                    p.water_fills.add(item.form)
+                    p.counters["water_collected_l"]+=amount
+                    result="retained_water"
+        elif action=="pour_material" and held:
+            item=next((v for v in held if v.water_l>.002),None)
+            if item is not None:
+                other=next((v for v in (*held,*candidates) if v is not item and v.capacity_l>v.water_l and not v.burning and not v.wrapped),None)
+                contacted=[item]
+                if other is not None:
+                    amount=min(item.water_l,other.capacity_l-other.water_l)
+                    if amount>0.:
+                        item.water_l-=amount
+                        if item.water_l<=1e-10:
+                            self.wet_vessels.discard(item.identity)
+                        self._add_water(other,amount)
+                        self.handled_vessels.update((item.identity,other.identity))
+                        if other.owner is None:
+                            self.stats["water_deposited_l"]+=amount
+                        self.stats["water_transferred_l"]+=amount
+                        contacted.append(other)
+                        result="transferred_water"
+                else:
+                    self._lose_water(item,item.water_l,"spilled")
+                    result="poured_out"
+        elif action=="taste_material" and self.accessible_water(p,held,candidates) is not None:
+            item=self.accessible_water(p,held,candidates)
+            contacted=[item]
+            if self._drink_vessel(p,item):
+                result="drank_retained_water"
         elif action=="taste_material" and held:
             item=held[0]
             contacted=[item]
@@ -432,10 +724,21 @@ class MaterialWorld:
                     self._detritus(item.mass)
                     self.stats["decayed_kg"]+=item.mass
                     self._remove(item)
+            if item.capacity_l>0. and item.identity in self.items:
+                if item.substance.decay:
+                    item.capacity_l*=1-min(.75,rate)
+                    self._lose_water(item,max(0.,item.water_l-item.capacity_l),"leaked")
+                if item.capacity_l<=.002:
+                    self._lose_water(item,item.water_l,"destroyed")
+                    item.capacity_l=0.
+                    self.vessels.discard(item.identity)
             item.heat*=.2
         self.revision+=1
 
     def advance(self,second,elapsed,people):
+        self._water_cycle(second,elapsed,people)
+        if self.weather.fire_frame or self.weather.material_fires or self.heated_clay:
+            self._fire_clay(elapsed)
         for fx,fy,intensity in self.weather.fire_frame:
             c=self.nav.cell(fx,fy)
             for dx in range(-2,3):
@@ -468,7 +771,11 @@ class MaterialWorld:
                 self.revision+=1
                 continue
             consume=min(item.mass,elapsed/3600*(.34+item.substance.fuel*.9)*max(.15,1-item.wet))
+            original=item.mass
             item.mass-=consume
+            if item.capacity_l>0. and original>0.:
+                item.capacity_l*=max(0.,item.mass/original)
+                self._lose_water(item,max(0.,item.water_l-item.capacity_l),"destroyed")
             self.stats["material_kg_burned"]+=consume
             self.revision+=1
             x,y=self.nav.xy(cell)
@@ -499,7 +806,7 @@ class MaterialWorld:
 
     def frame(self):
         if self.cached_revision!=self.revision:
-            self.cached_frame=tuple(MaterialFrame(v.identity,v.kind,*self.nav.xy(v.cell),v.mass,v.area,v.burning,v.sharpness,v.species,v.guild)
+            self.cached_frame=tuple(MaterialFrame(v.identity,v.kind,*self.nav.xy(v.cell),v.mass,v.area,v.burning,v.sharpness,v.species,v.guild,v.capacity_l)
                                     for v in self.items.values() if v.owner is None)
             self.cached_revision=self.revision
         return self.cached_frame

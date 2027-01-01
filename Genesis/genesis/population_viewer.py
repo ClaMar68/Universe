@@ -11,8 +11,8 @@ from .inhabitant_viewer import person_geometry, skin_shader, SceneryBatch
 from .population import VERSION, next_living_index
 from .solar import DAY_SECONDS, sun_state
 from .local_weather import SUMMER_START, FIRE_CELL
-from .material_viewer import MaterialVisual, material_geometry, wrap_geometry
-from .materials import SUBSTANCES
+from .material_viewer import MaterialVisual, material_geometry, wrap_geometry, cavity_geometry
+from .materials import SUBSTANCES, NATURAL_CAVITIES, FOLDABLE
 from .population_hud import resident_panels, nearest_resident
 from .hud_layout import fit_panel
 
@@ -72,6 +72,7 @@ def prepare_child(height,variant):
 class HumanVisual:
     shared_wrap=None
     shared_hand=None
+    shared_cavity=None
 
     def __init__(self,parent,name,data,child=False,scale=1.):
         self.node=parent.attachNewNode(name)
@@ -102,8 +103,10 @@ class HumanVisual:
         if HumanVisual.shared_wrap is None:
             HumanVisual.shared_wrap={(k,area):wrap_geometry(k,area) for k,v in SUBSTANCES.items() if v.flexibility>.5 and k!="meat" for area in (.12,.32,.60,1.)}
             HumanVisual.shared_hand={k:material_geometry(k) for k in SUBSTANCES if k!="carcass"}
+            HumanVisual.shared_cavity={k:cavity_geometry(k) for k in (*NATURAL_CAVITIES,*FOLDABLE,"wood")}
         self.wrap_mesh=HumanVisual.shared_wrap
         self.hand_mesh=HumanVisual.shared_hand
+        self.cavity_mesh=HumanVisual.shared_cavity
         if child:
             self.accessory.setScale((self.half_length*2)/1.7)
         b=SceneryBatch()
@@ -128,11 +131,11 @@ class HumanVisual:
                 index=9
             elif frame.action=="rest":
                 index=10
-            elif frame.action in ("strike_material","scrape_material"):
+            elif frame.action in ("strike_material","scrape_material","shape_material"):
                 index=12+int(time_seconds*2)%2
             elif frame.action in ("eat","drink","taste_material"):
                 index=14
-            elif frame.action in ("gather","drop","pick_material","put_material","share_food"):
+            elif frame.action in ("gather","drop","pick_material","put_material","share_food","dip_material","pour_material"):
                 index=15
             elif frame.action in ("watch","wrap_material","unwrap_material","heat_material"):
                 index=11
@@ -152,16 +155,18 @@ class HumanVisual:
             if cover_key in self.wrap_mesh:
                 self.covering=self.accessory.attachNewNode(self.wrap_mesh[cover_key].makeCopy())
                 self.covering.setTwoSided(True)
-        if frame.material_hands!=self.hand_kinds:
+        hand_key=(frame.material_hands,frame.vessel_shapes)
+        if hand_key!=self.hand_kinds:
             for node in self.hand_nodes:
                 node.removeNode()
             self.hand_nodes=[]
-            self.hand_kinds=frame.material_hands
+            self.hand_kinds=hand_key
             for i,(kind,fire) in enumerate(frame.material_hands):
                 node=self.accessory.attachNewNode("carried "+kind)
                 node.setPos((-.42 if i==0 else .42),.04,.78)
                 node.setScale(.75)
-                node.attachNewNode(self.hand_mesh[kind].makeCopy()).setTwoSided(True)
+                shape=i<len(frame.vessel_shapes) and frame.vessel_shapes[i]
+                node.attachNewNode((self.cavity_mesh.get(kind,self.hand_mesh[kind]) if shape else self.hand_mesh[kind]).makeCopy()).setTwoSided(True)
                 if fire:
                     flame=node.attachNewNode(self.hand_flame.makeCopy())
                     flame.setColorScaleOff(10)
@@ -656,6 +661,8 @@ class PopulationViewer(EcosystemViewer):
               f"Warmth: {clothing['effective_items']} effective covers | {fire['effective_sources']} helpful ground fires",
               f"Community: {c['contact_encounters']} encounters | {c['distinct_contact_pairs']} pairs",
               f"Sharing: {c['food_shares']} | Successful imitation: {c['successful_imitations']}"]
+        water=progress["water"]
+        rows.append(f"Water: {water['filled_by_people']} vessels filled | {water['drunk_l']:.1f} L drunk | {water['carried_l']:.1f} L carried | {water['stored_in_handled_vessels_l']:.1f} L stored")
         foresight=d.get("foresight",{})
         rows.append(f"Experience: {foresight.get('remembered_practices',0)} remembered | {foresight.get('practical_reproductions',0)} reproduced | {foresight.get('choices_with_forecast',0)} forecast choices")
         research=d.get("research",{})

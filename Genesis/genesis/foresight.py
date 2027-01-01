@@ -8,7 +8,7 @@ PLACE_LIMIT=32
 
 
 def signature(context):
-    return tuple(context[index] for index in (6,7,8,9,10,12,13,14,15,16))
+    return tuple(context[index] for index in (6,7,8,9,10,12,13,14,15,16))+tuple(context[20:25])
 
 
 @dataclass
@@ -22,6 +22,7 @@ class Practice:
     heat_gain: float=0.
     failures: int=0
     need_relief: tuple=(0.,0.,0.,0.,0.)
+    required: tuple=(0,1,2,3)
 
 
 class Foresight:
@@ -57,7 +58,7 @@ class Foresight:
             if value not in self.transitions:
                 self.transitions.append(value)
 
-    def remember(self,action,context,result,cell,tick,heat_gain=0.,need_relief=(0.,0.,0.,0.,0.)):
+    def remember(self,action,context,result,cell,tick,heat_gain=0.,need_relief=(0.,0.,0.,0.,0.),required=(0,1,2,3)):
         if not result or result=="no_effect":
             return None
         key=(action,signature(context),result)
@@ -65,10 +66,10 @@ class Foresight:
         if item is None:
             if len(self.practices)>=PRACTICE_LIMIT:
                 victim=min(self.practices,key=lambda k:(self.practices[k].heat_gain>0. or max(self.practices[k].need_relief)>.03,
-                            self.practices[k].successes,self.practices[k].tick))
+                            self.practices[k].successes/(1+self.practices[k].failures),self.practices[k].tick))
                 self.practices.pop(victim)
                 self.cooldowns.pop(victim,None)
-            item=self.practices[key]=Practice(action,signature(context),result,cell,tick)
+            item=self.practices[key]=Practice(action,signature(context),result,cell,tick,required=required)
             self.stats["practices_learned"]+=1
         else:
             item.successes+=1
@@ -116,7 +117,7 @@ class Foresight:
             if benefit<=.025 or tick<self.cooldowns.get(key,0):
                 continue
             mismatch=sum(x!=y for x,y in zip(current,p.context))
-            choices.append((benefit/(1.+.4*mismatch+.25*p.failures),p.tick,key,p))
+            choices.append((benefit*(1.+min(4,p.successes)*.15)/(1.+.4*mismatch+.55*p.failures),p.tick,key,p))
         if not choices:
             return None
         _,_,key,p=max(choices,key=lambda a:(a[0],a[1]))
@@ -129,16 +130,15 @@ class Foresight:
             return None
         here,first,second,wrap=current[:4]
         want_here,want_first,want_second,want_wrap=p.context[:4]
-        direct=(first==want_first and second==want_second and
-                (bool(second) or here==want_here) and
-                (not want_wrap or wrap==want_wrap))
+        required=p.required if p.required!=(0,1,2,3) else tuple(i for i in p.required if (i!=0 or not second) and (i!=3 or want_wrap))
+        direct=all(current[i]==p.context[i] for i in required)
         if direct and allowed[p.action]:
             return key,"repeat",p.action,None
-        distance=sum(a!=b for a,b in zip(current[:4],p.context[:4]))
+        distance=sum(current[i]!=p.context[i] for i in required)
         useful=[]
         for action,before,after in self.transitions:
             if allowed[action] and before[:4]==current[:4]:
-                remaining=sum(a!=b for a,b in zip(after[:4],p.context[:4]))
+                remaining=sum(after[i]!=p.context[i] for i in required)
                 if remaining<distance:
                     useful.append((remaining,action))
         if useful:
@@ -155,14 +155,16 @@ class Foresight:
         if kind=="repeat":
             self.cooldowns[key]=tick+2
 
-    def outcome(self,key,success,tick):
+    def outcome(self,key,success,tick,useful=False):
         item=self.practices.get(key)
         if item is not None:
             if success:
                 self.stats["practical_reproductions"]+=1
+                if useful:
+                    self.stats["useful_reproductions"]+=1
                 item.failures=max(0,item.failures-1)
                 self.active_steps=0
             else:
                 item.failures+=1
-                if item.failures%4==0:
+                if item.failures%3==0:
                     self.cooldowns[key]=tick+30

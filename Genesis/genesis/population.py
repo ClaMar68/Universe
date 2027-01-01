@@ -16,11 +16,11 @@ from .learning import (ACTIONS, DIRECTIONS, Body, Drives, Learner, SharedHabitat
 from .solar import calendar_time, sun_state, DAY_SECONDS
 from .ecosystem import Ecosystem, FOOD_DECAY, new_run_directory
 from .local_weather import LocalWeather, SUMMER_START
-from .materials import MaterialWorld, CODE
+from .materials import MaterialWorld, CODE, water_band
 from .inquiry import InquiryMemory, Study, NO_EFFECT
 from .foresight import Foresight
 
-VERSION = "1.9"
+VERSION = "1.10"
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")
@@ -30,8 +30,8 @@ WALK_SPEED = 1.15
 MAX_STRIDE = int(STEP*WALK_SPEED/CELL)
 GATHER, DROP, WATCH, SHARE = range(len(ACTIONS), len(ACTIONS)+4)
 BASE_ACTIONS = (*ACTIONS, "gather", "drop", "watch", "share_food")
-MATERIAL_ACTIONS=("pick_material","put_material","strike_material","scrape_material","wrap_material","unwrap_material","heat_material","taste_material")
-PICK_MATERIAL,PUT_MATERIAL,STRIKE_MATERIAL,SCRAPE_MATERIAL,WRAP_MATERIAL,UNWRAP_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL=range(len(BASE_ACTIONS),len(BASE_ACTIONS)+len(MATERIAL_ACTIONS))
+MATERIAL_ACTIONS=("pick_material","put_material","strike_material","scrape_material","wrap_material","unwrap_material","heat_material","taste_material","shape_material","dip_material","pour_material")
+PICK_MATERIAL,PUT_MATERIAL,STRIKE_MATERIAL,SCRAPE_MATERIAL,WRAP_MATERIAL,UNWRAP_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL=range(len(BASE_ACTIONS),len(BASE_ACTIONS)+len(MATERIAL_ACTIONS))
 POP_ACTIONS = (*BASE_ACTIONS,*MATERIAL_ACTIONS)
 FOOD_KG = .55
 WATER_L = 2.3
@@ -285,6 +285,13 @@ class Individual:
     research_study: Study|None = None
     animal_focus: tuple|None = None
     animal_seen: tuple|None = None
+    water_fills: set = field(default_factory=set)
+    water_uses: set = field(default_factory=set)
+    water_memory: dict = field(default_factory=dict)
+    water_failed: dict = field(default_factory=dict)
+    water_vessels_seen: dict = field(default_factory=dict)
+    failed_paths: dict = field(default_factory=dict)
+    death_diagnostic: dict = field(default_factory=dict)
 
     @property
     def carry_capacity(self):
@@ -307,6 +314,10 @@ class WorldLearner(Learner):
             result=((group,"bias"),(group,"hunger",basic[0]),(group,"thirst",basic[1]),
                     (group,"food",basic[3]),(group,"peer",basic[7]!=4))
         group="move" if action<4 else POP_ACTIONS[action]
+        if len(state)>40 and (state[40] or state[41] or action in (TASTE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL)):
+            result+=((group,"held_water",state[40]),(group,"local_water",state[41]))
+        if len(state)>44 and action in (PICK_MATERIAL,SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL,TASTE_MATERIAL):
+            result+=((group,"cavity",state[42],state[43],state[44]),)
         return result+((group,"light",light),(group,"shelter",cave,cold),
                        (group,"inventory",carrying,cache),(group,"fear",fear),
                        (group,"affect",mood),(group,"demonstration",peer_demo),(group,"heat",hot),(group,"smoke",smoke),(group,"fire",fire)) + (((group,"material",here,first,second),(group,"wrap",wrapped,cold,hot),(group,"material_heat",hot_source)) if action>=PICK_MATERIAL else ((group,"wrapped",bool(wrapped),cold),))
@@ -335,10 +346,16 @@ class WorldLearner(Learner):
         here,first,second,wrapped,ground,hot_source,carcass,pickable=state[31:39]
         allowed=(bool(pickable and not second),bool(first),bool(first and (second or ground)),
                  bool(first and (second or ground)),bool(first and not wrapped),bool(wrapped),
-                 bool(first and hot_source),bool(first))
+                 bool(first and hot_source),bool(first or (len(state)>41 and state[41])),
+                 bool(first),bool(first and state[4]),bool(first and (second or ground)))
         curiosity=self.drives.curiosity*(1-.65*max(h,t))
         for action,valid in zip(range(PICK_MATERIAL,len(POP_ACTIONS)),allowed):
             weights[action]=(.18+1.15*curiosity) if valid else 0.
+        if len(state)>41:
+            if state[40] or state[41]:
+                weights[TASTE_MATERIAL]+=.55*self.drives.curiosity
+            if state[4] and first:
+                weights[DIP_MATERIAL]+=.5*self.drives.curiosity
         for action in range(4):
             if state[19]&(1<<action):
                 weights[action]*=.10
@@ -353,7 +370,7 @@ class WorldLearner(Learner):
                 for action in range(len(POP_ACTIONS))]
 
     def snapshot(self):
-        return super().snapshot() | {"schema":"genesis-world-feature-q-v4-community"}
+        return super().snapshot() | {"schema":"genesis-world-feature-q-v5-water"}
 
 
 @dataclass(frozen=True)
@@ -395,6 +412,7 @@ class HumanFrame:
     peer_affinity: float = 0.
     child: bool = False
     peer_name: str = ""
+    vessel_shapes: tuple = ()
 
 
 class Population:
@@ -727,13 +745,25 @@ class Population:
         sheltered=self.nav.sheltered(b.position)
         fire_visible=self._sense_fire(p,sun)
         material=self.materials.observe(p,visible)
+        held=self.materials.hands(p)
+        local=p.material_candidate
+        local_water=self.materials.accessible_water(p,[],self.materials.ground_items(b.position))
+        if local_water is None:
+            p.water_memory.pop(b.position,None)
+        if local_water is not None and local_water.form in p.water_uses:
+            p.water_memory[b.position]=self.ticks
+            if len(p.water_memory)>24:
+                p.water_memory.pop(next(iter(p.water_memory)))
+        water_material=(water_band(sum(v.water_l for v in held)),water_band(local_water.water_l if local_water else 0.),
+                        int(bool(held and held[0].capacity_l>0.)),int(bool(len(held)>1 and held[1].capacity_l>0.)),
+                        int(bool(local and local.capacity_l>0.)))
         p.state=(need_band(b.hunger),need_band(b.thirst),need_band(b.fatigue),
                  int(food_here),int(water_here),food[0],water[0],*contact,
                  need_band(b.intimacy_need),need_band(b.offspring_need),need_band(b.attachment_need),
                  offer,food[1],water[1],food[2],water[2],need_band(1-b.health),walls,
                  int(sheltered),p.light_band,int(min(4,p.carried.sum()/p.carry_capacity*4+.99)),need_band(p.cold),
                  need_band(p.fear),int((p.mood+1)*2),int(b.position in self.cache),
-                 int(bool(p.witnessed)),need_band(p.hot),need_band(p.smoke),fire_visible,*material,int(adult_contact))
+                 int(bool(p.witnessed)),need_band(p.hot),need_band(p.smoke),fire_visible,*material,int(adult_contact),*water_material)
         visible_animals=[]
         for identity,guild,x,y,moving in nearby:
             cell=self.nav.cell(x,y)
@@ -755,7 +785,7 @@ class Population:
                 state[22],state[31],state[32],state[33],state[34],state[36],state[30],
                 int(bool(local and local.burning) or any(v.burning for v in held) or any(v.burning for v in self.materials.ground_items(p.body.position))),
                 wet(local),wet(held[0] if held else None),wet(held[1] if len(held)>1 else None),wet(worn),
-                p.animal_seen[2]+1 if p.animal_seen else 0,int(p.animal_seen[4]) if p.animal_seen else 0,state[19])
+                p.animal_seen[2]+1 if p.animal_seen else 0,int(p.animal_seen[4]) if p.animal_seen else 0,state[19],*state[40:45])
 
     def _needs(self,p):
         b=p.body
@@ -763,7 +793,7 @@ class Population:
 
     def _practical_choice(self,p,state):
         b=p.body
-        if b.thirst>.80 or b.fatigue>.92 or p.fear>.45 or p.smoke>.28 or p.fire_heat>9. or (b.hunger>.80 and (state[3] or b.memory.food)):
+        if b.thirst>.62 or p.anticipated[1]>.78 or b.fatigue>.92 or p.fear>.45 or p.smoke>.28 or p.fire_heat>9. or (b.hunger>.80 and (state[3] or b.memory.food)):
             return None
         if p.foresight.pending is not None:
             _,cell,_,tick=p.foresight.pending
@@ -896,6 +926,22 @@ class Population:
             return ()
         if target not in p.known_cells:
             return None
+        if p.goal==target and p.route:
+            cell=start
+            for direction in p.route:
+                nxt=offset(cell,direction)
+                if nxt not in p.known_cells or (cell,nxt) in p.blocked:
+                    break
+                cell=nxt
+            else:
+                if cell==target:
+                    self.performance["reused_paths"]+=1
+                    return p.route
+        failed=(start,target,len(p.known_cells),len(p.blocked))
+        if failed in p.failed_paths:
+            self.performance["cached_failed_paths"]+=1
+            return None
+        self.performance["path_searches"]+=1
         heap=[(distance(start,target),0,start)]
         parent={start:None}
         cost={start:0}
@@ -918,12 +964,143 @@ class Population:
                     cost[nxt]=new
                     parent[nxt]=cell,action
                     heappush(heap,(new+distance(nxt,target)/CELL,new,nxt))
+        if len(p.failed_paths)>=32:
+            p.failed_paths.pop(next(iter(p.failed_paths)))
+        p.failed_paths[failed]=True
         return None
 
     def _count_forecast(self,p,kind):
         indexes={"food":(0,),"water":(1,),"shelter":(2,3,4)}.get(kind,())
         if any(p.anticipated[i]-self._needs(p)[i]>.05 for i in indexes):
             p.foresight.stats["choices_with_forecast"]+=1
+
+    def _goal_action(self,p,target,kind,action):
+        if target==p.body.position:
+            p.goal=None
+            p.route=()
+            p.last_mode="urgent_"+kind
+            return action,1
+        route=self._path(p,target)
+        if route:
+            p.goal,p.route=target,route
+            p.last_mode="urgent_"+kind
+            return route[0],min(MAX_STRIDE,len(route))
+        return None
+
+    def _urgent_choice(self,p,state):
+        b=p.body
+        needs=self._needs(p)
+        forecast=p.anticipated
+        priorities=[]
+        for i,k in enumerate(("food","water","shelter","cold","heat")):
+            level=needs[i]
+            if level>=.72 or (forecast[i]>=.84 and level>=.55):
+                priorities.append((level+.20*forecast[i]+(.08 if k=="water" else 0.),k))
+        for _,kind in sorted(priorities,reverse=True):
+            if kind=="water":
+                item=self.materials.accessible_water(p)
+                if item is not None and b.thirst>.30 and (item.form in p.water_uses or p.bot.rng.random()<.30+.55*p.bot.drives.curiosity):
+                    p.counters["urgent_water_choices"]+=1
+                    return self._goal_action(p,b.position,"water_vessel",TASTE_MATERIAL)
+                if state[4] and self.ticks>=p.water_failed.get(b.position,0):
+                    p.counters["urgent_water_choices"]+=1
+                    return self._goal_action(p,b.position,"water",5)
+                known=b.memory.water.union(p.water_memory)
+                targets=nsmallest(6,(c for c in known if c!=b.position and self.ticks>=p.water_failed.get(c,0)),
+                                  key=lambda c:(distance(b.position,c)*(.85 if p.goal==c else 1.),c))
+                for target in targets:
+                    result=self._goal_action(p,target,"water",5)
+                    if result:
+                        p.counters["urgent_water_choices"]+=1
+                        return result
+                    p.counters["water_paths_failed"]+=1
+                direction=state[6]
+                if targets:
+                    direction=SharedHabitat.bearing(b.position,targets[0])
+                if direction!=4 and not state[19]&(1<<direction) and (targets or state[17]==CUE_SMELLED):
+                    p.goal=None
+                    p.route=()
+                    p.last_mode="urgent_water_cue"
+                    p.counters["urgent_water_choices"]+=1
+                    return direction,MAX_STRIDE
+                if b.thirst>.86:
+                    choices=[a for a in range(4) if not state[19]&(1<<a)]
+                    if choices:
+                        p.goal=None
+                        p.route=()
+                        p.last_mode="urgent_water_search"
+                        p.counters["urgent_water_searches"]+=1
+                        action=p.bot.rng.choices(choices,weights=[1./(1+p.visits[offset(b.position,a)]) for a in choices])[0]
+                        return action,MAX_STRIDE
+            elif kind=="food":
+                if state[3]:
+                    return self._goal_action(p,b.position,"food",4)
+                for target in nsmallest(3,b.memory.food,key=lambda c:(distance(b.position,c),c)):
+                    if target!=b.position:
+                        choice=self._goal_action(p,target,"food",4)
+                        if choice:
+                            return choice
+            elif kind in ("shelter","cold","heat"):
+                if kind=="shelter" and b.fatigue>.84 and max(p.cold,p.hot)<.45:
+                    return self._goal_action(p,b.position,"rest",6)
+                if kind=="cold" and p.fire_heat>=2. and p.fire_heat<9. and p.cold<.20:
+                    return self._goal_action(p,b.position,"warmth",6)
+                if state[20] and (kind=="shelter" or (kind=="cold" and p.cold<.35) or (kind=="heat" and p.hot<.35)):
+                    return self._goal_action(p,b.position,"shelter",6)
+                for target in nsmallest(3,p.known_shelter,key=lambda c:(distance(b.position,c),c)):
+                    if target!=b.position:
+                        choice=self._goal_action(p,target,"shelter",6)
+                        if choice:
+                            return choice
+        return None
+
+    def _water_experience_choice(self,p,state):
+        b=p.body
+        if b.thirst>.025 and p.fear<.45 and p.smoke<.28 and p.fire_heat<9. and max(b.hunger,b.fatigue,p.thermal_load)<.78:
+            item=self.materials.accessible_water(p)
+            if item is not None:
+                learned=item.form in p.water_uses
+                chance=(.90 if b.thirst>.24 else .04) if learned else (.18+.22*b.thirst)*p.bot.drives.curiosity
+                if p.bot.rng.random()<chance:
+                    p.goal=None
+                    p.route=()
+                    p.last_mode="remembered_water_use" if learned else "probe_contained_liquid"
+                    return TASTE_MATERIAL,1
+        if not (p.water_uses & p.water_fills) or max(b.hunger,b.fatigue,p.thermal_load,p.heat_load)>.70 or b.thirst>.70:
+            return None
+        held=self.materials.hands(p)
+        containers=[v for v in held if v.form in p.water_fills and v.form in p.water_uses and not v.burning and v.capacity_l-v.water_l>.05]
+        known=p.water_fills & p.water_uses
+        if containers and p.bot.rng.random()<min(.80,.12+p.anticipated[1]*.8):
+            if state[4] and self.ticks>=p.water_failed.get(b.position,0):
+                p.goal=None
+                p.route=()
+                p.last_mode="remembered_water_collection"
+                return DIP_MATERIAL,1
+            if p.anticipated[1]>.40 and sum(v.water_l for v in held)<.25:
+                for target in nsmallest(3,b.memory.water,key=lambda c:(distance(b.position,c),c)):
+                    if target!=b.position and self.ticks>=p.water_failed.get(target,0):
+                        route=self._path(p,target)
+                        if route:
+                            p.goal,p.route=target,route
+                            p.last_mode="seek_water_to_collect"
+                            return route[0],min(MAX_STRIDE,len(route))
+        if not any(v.form in known for v in held) and len(held)<2 and p.anticipated[1]>.27 and p.bot.rng.random()<.30*p.bot.drives.survival:
+            candidate=p.material_candidate
+            if candidate is not None and candidate.form in known and state[38]:
+                p.goal=None
+                p.route=()
+                p.last_mode="recover_experienced_vessel"
+                return PICK_MATERIAL,1
+            targets=((distance(b.position,c),i,c) for i,(c,form) in p.water_vessels_seen.items() if form in known and c!=b.position
+                     and (c not in p.last_visible or i in self.materials.cells.get(c,())) and distance(b.position,c)<80.)
+            for _,_,target in nsmallest(3,targets):
+                route=self._path(p,target)
+                if route:
+                    p.goal,p.route=target,route
+                    p.last_mode="seek_experienced_vessel"
+                    return route[0],min(MAX_STRIDE,len(route))
+        return None
 
     def _choose(self,p,state):
         p.research_study=None
@@ -944,13 +1121,19 @@ class Population:
                 p.route=()
                 p.last_mode="avoid_perceived_danger"
                 return direction,MAX_STRIDE
+        urgent=self._urgent_choice(p,state)
+        if urgent is not None:
+            return urgent
+        use_water=self._water_experience_choice(p,state)
+        if use_water is not None:
+            return use_water
         practical=self._practical_choice(p,state)
         if practical is not None:
             return practical
         research=self._research_choice(p,state)
         if research is not None:
             return research
-        if p.demonstration is not None:
+        if p.demonstration is not None and max(b.hunger,b.thirst,b.fatigue,p.thermal_load,p.heat_load)<.72:
             action,seen_cell,tick=p.demonstration
             if self.ticks-tick<=720:
                 if b.position==seen_cell and (action<PICK_MATERIAL or p.bot.action_weights(state)[action]>0.) and self.rng.random()<.65*p.bot.drives.curiosity:
@@ -1225,6 +1408,19 @@ class Population:
         p.body.signaling=False
         p.body.offer=0
         p.death=cause
+        if cause=="thirst":
+            b=p.body
+            p.death_diagnostic={"actor":p.name,"day":self.model.day,"second":self.time,"thirst":round(b.thirst,4),
+               "known_water_sites":len(b.memory.water),"remembered_vessels":len(p.water_memory),
+               "at_water":self.nav.drinkable(b.position),
+               "local_water_l":round(sum(v.water_l for v in self.materials.ground_items(b.position)),6),
+               "held_water_l":round(sum(v.water_l for v in self.materials.hands(p)),6),
+               "habitat_water_budget_l":round(self.wildlife.water_budget,6),
+               "source_l":round(float(self.model.surface_water[self.wildlife.home[5]]),6),
+               "nearest_known_water_m":round(min((distance(b.position,c) for c in b.memory.water),default=-1.),2),
+               "drink_attempts":p.counters["drink_attempts"],"source_empty_attempts":p.counters["water_source_empty"],
+               "not_at_water_attempts":p.counters["drink_not_at_water"],"failed_paths":p.counters["water_paths_failed"],
+               "last_action":p.last_action,"last_mode":p.last_mode}
         p.sleep_ticks=0
         self.materials.release(p)
         self.event("death",p.name,cause)
@@ -1328,6 +1524,7 @@ class Population:
                     p.visits[walked]+=1
                 novelty=.008/(1+p.visits[dest]) if count else 0.
                 p.counters["distance_m"]+=count*CELL
+                self.materials.transport_water(p,count*CELL)
                 if not count:
                     p.counters["blocked_moves"]+=1
                 p.rest_ticks=0
@@ -1339,6 +1536,14 @@ class Population:
                 kind="water"
                 p.counters["drink_attempts"]+=1
                 amount=self._drink(p)
+                if amount<=0. and b.thirst>.05:
+                    p.counters["water_source_empty" if self.nav.drinkable(b.position) else "drink_not_at_water"]+=1
+                    if self.nav.drinkable(b.position):
+                        if len(p.water_failed)>=32:
+                            p.water_failed.pop(next(iter(p.water_failed)))
+                        p.water_failed[b.position]=self.ticks+120
+                elif amount>0.:
+                    p.water_failed.pop(b.position,None)
             elif action==6:
                 kind="shelter" if self.nav.sheltered(b.position) else "rest"
                 p.rest_ticks+=1
@@ -1420,7 +1625,23 @@ class Population:
                         self.event("shared_food",p.name,{"recipient":peer.name,"kg":round(available,5)})
             elif action>=PICK_MATERIAL:
                 kind="material"
+                prior_drunk=p.counters["vessel_water_l_drunk"]
                 novelty=self.materials.interact(p,POP_ACTIONS[action])
+                if action==DIP_MATERIAL and p.last_material_result=="no_effect" and state[4] and self.wildlife.water_budget<=1e-8:
+                    p.counters["water_source_empty"]+=1
+                    if len(p.water_failed)>=32:
+                        p.water_failed.pop(next(iter(p.water_failed)))
+                    p.water_failed[b.position]=self.ticks+120
+                collected=p.counters["vessel_water_l_drunk"]-prior_drunk
+                if collected>0.:
+                    self.ledger["water_l_drunk"]+=collected
+                    self.ledger["vessel_water_l_drunk"]+=collected
+                    p.counters["drink_attempts"]+=1
+                    if self.materials.accessible_water(p,[]) is not None:
+                        p.water_memory[b.position]=self.ticks
+                        if len(p.water_memory)>24:
+                            p.water_memory.pop(next(iter(p.water_memory)))
+
             if action>=4 and action!=6:
                 p.counters["activity_seconds"]+=elapsed
             p.counters["mode_"+p.last_mode+"_seconds"]+=elapsed
@@ -1485,6 +1706,8 @@ class Population:
                 b.attachment_need=min(b.drives.attachment,b.attachment_need+elapsed/43200.*b.drives.attachment*.22)
                 if before_contacts[p.number][2]!=4:
                     p.counters["heard_peer_seconds"]+=elapsed
+            if b.thirst>.82:
+                p.counters["critical_thirst_seconds"]+=elapsed
             damage={"hunger":elapsed/DAY_SECONDS*.16*max(0.,(b.hunger-.83)/.17),
                     "thirst":elapsed/DAY_SECONDS*.68*max(0.,(b.thirst-.82)/.18),
                     "fatigue":elapsed/DAY_SECONDS*.08*max(0.,(b.fatigue-.94)/.06),
@@ -1583,19 +1806,25 @@ class Population:
                 p.inquiry.remember_transition(action,context_before,context_after)
                 if action>=PICK_MATERIAL:
                     p.foresight.observe_transition(action,context_before,context_after)
-                    key=p.foresight.remember(action,context_before,result,b.position,self.ticks,warmth_gains[p.number],practice_relief[p.number])
+                    key=None
+                    direct_gain=practice_relief[p.number]
+                    if (warmth_gains[p.number]>.15 or max(direct_gain)>.03 or
+                        (result and result.startswith("ignited"))):
+                        required=(1,3) if action==WRAP_MATERIAL else (0,1,2,3)
+                        key=p.foresight.remember(action,context_before,result,b.position,self.ticks,warmth_gains[p.number],direct_gain,required=required)
+
                     if key is not None and context_after[12]>context_before[12]:
                         p.foresight.watch_effect(key,b.position,p.fire_heat,self.ticks)
                 if p.practical_choice is not None and p.practical_choice[1]=="repeat":
                     key=p.practical_choice[0]
                     item=p.foresight.practices.get(key)
-                    p.foresight.outcome(key,item is not None and result==item.result,self.ticks)
+                    p.foresight.outcome(key,item is not None and result==item.result,self.ticks,useful=warmth_gains[p.number]>.15 or max(practice_relief[p.number])>.03)
                 p.inquiry.record(action,context_before,result,b.position,self.ticks,study=study,
-                                 verify_novel=action in (STRIKE_MATERIAL,SCRAPE_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,WRAP_MATERIAL,WATCH))
+                                 verify_novel=action in (STRIKE_MATERIAL,SCRAPE_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,WRAP_MATERIAL,SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL,WATCH))
                 if study is not None and study.kind in ("prepare","seek"):
                     p.inquiry.mark_preparation(study,self.ticks)
                 if action>=PICK_MATERIAL or action in (GATHER,DROP):
-                    p.inquiry.remember_effect(action,context_before,context_after,result,b.position,self.ticks,(0,5,9,10,12))
+                    p.inquiry.remember_effect(action,context_before,context_after,result,b.position,self.ticks,(0,5,9,10,12,20,21))
 
             fire_novelty=.018*min(1,len(p.known_fires)-observed_before)
             if not mandatory:
@@ -1701,7 +1930,7 @@ class Population:
                                      tuple((v.kind,v.burning) for v in self.materials.hands(p)),
                                      self.materials.worn(p).kind if self.materials.worn(p) else "",
                                      self.materials.worn(p).area if self.materials.worn(p) else 0.,
-                                     p.insulation,p.shivering,len(p.material_seen),p.fire_cue,p.peer_affinity,p.child,self.people[p.peer_id].name if p.peer_id is not None else ""))
+                                     p.insulation,p.shivering,len(p.material_seen),p.fire_cue,p.peer_affinity,p.child,self.people[p.peer_id].name if p.peer_id is not None else "",tuple(v.capacity_l>0. for v in self.materials.hands(p))))
         return tuple(result)
 
     def summary(self):
@@ -1727,7 +1956,7 @@ class Population:
         forecast=Counter()
         for p in self.people:
             forecast.update(p.foresight.stats)
-        foresight={k:int(forecast[k]) for k in ("practices_learned","delayed_warmth_associations","practical_seek","practical_prepare","practical_repeat","practical_reproductions","warm_place_returns","obsolete_places","plans_deferred","choices_with_forecast")}
+        foresight={k:int(forecast[k]) for k in ("practices_learned","delayed_warmth_associations","practical_seek","practical_prepare","practical_repeat","practical_reproductions","warm_place_returns","obsolete_places","plans_deferred","choices_with_forecast","useful_reproductions")}
         foresight["remembered_practices"]=sum(len(p.foresight.practices) for p in alive)
         return {"day":self.model.day,"local_second":round(self.frame_time,3),
                 "date":self.model.calendar_time(self.model.day+self.frame_time/DAY_SECONDS).isoformat(),
@@ -1737,6 +1966,11 @@ class Population:
                                "children_alive":sum(p.child for p in alive),
                                "deaths_by_cause":dict(Counter(p.death or "unknown" for p in self.people if not p.body.alive)),
                                "decisions":sum(p.bot.decisions for p in self.people),"research":research,"foresight":foresight},
+                "water":self.materials.water_report(self.people)|{
+                    "direct_drunk_l":round(self.ledger["water_l_drunk"]-self.ledger["vessel_water_l_drunk"],6),
+                    "critical_person_hours":round(sum(p.counters["critical_thirst_seconds"] for p in self.people)/3600.,3),
+                    "source_empty_attempts":sum(p.counters["water_source_empty"] for p in self.people),
+                    "failed_paths":sum(p.counters["water_paths_failed"] for p in self.people)},
                 "fire":{"successful_ignitions":int(stats["human_ignitions"]),
                         "spark_ignitions":int(stats["spark_ignitions"]),
                         "fire_transfer_ignitions":int(stats["contact_ignitions"])},
@@ -1767,13 +2001,15 @@ class Population:
         return {"version":VERSION,"seed":self.model.seed,
                 "world_fingerprint":self.model.world["meta"]["fingerprint"],
                 "start_date":self.model.calendar_time(0).isoformat(),
-                **final,"history":history,"performance":{key:round(value,3) for key,value in self.performance.items()}}
+                **final,"thirst_death_diagnostics":[p.death_diagnostic for p in self.people if p.death_diagnostic],"history":history,"performance":{key:round(value,3) for key,value in self.performance.items()}}
 
     def report(self):
         result=self.summary() | {"version":VERSION,"seed":self.model.seed,"world_fingerprint":self.model.world["meta"]["fingerprint"],
                                 "step_seconds":STEP,"grid_m":CELL,"habitat_radius_m":self.region.radius,"founder_count":len(self.people),"ledger":dict(self.ledger),"history":self.history,
                                 "mutual_bond_offers":self.bond_agreements,"mutual_offspring_offers":self.offspring_agreements,
                                 "events":list(self.events),"key_events":list(self.key_events),"first_events":list(self.milestones.values()),"start_date":self.model.calendar_time(0).isoformat(),"weather":self.weather.report(),"materials":self.materials.report()}
+        result["water"]=self.progress()["water"]
+        result["thirst_death_diagnostics"]=[p.death_diagnostic for p in self.people if p.death_diagnostic]
         result["food_caches"]=[{"x_m":self.nav.xy(cell)[0],"y_m":self.nav.xy(cell)[1],
                                 "kg_by_food":{str(f):float(stock[f]) for f in range(1,5)}} for cell,stock in sorted(self.cache.items())]
         result["food_balance_error_kg"]=float(self.ledger["plant_kg_removed"]-self.ledger["food_kg_eaten"]-
@@ -1826,7 +2062,7 @@ def compact_progress_line(progress):
     d,f,t,w,c=(progress[k] for k in ("development","fire","tools","warmth","community"))
     return (f"Day {progress['day']+progress['local_second']/DAY_SECONDS:.2f} | "
             f"{d['alive']}/{d['initial_population']} alive | fire {f['successful_ignitions']} | "
-            f"tools used {t['distinct_manufactured_tools_used']} | "
+            f"tools used {t['distinct_manufactured_tools_used']} | water {progress['water']['drunk_l']:.1f} L from vessels | "
             f"warmth {w['clothing']['effective_items']} covers, {w['ground_fire']['effective_sources']} fires | "
             f"community {c['contact_encounters']} encounters, {c['food_shares']} shares, "
             f"{c['successful_imitations']} successful imitations | "

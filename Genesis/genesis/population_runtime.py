@@ -97,7 +97,7 @@ def _simulation_main(world,seed,days,directory,control,wake,queue):
                             one_day=False
                             backlog=0.
             now=perf_counter()
-            if not ready or now-attempted>=(.1 if rate<=600 else .20):
+            if not ready or now-attempted>=(.1 if rate<=600 else .40):
                 attempted=now
                 phase=perf_counter()
                 day=model.day

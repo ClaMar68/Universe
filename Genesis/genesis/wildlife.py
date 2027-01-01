@@ -70,6 +70,7 @@ class LocalWildlife:
         self.land_points=np.column_stack((x[land],y[land]))
         self.water_points=np.column_stack((x[water],y[water]))
         self.bank_points=self.land_points[self.region.river_distance(*self.land_points.T)<half+5.] if len(self.land_points) else np.empty((0,2))
+        self.bank_y=self.bank_points[:,1].copy()
         self.home = {g:int(model.inverse[model.site.river_cell]) if g==5 else model.start for g in VISUAL_GUILDS}
         self.area = {g:float(np.count_nonzero(water if g==5 else land))*self.resolution**2/1e6 for g in VISUAL_GUILDS}
         self.share = {g:min(1.,self.area[g]/max(1e-12,float((model.water_area if g==5 else model.land_area)[self.home[g]]))) for g in VISUAL_GUILDS}
@@ -254,9 +255,23 @@ class LocalWildlife:
         iy=np.rint((paths[...,1]+self.radius)/self.resolution).astype(int)
         n=len(self.axis)
         inside=(ix>=0)&(ix<n)&(iy>=0)&(iy<n)
-        ix=np.clip(ix,0,n-1)
-        iy=np.clip(iy,0,n-1)
-        return (inside&np.where(aquatic[:,None,None],self.water[iy,ix],self.land[iy,ix])).all(axis=-1)
+        if not inside.all():
+            ix=np.clip(ix,0,n-1)
+            iy=np.clip(iy,0,n-1)
+        valid=inside.copy()
+        for mask,terrain in ((aquatic,self.water),(~aquatic,self.land)):
+            if mask.any():
+                valid[mask]&=terrain[iy[mask],ix[mask]]
+        return valid.all(axis=-1)
+
+    def _nearest_bank(self,position,sense):
+        lo,hi=np.searchsorted(self.bank_y,(position[1]-sense,position[1]+sense))
+        points=self.bank_points[lo:hi]
+        if not len(points):
+            return None
+        distances=np.linalg.norm(points-position,axis=1)
+        i=int(distances.argmin())
+        return points[i] if distances[i]<sense else None
 
     def _plan(self):
         if not self.agents:
@@ -321,10 +336,10 @@ class LocalWildlife:
             elif k!=5 and v["thirst"]>(.80 if k==0 else .33):
                 points=self.bank_points
                 if len(points):
-                    distances=np.linalg.norm(points-p[j],axis=1)
                     water_sense=max(sense,WATER_SENSE[k])
-                    if distances.min()<water_sense or v["water"] is not None:
-                        goals[j]=points[distances.argmin()] if distances.min()<water_sense else v["water"]
+                    nearest=self._nearest_bank(p[j],water_sense)
+                    if nearest is not None or v["water"] is not None:
+                        goals[j]=nearest if nearest is not None else v["water"]
                         action="drink"
                     else:
                         action="explore"
