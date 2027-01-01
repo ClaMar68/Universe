@@ -4,9 +4,9 @@ import sys
 from pathlib import Path
 
 
-BUILD = "Raspberry 1.1"
-POPULATION_BASE = "1.10.2"
-BASE_COMMIT = "2edacf8cc38637bdda2926365d52d54a952abe6a"
+BUILD = "Raspberry 1.2"
+POPULATION_BASE = "1.11"
+BASE_COMMIT = "3879800f12859abbf5a0162ecb71dda65ecb65bd"
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 720
 NORMAL_FPS = 30

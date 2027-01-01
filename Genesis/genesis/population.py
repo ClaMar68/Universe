@@ -20,8 +20,9 @@ from .materials import MaterialWorld, CODE, water_band
 from .inquiry import InquiryMemory, Study, NO_EFFECT
 from .foresight import Foresight
 from .physical_space import lying_extent
+from .system_awake import SystemAwake
 
-VERSION = "1.10.2"
+VERSION = "1.11"
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")
@@ -55,6 +56,28 @@ def offset(cell, action, count=1):
 
 def distance(a,b):
     return CELL*hypot(a[0]-b[0],a[1]-b[1])
+
+
+PATH_SHIFT=16
+PATH_SPAN=1<<PATH_SHIFT
+PATH_HALF=PATH_SPAN//2
+PATH_MASK=PATH_SPAN-1
+PATH_DELTAS=(-1,PATH_SPAN,1,-PATH_SPAN)
+
+
+def path_key(cell):
+    return (cell[0]<<PATH_SHIFT)+cell[1]+PATH_HALF
+
+
+def path_cell(key):
+    return key>>PATH_SHIFT,(key&PATH_MASK)-PATH_HALF
+
+
+@lru_cache(maxsize=65536)
+def path_neighbours(key):
+    cell=path_cell(key)
+    x,y=cell
+    return tuple((action,nxt,(cell,nxt),path_key(nxt)) for action,nxt in enumerate(((x,y-1),(x+1,y),(x,y+1),(x-1,y))))
 
 
 class HabitatNavigation:
@@ -294,7 +317,50 @@ class Individual:
     water_failed: dict = field(default_factory=dict)
     water_vessels_seen: dict = field(default_factory=dict)
     failed_paths: dict = field(default_factory=dict)
+    disconnected_regions: dict = field(default_factory=dict)
+    path_graph_revision: tuple = ()
+    path_graph: dict = field(default_factory=dict)
     death_diagnostic: dict = field(default_factory=dict)
+
+    def sync_path_graph(self):
+        revision=(len(self.known_cells),len(self.blocked))
+        if self.path_graph_revision!=revision:
+            self.path_graph.clear()
+            self.path_graph_revision=revision
+
+    def remember_cells(self,cells):
+        self.sync_path_graph()
+        if self.path_graph:
+            new=cells.difference(self.known_cells) if isinstance(cells,(set,frozenset)) else set(cells).difference(self.known_cells)
+            for cell in new:
+                key=path_key(cell)
+                for delta in PATH_DELTAS:
+                    self.path_graph.pop(key+delta,None)
+        self.known_cells.update(cells)
+        self.path_graph_revision=(len(self.known_cells),len(self.blocked))
+
+    def remember_cell(self,cell):
+        if cell in self.known_cells:
+            return
+        self.sync_path_graph()
+        self.known_cells.add(cell)
+        key=path_key(cell)
+        for delta in PATH_DELTAS:
+            self.path_graph.pop(key+delta,None)
+        self.path_graph_revision=(len(self.known_cells),len(self.blocked))
+
+    def remember_barrier(self,edge):
+        reverse=edge[::-1]
+        if edge in self.blocked and reverse in self.blocked:
+            return
+        self.sync_path_graph()
+        if edge not in self.blocked:
+            self.blocked.add(edge)
+            self.path_graph.pop(path_key(edge[0]),None)
+        if reverse not in self.blocked:
+            self.blocked.add(reverse)
+            self.path_graph.pop(path_key(reverse[0]),None)
+        self.path_graph_revision=(len(self.known_cells),len(self.blocked))
 
     @property
     def carry_capacity(self):
@@ -690,8 +756,8 @@ class Population:
         p.light_band=self._light(p,sun)
         visible=self.nav.visible(b.position,b.heading,p.light_band)
         p.last_visible=visible
-        p.known_cells.update(visible)
-        p.known_cells.add(b.position)
+        p.remember_cells(visible)
+        p.remember_cell(b.position)
         b.memory.remember(b.position,self._food_at(b.position)>.0005,self.nav.drinkable(b.position),self.ticks)
         water_visible,shelter_visible,plant_visible=self.nav.visible_resources(b.position,b.heading,p.light_band)
         food_candidates=plant_visible.union(c for c in self.cache if c in visible)
@@ -709,10 +775,10 @@ class Population:
         for action in range(4):
             edge=(b.position,offset(b.position,action))
             if not self.nav.edge(b.position,action):
-                p.blocked.add(edge); p.blocked.add(edge[::-1])
+                p.remember_barrier(edge)
                 walls|=1<<action
             else:
-                p.known_cells.add(edge[1])
+                p.remember_cell(edge[1])
         def cue(known,here):
             if here:
                 return 4,0,CUE_SEEN
@@ -945,30 +1011,53 @@ class Population:
         if failed in p.failed_paths:
             self.performance["cached_failed_paths"]+=1
             return None
+        revision=failed[2:]
+        start_key,target_key=path_key(start),path_key(target)
+        regions=p.disconnected_regions.get(revision,())
+        if any(start_key in region and target_key not in region for region in regions):
+            self.performance["disconnected_path_hits"]+=1
+            return None
         self.performance["path_searches"]+=1
-        heap=[(distance(start,target),0,start)]
-        parent={start:None}
-        cost={start:0}
+        heap=[(distance(start,target),0,start_key)]
+        cost={start_key:0}
+        known=p.known_cells
+        blocked=p.blocked
+        if p.path_graph_revision!=revision[:2]:
+            p.path_graph_revision=revision[:2]
+            p.path_graph.clear()
+        graph=p.path_graph
+        avoid_keys={path_key(c) for c in avoid}
+        tx,ty=target
         while heap and len(cost)<2000:
             _,g,cell=heappop(heap)
-            if g!=cost[cell]:
+            if g!=cost[cell]>>2:
                 continue
-            if cell==target:
+            if cell==target_key:
                 result=[]
-                while parent[cell] is not None:
-                    cell,action=parent[cell]
+                while cell!=start_key:
+                    action=cost[cell]&3
                     result.append(action)
+                    cell-=PATH_DELTAS[action]
                 return tuple(result[::-1])
-            for action in range(4):
-                nxt=offset(cell,action)
-                if nxt in avoid or nxt not in p.known_cells or (cell,nxt) in p.blocked:
+            new=g+1
+            packed_cost=new<<2
+            adjacent=graph.get(cell)
+            if adjacent is None:
+                adjacent=tuple((action,nxt_key,nxt[0],nxt[1]) for action,nxt,edge,nxt_key in path_neighbours(cell) if nxt in known and edge not in blocked)
+                if len(graph)<8192:
+                    graph[cell]=adjacent
+            for action,nxt,x,y in adjacent:
+                if nxt in avoid_keys:
                     continue
-                new=g+1
-                if new<cost.get(nxt,1e9):
-                    cost[nxt]=new
-                    parent[nxt]=cell,action
-                    heappush(heap,(new+distance(nxt,target)/CELL,new,nxt))
-        if len(p.failed_paths)>=32:
+                previous=cost.get(nxt)
+                if previous is None or new<previous>>2:
+                    cost[nxt]=packed_cost|action
+                    heappush(heap,(new+hypot(x-tx,y-ty),new,nxt))
+        if not heap and len(cost)<2000:
+            if revision not in p.disconnected_regions and len(p.disconnected_regions)>=4:
+                p.disconnected_regions.pop(next(iter(p.disconnected_regions)))
+            p.disconnected_regions[revision]=(*regions[-3:],frozenset(cost))
+        if len(p.failed_paths)>=256:
             p.failed_paths.pop(next(iter(p.failed_paths)))
         p.failed_paths[failed]=True
         return None
@@ -1377,7 +1466,7 @@ class Population:
                         p.route=()
                         break
                     if not self.nav.edge(dest,direction):
-                        p.blocked.add((dest,nxt)); p.blocked.add((nxt,dest))
+                        p.remember_barrier((dest,nxt))
                         p.route=()
                         break
                     dest=nxt
@@ -1571,7 +1660,7 @@ class Population:
                 walked=origin
                 for direction in p.motion:
                     walked=offset(walked,direction)
-                    p.known_cells.add(walked)
+                    p.remember_cell(walked)
                     p.visits[walked]+=1
                 novelty=.008/(1+p.visits[dest]) if count else 0.
                 p.counters["distance_m"]+=count*CELL
@@ -2124,10 +2213,19 @@ def compact_progress_line(progress):
 
 
 def run_headless(world,output,days,seed=None):
+    with SystemAwake() as awake:
+        awake.set_active(True)
+        return _run_headless(world,output,days,seed)
+
+
+def _run_headless(world,output,days,seed=None):
+    start=time.perf_counter()
     model=Ecosystem(world,seed,calendar_offset_days=SUMMER_START,habitat_radius=COMMUNITY_RADIUS)
     population=Population(model,community=True)
     directory=population_directory(output)
-    start=time.perf_counter()
+    import os
+    population.performance["simulation_pid"]=os.getpid()
+    population.performance["startup_seconds"]=time.perf_counter()-start
     print(f"Genesis Population {VERSION} | seed {model.seed} | {len(population.people)} independent learners in shared habitat",flush=True)
     try:
         for _ in range(days):

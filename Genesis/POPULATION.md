@@ -1,4 +1,4 @@
-# Genesis Population 1.10.2 – Grafik-Ruhemodus
+# Genesis Population 1.11 – Simulationsleistung und Energiesparen
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -10,6 +10,23 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 ```
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
+
+## Neuerungen in Population 1.11
+
+- Beide Plattformen verwenden weiterhin denselben Simulationskern. Die Wegsuche behält die bisherige A*-Priorisierung, Richtungsauswahl und Obergrenze von 2.000 entdeckten Zellen. Numerische Zellschlüssel und gepackte Pfadkosten ersetzen die internen Tupelschlüssel; die lexikographische Gleichstandsentscheidung bleibt erhalten. Nachbarschaften werden aus den individuell bekannten Zellen und Hindernissen zwischengespeichert, bei neuem Wissen gezielt aktualisiert und in ihrer Größe begrenzt. Vollständig ausgesuchte, unerreichbare Teilgebiete können bei unverändertem Wissen und gleicher Belegung weitere erfolglose Suchen vermeiden. Es wird keine globale Wegkarte an Lernende weitergereicht.
+- Die Nahrungssuche der Tiere verwendet einen statischen räumlichen Index, prüft aber weiterhin die tatsächlichen Abstände, Vorräte und Sinnesreichweiten. Bei der Bewegungsplanung wird zuerst die beste geometrische Möglichkeit auf die bisherige Kollisionsfreiheit entlang aller 29 Abtastpunkte geprüft; falls sie ungültig ist, werden alle bisherigen Alternativen in derselben Reihenfolge bewertet. Das spart Berechnungen ohne zusätzliche Abkürzungen durch Hindernisse.
+- Windows: Während der aktiven grafischen oder kopflosen Population-Simulation wird der automatische System-Standby mit `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` vorübergehend verhindert. Bildschirmabschaltung, Sperrbildschirm und Grafik-Ruhemodus bleiben zulässig. Bei expliziter Pause (außer während eines angeforderten Tagesschritts), Abschluss oder Verlassen des Programms wird die Anforderung freigegeben. Keine Änderungen am Windows-Energiesparplan, keine Adminrechte. Manuell erzwungener Standby, Ruhezustand oder Ausschalten bleiben möglich und unterbrechen die Berechnung. Linux/Raspberry behält seine eigenen Energieeinstellungen.
+- Im Bericht markieren `graphics_active_ticks`, `graphics_idle_ticks` und `graphics_idle_frames` die tatsächlich berechneten Schritte und veröffentlichten Bilder der beiden Grafikzustände; `graphics_idle_advance_wall_seconds` und `graphics_active_advance_wall_seconds` messen zusätzlich die verstrichene Advance-Zeit je Grafikzustand. Diese Zeiten überlappen mit den bisherigen Phasenmessungen und dürfen nicht addiert werden. Sie verändern keine Simulationsschritte. `disconnected_path_hits` zählt vermiedene unerreichbare Suchen. Der Headless-Bericht erfasst nun auch Prozess-ID und Initialisierungszeit.
+- Keine Änderung an Naturgesetzen, KI-Bedürfnissen, Tierzahl, Wahrnehmung, Lernregeln oder dem 30-Sekunden-Takt. Die schnellere Hardware wird nicht gedrosselt. Gleichzeitige, schrittgenaue Vergleiche benötigen identische Startdaten und dieselbe Ausführungsmethode; tatsächlicher Durchsatz hängt von Hardware, Weltzustand und Grafiklast ab. Es gibt keine Garantie für exakt gleiche Geschwindigkeiten.
+
+Für einen vergleichbaren Lauf ohne Grafik (Windows):
+
+```powershell
+Set-Location C:\programming\Universe\Genesis
+cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --no-open --days 1 --seed 20334247 2>&1"
+```
+
+Quelle Energiemanagement: [Microsoft – SetThreadExecutionState](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate).
 
 ## Grafik-Ruhemodus in Population 1.10.2
 

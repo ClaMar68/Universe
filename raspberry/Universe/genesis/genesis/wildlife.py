@@ -35,6 +35,26 @@ class WildlifeFrame:
     species: str = ""
 
 
+class PatchIndex:
+    def __init__(self,points):
+        self.points=points
+        self.order=np.argsort(points[:,0],kind="stable")
+        self.x=points[self.order,0]
+
+    def nearest(self,position,sense,available):
+        left=np.nextafter(position[0]-sense,-np.inf)
+        right=np.nextafter(position[0]+sense,np.inf)
+        lo,hi=np.searchsorted(self.x,(left,right))
+        ids=self.order[lo:hi]
+        ids=ids[available[ids]]
+        if not len(ids):
+            return -1
+        ids=np.sort(ids)
+        distances=np.linalg.norm(self.points[ids]-position,axis=1)
+        index=int(distances.argmin())
+        return int(ids[index]) if distances[index]<sense else -1
+
+
 class LocalWildlife:
     def __init__(self, model):
         from .ecosystem import SPECS, AGE_MASS
@@ -98,6 +118,7 @@ class LocalWildlife:
                         weights[:,food]=1.
             self.patch_weights[g]=weights/np.maximum(1e-12,weights.sum(axis=0))
             self.boundaries[g]=points[np.max(np.abs(points),axis=1)>self.radius-18.] if len(points) else points
+        self.patch_indexes={g:PatchIndex(points) for g,points in self.patches.items()}
         self.food_budget={}
         self.food_reference={}
         self.habitat_weights={}
@@ -264,6 +285,22 @@ class LocalWildlife:
                 valid[mask]&=terrain[iy[mask],ix[mask]]
         return valid.all(axis=-1)
 
+    def _choose_end(self,p,candidates,goals,aquatic):
+        fractions=np.linspace(0,1,29)
+        scores=np.linalg.norm(candidates-goals[:,None],axis=2)
+        rows=np.arange(len(p))
+        best=np.argmin(scores,axis=1)
+        first=candidates[rows,best]
+        paths=p[:,None,None]+(first-p)[:,None,None]*fractions[None,None,:,None]
+        valid=self._valid(paths,aquatic)[:,0]
+        other=~valid
+        if other.any():
+            origin=p[other,None,None]
+            paths=origin+(candidates[other]-p[other,None])[:,:,None]*fractions[None,None,:,None]
+            all_valid=self._valid(paths,aquatic[other])
+            best[other]=np.argmin(scores[other]+np.where(all_valid,0.,1e8),axis=1)
+        return candidates[rows,best]
+
     def _nearest_bank(self,position,sense):
         lo,hi=np.searchsorted(self.bank_y,(position[1]-sense,position[1]+sense))
         points=self.bank_points[lo:hi]
@@ -355,12 +392,10 @@ class LocalWildlife:
                     options=np.array(DIETS[k],int)
                     points=self.patches[group]
                     available=stock[:,options].sum(axis=1)>1e-12
-                    food_options[k]=stock,options,points,available
-                stock,options,points,available=food_options[k]
+                    food_options[k]=stock,options,points,available,self.patch_indexes[group]
+                stock,options,points,available,index=food_options[k]
                 if len(points):
-                    distances=np.linalg.norm(points-p[j],axis=1)
-                    sensed=available&(distances<sense)
-                    ix=int(np.argmin(np.where(sensed,distances,np.inf))) if sensed.any() else -1
+                    ix=index.nearest(p[j],sense,available)
                     if ix<0 and v["food"] is not None:
                         remembered=int(np.argmin(np.linalg.norm(points-v["food"],axis=1)))
                         if available[remembered]:
@@ -410,11 +445,7 @@ class LocalWildlife:
         directions=np.stack((np.cos(angles),np.sin(angles)),axis=-1)
         candidates=np.concatenate((p[:,None]+directions*max_move[:,None,None],
                                   p[:,None]+directions*(max_move*.35)[:,None,None],p[:,None]),axis=1)
-        fractions=np.linspace(0,1,29)
-        paths=p[:,None,None]+(candidates-p[:,None])[:,:,None]*fractions[None,None,:,None]
-        valid=self._valid(paths,g==5)
-        scores=np.linalg.norm(candidates-goals[:,None],axis=2)+np.where(valid,0.,1e8)
-        end=candidates[np.arange(n),np.argmin(scores,axis=1)]
+        end=self._choose_end(p,candidates,goals,g==5)
         end[np.array(actions)=="rest"]=p[np.array(actions)=="rest"]
         delta=end-p
         length=np.linalg.norm(delta,axis=1)

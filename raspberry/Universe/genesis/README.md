@@ -1,6 +1,6 @@
-# Genesis Raspberry 1.1
+# Genesis Raspberry 1.2
 
-Eigenständige Linux-/ARM64-Ausgabe von Genesis Population 1.10.2 für Raspberry Pi 5 mit 8 GB RAM. Die Ausgabe unter `Genesis/` bleibt ein eigenständiges Windows-Projekt. Welt, 22 unabhängige Lernagenten, Flora, Fauna, Naturgesetze, Materialien, Wassertransport und Lernverfahren entsprechen weiterhin den unveränderten Modellen aus Population 1.10.1.
+Eigenständige Linux-/ARM64-Ausgabe von Genesis Population 1.11 für Raspberry Pi 5 mit 8 GB RAM. Die Ausgabe unter `Genesis/` bleibt ein eigenständiges Windows-Projekt. Welt, 22 unabhängige Lernagenten, Flora, Fauna, Naturgesetze, Materialien, Wassertransport und Lernverfahren entsprechen Population 1.11 unter Windows. Beide Editionen enthalten dieselben Rechenoptimierungen; der Raspberry behält seine eigenen Grafikeinstellungen und Energieverwaltung.
 
 ## Voraussetzungen
 
@@ -34,9 +34,9 @@ cd "$HOME/Universe/genesis"
 ./start.sh --population --days 730 --seed 20334247
 ```
 
-Der Grafiktest prüft OpenGL und kompiliert die fünf Umgebung-/Hautshader. Software-Rendering wird als Warnung gemeldet. Die Grafik läuft zunächst mit 1280 × 720, maximal 30 FPS im Normalbetrieb und mit der vorhandenen Begrenzung auf 15 FPS im beschleunigten Modus. Die Berechnung läuft wie in Population 1.10.1 getrennt vom Grafikprozess. Es werden keine Simulationsschritte ausgelassen, um eine höhere Geschwindigkeit vorzutäuschen.
+Der Grafiktest prüft OpenGL und kompiliert die fünf Umgebung-/Hautshader. Software-Rendering wird als Warnung gemeldet. Die Grafik läuft zunächst mit 1280 × 720, maximal 30 FPS im Normalbetrieb und mit der vorhandenen Begrenzung auf 15 FPS im beschleunigten Modus. Die Berechnung läuft wie unter Windows getrennt vom Grafikprozess. Es werden keine Simulationsschritte ausgelassen, um eine höhere Geschwindigkeit vorzutäuschen.
 
-Leertaste startet/pausiert; F erhöht das Zeittempo, O stellt Echtzeit ein; J wechselt zur nächsten lebenden Person, V zur freien Beobachtung. F9 schaltet die 3D-Grafik aus/ein, ohne die Simulation zu unterbrechen. Minimieren oder Bildschirm-Standby via X11 DPMS schaltet die Grafik automatisch aus, wenn die Sitzung entsprechende Signale unterstützt. ESC beendet das Fenster und speichert den Beobachtungsbericht. `--days` begrenzt die simulierte Dauer, `--seed` erlaubt wiederholbare Startbedingungen.
+Leertaste startet/pausiert; F erhöht das Zeittempo, 0 stellt Echtzeit ein; J wechselt zur nächsten lebenden Person, V zur freien Beobachtung. F9 schaltet die 3D-Grafik aus/ein, ohne die Simulation zu unterbrechen. Minimieren oder Bildschirm-Standby via X11 DPMS schaltet die Grafik automatisch aus, wenn die Sitzung entsprechende Signale unterstützt. ESC beendet das Fenster und speichert den Beobachtungsbericht. `--days` begrenzt die simulierte Dauer, `--seed` erlaubt wiederholbare Startbedingungen.
 
 ## Ohne Grafik starten
 
@@ -56,4 +56,4 @@ bash "$HOME/Universe-source/raspberry/Universe/genesis/install.sh"
 
 Weitere Informationen zur Simulation: [POPULATION.md](POPULATION.md).
 
-Quellen: [Panda3D 1.10.16](https://pypi.org/project/Panda3D/1.10.16/), [Panda3D Konfiguration](https://docs.panda3d.org/1.10/python/programming/configuration/configuring-panda3d), [Genesis Population 1.10.1](https://github.com/ClaMar68/Universe/commit/2edacf8cc38637bdda2926365d52d54a952abe6a).
+Quellen: [Panda3D 1.10.16](https://pypi.org/project/Panda3D/1.10.16/), [Panda3D Konfiguration](https://docs.panda3d.org/1.10/python/programming/configuration/configuring-panda3d), [Genesis Population 1.10.2 (Ausgangsstand)](https://github.com/ClaMar68/Universe/commit/3879800f12859abbf5a0162ecb71dda65ecb65bd).

@@ -11,6 +11,7 @@ from .local_weather import SUMMER_START
 from .population import COMMUNITY_RADIUS, Population, population_directory
 from .population_hud import resident_snapshot
 from .solar import DAY_SECONDS
+from .system_awake import SystemAwake
 
 SPEEDS = (1,60,600,3600,86400,259200,864000,2592000)
 
@@ -49,7 +50,9 @@ def _simulation_main(world,seed,days,directory,control,wake,queue):
     path=None
     second=0.
     actual_rate=0.
+    awake=SystemAwake()
     try:
+        awake.set_active(True)
         model,population=make_population(world,seed)
         population.performance["simulation_pid"]=os.getpid()
         population.performance["startup_seconds"]=perf_counter()-started
@@ -75,6 +78,7 @@ def _simulation_main(world,seed,days,directory,control,wake,queue):
                 backlog=0.
             if once:
                 one_day=True
+            awake.set_active(not paused or one_day)
             now=perf_counter()
             rate=SPEEDS[speed]
             if paused and not one_day:
@@ -86,7 +90,12 @@ def _simulation_main(world,seed,days,directory,control,wake,queue):
                 amount=min(DAY_SECONDS-second,600.,DAY_SECONDS if one_day else backlog)
                 backlog=max(0.,backlog-amount)
                 if amount>0.:
+                    old_ticks=population.ticks
+                    phase=perf_counter()
                     population.advance(second+amount)
+                    prefix="graphics_idle" if graphics_idle else "graphics_active"
+                    population.performance[prefix+"_advance_wall_seconds"]+=perf_counter()-phase
+                    population.performance[prefix+"_ticks"]+=population.ticks-old_ticks
                     second=population.frame_time
                     if second>=DAY_SECONDS-1e-8 and not population.all_dead:
                         phase=perf_counter()
@@ -118,6 +127,8 @@ def _simulation_main(world,seed,days,directory,control,wake,queue):
                     ready=True
                     published_idle=graphics_idle
                     population.performance["published_frames"]+=1
+                    if graphics_idle:
+                        population.performance["graphics_idle_frames"]+=1
                 except Full:
                     population.performance["skipped_frames"]+=1
                 population.performance["publication_seconds"]+=perf_counter()-phase
@@ -143,6 +154,7 @@ def _simulation_main(world,seed,days,directory,control,wake,queue):
                 print("Final observation:",path,flush=True)
             except Exception as exc:
                 error=(error+"; " if error else "")+str(exc)
+        awake.close()
         payload.update(done=True,error=error,path=str(path) if path else None,elapsed=elapsed,actual_rate=0.)
         try:
             queue.put(payload,timeout=10.)

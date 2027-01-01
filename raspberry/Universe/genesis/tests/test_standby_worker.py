@@ -1,4 +1,5 @@
 import time
+import json
 import unittest
 from tempfile import TemporaryDirectory
 
@@ -40,6 +41,11 @@ class StandbyWorkerTests(unittest.TestCase):
                 worker.stop()
             self.assertIsNone(worker.error)
             self.assertTrue(worker.path.is_file())
+            perf=json.loads(worker.path.read_text(encoding="utf-8"))["performance"]
+            self.assertEqual(perf.get("graphics_idle_ticks",0)+perf.get("graphics_active_ticks",0),perf["ticks"])
+            self.assertGreater(perf.get("graphics_idle_ticks",0),0)
+            self.assertGreater(perf.get("graphics_idle_advance_wall_seconds",0),0)
+            self.assertGreater(perf.get("graphics_idle_frames",0),0)
 
 
 if __name__=="__main__":
