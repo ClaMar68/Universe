@@ -10,8 +10,8 @@ Es handelt sich nicht um klassische Computerspiele mit vorgeschriebenen Missione
 | Projekt | Entwicklungsstand | Plattform |
 | --- | --- | --- |
 | **Universe Simulator** | Optical V13, internationaler wissenschaftlicher Datenbestand | Windows |
-| **Genesis** | Population 1.12 | Windows |
-| **Genesis Raspberry** | Raspberry 1.3, Population 1.12 | Raspberry Pi 5 (ARM64/Linux) |
+| **Genesis** | Population 1.13 | Windows |
+| **Genesis Raspberry** | Raspberry 1.4, Population 1.13 | Raspberry Pi 5 (ARM64/Linux) |
 
 ## 1. Universe Simulator – das Universum erforschen
 
@@ -133,7 +133,7 @@ Die zentrale Frage lautet: **Wie entwickelt sich eine Gemeinschaft, wenn ihren B
 
 Das Experiment begann mit den beiden Lernagenten Adam und Eva in einer gemeinsamen Testumgebung. Nach mehreren Entwicklungsstufen wurde die Population in die größere Kontinentwelt übernommen.
 
-Population 1.12 startet mit 22 eigenständig lernenden Bewohnern: 20 Erwachsenen und zwei Kindern. Jeder besitzt ein eigenes Lernmodell, eigene Bedürfnisse, Erfahrungen und Persönlichkeitsparameter. Die Bewohner beginnen in derselben natürlichen Felshöhle, ohne bereitgestellte Vorräte oder fertige Werkzeuge.
+Population 1.13 startet mit 22 eigenständig lernenden Bewohnern: 20 Erwachsenen und zwei Kindern. Jeder besitzt ein eigenes Lernmodell, eigene Bedürfnisse, Erfahrungen und Persönlichkeitsparameter. Die Bewohner beginnen in derselben natürlichen Felshöhle, ohne bereitgestellte Vorräte oder fertige Werkzeuge.
 
 Das langfristige Forschungsziel umfasst darüber hinaus Fortpflanzung, Vererbung, begrenzte Lebensdauer, körperliche Entwicklung und generationenübergreifenden Wissenstransfer. Diese Ziele sind nicht mit einem bereits vollständig umgesetzten biologischen Evolutions- oder Mehrgenerationenmodell gleichzusetzen.
 
@@ -201,7 +201,7 @@ Unter Windows verhindert Genesis während der aktiven Population-Berechnung vor�
 
 Die separate Linux-Ausgabe ist für den Raspberry Pi 5 mit 8 GB RAM und einem 64-Bit-System vorgesehen. Sie befindet sich in `raspberry/Universe/genesis/`.
 
-Windows und Raspberry verwenden in Population 1.12 denselben Simulationskern. Die Raspberry-Ausgabe ist für ARM64/Linux eingerichtet und besitzt eigene Installations- und Grafikeinstellungen. Die tatsächlich erreichbare Simulationsgeschwindigkeit hängt unter anderem von CPU, Grafiktreiber, Weltzustand und Grafiklast ab.
+Windows und Raspberry verwenden in Population 1.13 denselben Simulationskern. Die Raspberry-Ausgabe ist für ARM64/Linux eingerichtet und besitzt eigene Installations- und Grafikeinstellungen. Die tatsächlich erreichbare Simulationsgeschwindigkeit hängt unter anderem von CPU, Grafiktreiber, Weltzustand und Grafiklast ab.
 
 **Erstinstallation auf dem Raspberry Pi:**
 

@@ -19,10 +19,11 @@ from .local_weather import LocalWeather, SUMMER_START
 from .materials import MaterialWorld, CODE, FOOD_KINDS, water_band
 from .inquiry import InquiryMemory, Study, NO_EFFECT
 from .foresight import Foresight
+from .cognition import Cognition, JointInquiry
 from .physical_space import lying_extent
 from .system_awake import SystemAwake
 
-VERSION = "1.12"
+VERSION = "1.13"
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")
@@ -34,7 +35,8 @@ GATHER, DROP, WATCH, SHARE = range(len(ACTIONS), len(ACTIONS)+4)
 BASE_ACTIONS = (*ACTIONS, "gather", "drop", "watch", "share_food")
 MATERIAL_ACTIONS=("pick_material","put_material","strike_material","scrape_material","wrap_material","unwrap_material","heat_material","taste_material","shape_material","dip_material","pour_material")
 PICK_MATERIAL,PUT_MATERIAL,STRIKE_MATERIAL,SCRAPE_MATERIAL,WRAP_MATERIAL,UNWRAP_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL=range(len(BASE_ACTIONS),len(BASE_ACTIONS)+len(MATERIAL_ACTIONS))
-POP_ACTIONS = (*BASE_ACTIONS,*MATERIAL_ACTIONS)
+POP_ACTIONS = (*BASE_ACTIONS,*MATERIAL_ACTIONS,"catch_animal")
+CATCH=len(POP_ACTIONS)-1
 FOOD_KG = .55
 WATER_L = 2.3
 CARRY_KG = .65
@@ -306,6 +308,8 @@ class Individual:
     peer_memories: dict = field(default_factory=dict)
     affinities: dict = field(default_factory=dict)
     foresight: Foresight = field(default_factory=Foresight)
+    cognition: Cognition = field(default_factory=Cognition)
+    prey_seen: tuple|None = None
     anticipated: tuple = ()
     practical_choice: tuple|None = None
     inquiry: InquiryMemory = field(default_factory=InquiryMemory)
@@ -434,6 +438,7 @@ class WorldLearner(Learner):
         for action in range(4):
             if state[19]&(1<<action):
                 weights[action]*=.10
+        weights[CATCH]=(.12+.6*self.drives.curiosity) if len(state)>49 and state[49] else 0.
         return weights
 
     def value(self,state,action):
@@ -445,7 +450,7 @@ class WorldLearner(Learner):
                 for action in range(len(POP_ACTIONS))]
 
     def snapshot(self):
-        return super().snapshot() | {"schema":"genesis-world-feature-q-v5-water"}
+        return super().snapshot() | {"schema":"genesis-world-feature-q-v6-cognition"}
 
 
 @dataclass(frozen=True)
@@ -533,6 +538,8 @@ class Population:
                               sex="male" if index%2==0 else "female",child=child,family=family,
                               base_curiosity=base_curiosity,speed=(.65 if age==4. else .85) if child else WALK_SPEED,
                               food_scale=(.50 if age==4. else .72) if child else 1.)
+            person.cognition.persistence=traits.uniform(.25,.85)
+            person.cognition.hunting_drive=traits.uniform(.25,.85)
             person.affinities.update({i:.45 for i in family})
             self.people.append(person)
         self.bodies=[p.body for p in self.people]
@@ -617,6 +624,12 @@ class Population:
                     p.shared_place=a
             family=peer.number in p.family
             priority=d-(9. if family else 0.)+(12. if not visible else 0.)
+            offer=peer.cognition.offer
+            if visible and peer.body.signaling and offer is not None and offer[0]==p.number and self.ticks-offer[1]<=4:
+                priority-=18.
+            joint=p.cognition.joint
+            if visible and joint is not None and joint is peer.cognition.joint and not joint.completed and self.ticks<joint.expires:
+                priority-=18.
             candidates.append((priority,peer.number,d,visible,heard))
         if not candidates:
             remembered=[(i,c,tick) for i,(c,tick) in p.peer_memories.items() if self.ticks-tick<720 and c!=a]
@@ -851,11 +864,22 @@ class Population:
                  need_band(p.fear),int((p.mood+1)*2),int(b.position in self.cache),
                  int(bool(p.witnessed)),need_band(p.hot),need_band(p.smoke),fire_visible,*material,int(adult_contact),*water_material,*food_material)
         visible_animals=[]
+        prey=[]
         for identity,guild,x,y,moving in nearby:
             cell=self.nav.cell(x,y)
             if self.nav.can_see(b.position,b.heading,p.light_band,cell):
                 visible_animals.append((distance(b.position,cell),identity,guild,cell,moving))
+                if guild in (2,3):
+                    px,py=self.nav.xy(b.position)
+                    prey.append((hypot(px-x,py-y),identity,guild,cell,moving))
         closest=min(visible_animals,default=None)
+        p.prey_seen=min(prey,default=None)
+        catchable=(p.prey_seen and p.prey_seen[0]<=1.5 and self.ticks>=p.cognition.next_hunt and
+                   max(b.thirst,b.fatigue,p.thermal_load,p.heat_load)<.62 and p.fear<.35 and p.smoke<.20)
+        p.state+=(int(bool(catchable)),)
+        if self.ticks and self.ticks//720!=p.cognition.last_environment_slot:
+            p.cognition.observe_environment(self.ticks,b.position,sheltered,p.ambient,len(food_visible.intersection(plant_visible)),len(plant_visible),p.cold)
+        p.cognition.cold_experienced|=p.cold>.07
         p.animal_seen=closest
         p.animal_focus=closest[3] if closest else None
         p.inquiry_context=self._inquiry_context(p,p.state)
@@ -891,7 +915,7 @@ class Population:
         warmth=max(p.cold,p.anticipated[3])
         hunger=p.anticipated[0] if not state[3] else 0.
         demand=max(warmth,hunger)
-        if demand<.12 or not (p.foresight.practices or p.foresight.warm_places or p.fire_heat>=2.):
+        if demand<.12 or not (p.foresight.practices or p.foresight.consolidated or p.foresight.warm_places or p.fire_heat>=2.):
             return None
         if p.bot.rng.random()>=min(.85,.15+demand*p.bot.drives.survival):
             return None
@@ -911,14 +935,14 @@ class Population:
         allowed=[w>0. for w in p.bot.action_weights(state)]
         for a in range(4):
             allowed[a]=False
-        allowed[BOND]=allowed[OFFSPRING]=allowed[SIGNAL]=False
+        allowed[BOND]=allowed[OFFSPRING]=allowed[SIGNAL]=allowed[CATCH]=False
         context=p.inquiry_context or self._inquiry_context(p,state)
         plan=p.foresight.useful_practice(context,allowed,self.ticks,(hunger,0.,0.,warmth if b.hunger<.80 else 0.,0.))
         if plan is None:
             return None
         key,kind,action,target=plan
         if kind=="seek":
-            practice=p.foresight.practices[key]
+            practice=p.foresight.practice(key)
             desired=[code//3 for code in practice.context[:3] if code]
             held=[code//3 for code in context[7:9] if code]
             missing=[v for v in desired if v not in held]
@@ -954,10 +978,11 @@ class Population:
     def _research_choice(self,p,state):
         b=p.body
         need=max(b.hunger,b.thirst,b.fatigue,p.thermal_load,p.heat_load)
-        if (need>=.65 or (p.anticipated and max(p.anticipated)>=.76) or p.fear>.45 or p.smoke>.28 or p.fire_heat>9. or
+        short=p.foresight.forecast(self._needs(p))
+        if (need>=.65 or max(short)>=.76 or p.fear>.45 or p.smoke>.28 or p.fire_heat>9. or
             not (p.inquiry.questions or p.animal_seen)):
             return None
-        if p.bot.rng.random()>=.40*p.bot.drives.curiosity*(1.-.55*need):
+        if p.bot.rng.random()>=min(.65,.40*p.bot.drives.curiosity*(1.-.55*need)*p.cognition.motivation()):
             return None
         allowed=[w>0. for w in p.bot.action_weights(state)]
         for direction in range(4):
@@ -967,11 +992,11 @@ class Population:
         allowed[GATHER]=bool(state[3]) and p.carried.sum()<p.carry_capacity-1e-4
         allowed[DROP]=bool(state[22])
         allowed[BOND]=allowed[OFFSPRING]=False
-        allowed[SIGNAL]=False
+        allowed[SIGNAL]=allowed[CATCH]=False
         if p.animal_seen:
             allowed[WATCH]=True
         context=p.inquiry_context or self._inquiry_context(p,state)
-        study=p.inquiry.propose(context,allowed,b.position,self.ticks)
+        study=p.inquiry.propose(context,allowed,b.position,self.ticks,priority=lambda a:.45*p.cognition.confidence(a)+.32*(p.inquiry.questions[a].reason in ("novel_result","effect_lost","observed_example"))-.025*p.inquiry.questions[a].attempts)
         if study is not None:
             if study.kind=="seek":
                 target=study.location
@@ -1080,9 +1105,12 @@ class Population:
         return None
 
     def _count_forecast(self,p,kind):
-        indexes={"food":(0,),"water":(1,),"shelter":(2,3,4)}.get(kind,())
+        indexes={"food":(0,),"trend_gather":(0,),"water":(1,),"shelter":(2,3,4)}.get(kind,())
         if any(p.anticipated[i]-self._needs(p)[i]>.05 for i in indexes):
             p.foresight.stats["choices_with_forecast"]+=1
+        short=p.foresight.forecast(self._needs(p))
+        if any(p.anticipated[i]-short[i]>.02 for i in indexes):
+            p.cognition.stats["trend_guided_choices"]+=1
 
     def _goal_action(self,p,target,kind,action):
         if target==p.body.position:
@@ -1217,10 +1245,160 @@ class Population:
                     return route[0],min(MAX_STRIDE,len(route))
         return None
 
+    def _joint_choice(self,p,state):
+        b=p.body
+        c=p.cognition
+        if max(self._needs(p))>.63 or p.fear>.45 or p.smoke>.28 or p.fire_heat>9.:
+            return None
+        joint=c.joint
+        if joint is not None:
+            other=self.people[joint.partner if p.number==joint.leader else joint.leader]
+            if not other.body.alive or self.ticks>=joint.expires or distance(b.position,other.body.position)>8.:
+                joint.completed=True
+                c.joint=None
+                return None
+            if other.sleep_ticks:
+                return None
+            visible=self.nav.can_see(b.position,b.heading,p.light_band,other.body.position)
+            if not visible:
+                direct=SharedHabitat.bearing(b.position,other.body.position)
+                if direct!=4:
+                    p.goal=None
+                    p.route=()
+                    p.last_mode="orient_joint_peer"
+                    return (TURN_LEFT if (b.heading-direct)%4 in (1,2) else TURN_RIGHT),1
+                return None
+            if distance(b.position,other.body.position)>3.:
+                route=self._path(p,other.body.position) if other.body.position in p.known_cells else None
+                if route:
+                    p.goal=other.body.position
+                    p.route=route
+                    p.last_mode="approach_joint_peer"
+                    return route[0],min(2,len(route))
+                return None
+            action=joint.focus.action
+            allowed=p.bot.action_weights(state)[action]>0.
+            if p.number==joint.leader:
+                if not joint.demonstrated and self.ticks-joint.last_demo>=3 and b.position==joint.focus.cell and allowed:
+                    joint.last_demo=self.ticks
+                    p.last_mode="demonstrate_discovery"
+                    p.goal=None
+                    p.route=()
+                    return action,1
+                if joint.demonstrated:
+                    p.last_mode="watch_joint_peer"
+                    p.goal=None
+                    p.route=()
+                    return WATCH,1
+            else:
+                if not joint.demonstrated:
+                    p.last_mode="watch_demonstration"
+                    p.goal=None
+                    p.route=()
+                    return WATCH,1
+                if allowed and p.bot.rng.random()<.48*p.bot.drives.curiosity:
+                    p.last_mode="joint_reproduce"
+                    p.goal=None
+                    p.route=()
+                    return action,1
+            return None
+        if p.peer_id is None or state[7]==4 or state[8]!=0:
+            return None
+        peer=self.people[p.peer_id]
+        offer=peer.cognition.offer
+        if (offer is not None and offer[0]==p.number and self.ticks-offer[1]<=4 and peer.body.signaling and
+            offer[2] is not None and p.bot.rng.random()<min(.92,.24+.55*p.bot.drives.curiosity+.18*p.bot.drives.attachment+.08*p.peer_affinity)):
+            p.goal=None
+            p.route=()
+            p.last_mode="accept_discovery"
+            return SIGNAL,1
+        if (c.focus is not None and c.focus.cell==b.position and self.ticks>=c.next_offer and
+            not peer.cognition.joint and p.bot.rng.random()<.30*p.bot.drives.attachment):
+            p.goal=None
+            p.route=()
+            p.last_mode="invite_discovery"
+            return SIGNAL,1
+        if c.offer is not None and peer.number==c.offer[0] and self.ticks-c.offer[1]<=4:
+            p.goal=None
+            p.route=()
+            p.last_mode="wait_discovery_response"
+            return WATCH,1
+        return None
+
+    def _resolve_joint_inquiries(self,actions,peers,contacts):
+        for p in self.people:
+            if actions[p.number]!=SIGNAL or p.last_mode!="accept_discovery":
+                continue
+            index=peers[p.number]
+            if index is None or contacts[p.number][0]==4:
+                continue
+            leader=self.people[index]
+            a,b=leader.cognition,p.cognition
+            if a.offer is None or a.offer[0]!=p.number or self.ticks-a.offer[1]>4 or a.offer[2] is None:
+                continue
+            if a.joint is not None or b.joint is not None or not p.body.alive or not leader.body.alive or distance(p.body.position,leader.body.position)>3.:
+                continue
+            joint=JointInquiry(leader.number,p.number,a.offer[2],self.ticks+24)
+            a.joint=b.joint=joint
+            a.offer=None
+            a.stats["joint_invitations_accepted"]+=1
+            b.stats["joint_participations"]+=1
+            self.event("joint_inquiry",leader.name,{"participant":p.name,"action":POP_ACTIONS[joint.focus.action]})
+
+    def _joint_observation(self,p,peer,action,result,materials):
+        joint=p.cognition.joint
+        if joint is None or joint is not peer.cognition.joint or joint.completed:
+            return
+        focus=joint.focus
+        if (action!=focus.action or result!=focus.result or tuple(materials)!=focus.materials):
+            return
+        if p.number==joint.partner and peer.number==joint.leader and peer.last_mode=="demonstrate_discovery" and not joint.demonstrated:
+            joint.demonstrated=True
+            peer.cognition.stats["demonstrations_witnessed"]+=1
+            p.cognition.stats["demonstrations_received"]+=1
+            p.inquiry._open(action,p.inquiry_context,result,result,"observed_example",self.ticks)
+        elif p.number==joint.leader and peer.number==joint.partner and joint.demonstrated and peer.last_mode=="joint_reproduce":
+            joint.completed=True
+            peer.cognition.stats["joint_reproductions"]+=1
+            p.cognition.stats["joint_peer_reproductions_seen"]+=1
+            self.event("joint_reproduced",peer.name,{"teacher":p.name,"action":POP_ACTIONS[action],"result":result})
+
+    def _hunt_choice(self,p,state):
+        b=p.body
+        c=p.cognition
+        if p.prey_seen is None:
+            c.hunt_target=None
+            return None
+        if self.ticks<c.next_hunt or max(b.thirst,b.fatigue,p.thermal_load,p.heat_load)>.62 or p.fear>.35 or p.smoke>.20:
+            return None
+        gap,identity,guild,cell,moving=p.prey_seen
+        active=c.hunt_target==identity
+        hunger=b.hunger if p.counters["meat_kg_eaten"] else .15*b.hunger
+        chance=(.08+.30*c.hunting_drive+.25*hunger)*(.75+.5*c.confidence(CATCH))*(1.5 if active else 1.)
+        if p.bot.rng.random()>=min(.72,chance):
+            return None
+        c.hunt_target=identity
+        p.goal=None
+        p.route=()
+        if gap<=1.5:
+            p.last_mode="try_capture_animal"
+            return CATCH,1
+        route=self._path(p,cell) if cell in p.known_cells else None
+        if route:
+            p.goal=cell
+            p.route=route
+            p.last_mode="pursue_visible_animal"
+            c.stats["pursuit_steps"]+=1
+            return route[0],min(4,len(route))
+        return None
+
     def _choose(self,p,state):
         p.research_study=None
         p.practical_choice=None
-        p.anticipated=p.foresight.forecast(self._needs(p))
+        p.cognition.advance(self.ticks)
+        needs=self._needs(p)
+        short=p.foresight.forecast(needs)
+        p.anticipated=p.cognition.anticipate(needs,short)
         b=p.body
         if p.sleep_ticks>0 and (b.thirst>=.84 or b.hunger>=.96):
             p.sleep_ticks=0
@@ -1250,6 +1428,12 @@ class Population:
         practical=self._practical_choice(p,state)
         if practical is not None:
             return practical
+        shared=self._joint_choice(p,state)
+        if shared is not None:
+            return shared
+        hunting=self._hunt_choice(p,state)
+        if hunting is not None:
+            return hunting
         research=self._research_choice(p,state)
         if research is not None:
             return research
@@ -1358,6 +1542,9 @@ class Population:
             d=distance(b.position,target)
             score=(.17+.20*p.bot.drives.curiosity)/(1+d/18.)*(1-.8*max(b.hunger,b.thirst,b.fatigue))
             options.append((score,"material",target,SharedHabitat.bearing(b.position,target),PICK_MATERIAL))
+        if (state[3] and p.carried.sum()<p.carry_capacity-.02 and p.counters["food_kg_eaten_from_carried"]>.03
+            and p.anticipated[0]>p.foresight.forecast(self._needs(p))[0]+.02):
+            options.append((min(.65,.15+.7*p.anticipated[0])*p.bot.drives.survival,"trend_gather",b.position,GATHER,GATHER))
         if state[38] and not state[33]:
             item=p.material_candidate
             seen=0 if item is None else p.material_attempts[item.identity]
@@ -1544,6 +1731,8 @@ class Population:
         for f in range(1,5):
             n=min(amount,float(p.carried[f]))
             p.carried[f]-=n; amount-=n; total+=n
+            if n>0.:
+                p.counters["food_kg_eaten_from_carried"]+=n
         if amount>0:
             total+=float(self._take(p.body.position,amount).sum())
         if total>0:
@@ -1765,6 +1954,10 @@ class Population:
                 p.distress_signal=p.child and action==SIGNAL and max(b.hunger,b.thirst,b.fatigue)>.45
                 if p.distress_signal:
                     p.counters["need_signals"]+=1
+                if action==SIGNAL and p.last_mode=="invite_discovery" and peer_ids[p.number] is not None and p.cognition.focus is not None:
+                    p.cognition.offer=(peer_ids[p.number],self.ticks,p.cognition.focus)
+                    p.cognition.next_offer=self.ticks+30
+                    p.cognition.stats["joint_invitations"]+=1
                 i=peer_ids[p.number]
                 if not p.child and i is not None and not self.people[i].child:
                     b.offer=1 if action==BOND else 2 if action==OFFSPRING else 0
@@ -1807,6 +2000,24 @@ class Population:
                         p.counters["sharing_successes"]+=1
                         amount=available
                         self.event("shared_food",p.name,{"recipient":peer.name,"kg":round(available,5)})
+            elif action==CATCH:
+                kind="hunt"
+                c=p.cognition
+                prey=p.prey_seen
+                p.last_material_result=NO_EFFECT
+                b.fatigue=clip(b.fatigue+.002)
+                c.stats["capture_attempts"]+=1
+                if prey is not None:
+                    _,identity,guild,_,_=prey
+                    p.last_material_signature=("small_mammal" if guild==2 else "bird",)
+                    ability=(.5+.7*c.confidence(CATCH))*p.food_scale*(1.-.5*b.fatigue)
+                    if self.wildlife.human_capture(identity,self.end,self.nav.xy(b.position),ability,p.bot.rng.random(),
+                        lambda xy:self.nav.passable(self.nav.cell(*xy)) and self.nav.can_see(b.position,b.heading,p.light_band,self.nav.cell(*xy))):
+                        p.last_material_result="animal_captured"
+                        c.stats["captures"]+=1
+                        c.hunt_target=None
+                        self.event("animal_captured",p.name,{"identity":identity,"guild":guild})
+                c.next_hunt=self.ticks+4
             elif action>=PICK_MATERIAL:
                 kind="material"
                 prior_drunk=p.counters["vessel_water_l_drunk"]
@@ -1927,7 +2138,7 @@ class Population:
             elif action==6:
                 result="relief" if b.fatigue<before[2] or p.thermal_load<old_load or p.heat_load<old_hot else NO_EFFECT
             research_results.append(result)
-            warmth_gains.append(max(0.,p.felt-old_felt) if action>=PICK_MATERIAL else 0.)
+            warmth_gains.append(max(0.,p.felt-old_felt) if PICK_MATERIAL<=action<CATCH else 0.)
             practice_relief.append(tuple(max(0.,a-b) for a,b in zip((*before,old_load,old_hot),self._needs(p))))
             p.foresight.observe_needs((*before,old_load,old_hot),self._needs(p))
             if b.alive:
@@ -1936,6 +2147,7 @@ class Population:
             outcomes.append((thermal_feedback+old_deficit-b.deficit()+2*(b.health-old_health)+.25*(old_load-p.thermal_load)+.25*(old_hot-p.heat_load)+.16*(old_attachment-b.attachment_need),novelty,amount,mandatory))
         self.ticks+=1
         reward=self._resolve_offers(actions,prior_offers,before_contacts,peer_ids,prior_targets)
+        self._resolve_joint_inquiries(actions,peer_ids,before_contacts)
         self.time=self.end
         _,sun,_,_=sun_state(self.model.calendar_time(self.model.day+self.time/DAY_SECONDS),float(self.model.latitude[self.model.start]))
         animals=self.wildlife.frame(self.time,guild=6)
@@ -1956,6 +2168,7 @@ class Population:
                 witnessed_result=research_results[i]
                 if witnessed_result not in (None,NO_EFFECT):
                     p.inquiry.hear_example(other_action,witnessed_result,peer.body.position,self.ticks,materials=peer.last_material_signature)
+                    self._joint_observation(p,peer,other_action,witnessed_result,peer.last_material_signature)
                     if p.last_mode=="research_observe_peer":
                         p.inquiry.stats["targeted_peer_examples"]+=1
                 if p.demonstration is None or self.ticks-p.demonstration[2]>150 or observed_material and p.demonstration[0]!=other_action:
@@ -1970,6 +2183,7 @@ class Population:
             observed_before=len(p.known_fires)
             context_before=p.inquiry_context or self._inquiry_context(p,state)
             after=self._sense(p,sun,animals,sightings[p.number]) if b.alive and not p.sleep_ticks else state
+            cognition_bonus=0.
             if b.alive and not p.sleep_ticks and not mandatory:
                 context_after=p.inquiry_context
                 study=p.research_study
@@ -1989,7 +2203,7 @@ class Population:
                     result="peer_present" if after[7]!=4 and after[8]==0 else NO_EFFECT
                 p.inquiry.observe_effects(context_after,b.position,self.ticks)
                 p.inquiry.remember_transition(action,context_before,context_after)
-                if action>=PICK_MATERIAL:
+                if PICK_MATERIAL<=action<CATCH:
                     p.foresight.observe_transition(action,context_before,context_after)
                     key=None
                     direct_gain=practice_relief[p.number]
@@ -2002,7 +2216,7 @@ class Population:
                         p.foresight.watch_effect(key,b.position,p.fire_heat,self.ticks)
                 if p.practical_choice is not None and p.practical_choice[1]=="repeat":
                     key=p.practical_choice[0]
-                    item=p.foresight.practices.get(key)
+                    item=p.foresight.practice(key)
                     useful=warmth_gains[p.number]>.15 or max(practice_relief[p.number])>.03
                     success=item is not None and result==item.result
                     p.foresight.outcome(key,success,self.ticks,useful=useful)
@@ -2010,17 +2224,27 @@ class Population:
                         p.inquiry._finding(action,p.last_material_signature,result)["practical_reproductions"]+=1
                         if useful:
                             p.inquiry._finding(action,p.last_material_signature,result)["useful_reproductions"]+=1
+                meaningful=(action in (STRIKE_MATERIAL,SCRAPE_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,WRAP_MATERIAL,
+                                          SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL,CATCH) or study is not None and study.kind=="test")
+                useful=max(max(practice_relief[p.number]),min(1.,warmth_gains[p.number]/10.))
+                question=p.inquiry.questions.get(action)
+                expected=question.expected if study is not None and study.kind=="test" and question is not None else None
+                if result is not None and (meaningful or action in (4,5,GATHER,DROP,SHARE)):
+                    cognition_bonus=p.cognition.record(action,p.last_material_signature,result,context_before,b.position,self.ticks,
+                        usefulness=useful,meaningful=meaningful,expected=expected,focus_allowed=meaningful and PICK_MATERIAL<=action<CATCH)
+                    p.mood=float(np.clip(p.mood+cognition_bonus,-1.,1.))
                 p.inquiry.record(action,context_before,result,b.position,self.ticks,study=study,
-                                 verify_novel=action in (STRIKE_MATERIAL,SCRAPE_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,WRAP_MATERIAL,SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL,WATCH),materials=p.last_material_signature)
+                                 verify_novel=action in (STRIKE_MATERIAL,SCRAPE_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,WRAP_MATERIAL,SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL,WATCH,CATCH),materials=p.last_material_signature,
+                                 test_limit=p.cognition.test_limit(),retry_delay=round(300-140*p.cognition.persistence),allow_question=action!=CATCH)
                 if study is not None and study.kind in ("prepare","seek"):
                     p.inquiry.mark_preparation(study,self.ticks)
-                if action>=PICK_MATERIAL or action in (GATHER,DROP):
+                if PICK_MATERIAL<=action<CATCH or action in (GATHER,DROP):
                     p.inquiry.remember_effect(action,context_before,context_after,result,b.position,self.ticks,(0,5,9,10,12,20,21))
 
             fire_novelty=.018*min(1,len(p.known_fires)-observed_before)
             if not mandatory:
                 p.bot.learn(state,action,outcome[0],after,not b.alive or bool(p.sleep_ticks),
-                            reproduction_reward=reward[p.number],sensory_bonus=outcome[1]+fire_novelty)
+                            reproduction_reward=reward[p.number],sensory_bonus=outcome[1]+fire_novelty+cognition_bonus)
             else:
                 p.bot.traces.clear()
         living=[p for p in self.people if p.body.alive]
@@ -2148,7 +2372,18 @@ class Population:
         for p in self.people:
             forecast.update(p.foresight.stats)
         foresight={k:int(forecast[k]) for k in ("practices_learned","delayed_warmth_associations","practical_seek","practical_prepare","practical_repeat","practical_reproductions","warm_place_returns","obsolete_places","plans_deferred","choices_with_forecast","useful_reproductions")}
-        foresight["remembered_practices"]=sum(len(p.foresight.practices) for p in alive)
+        foresight["remembered_practices"]=sum(len(p.foresight.practices)+len(p.foresight.consolidated) for p in alive)
+        for k in ("consolidated_practices","durable_recalls","multi_step_plans"):
+            foresight[k]=int(forecast[k])
+        cognition=Counter()
+        for p in self.people:
+            cognition.update(p.cognition.stats)
+        cognition_report={"mean_living_confidence":round(sum(p.cognition.confidence() for p in alive)/max(1,len(alive)),4),
+                          "mean_living_progress":round(sum(p.cognition.progress for p in alive)/max(1,len(alive)),4),
+                          "mean_living_frustration":round(sum(p.cognition.frustration for p in alive)/max(1,len(alive)),4),
+                          **{k:int(cognition[k]) for k in ("discovery_successes","confirmed_successes","useful_successes","failed_attempts",
+                          "environment_comparisons","trend_guided_choices","joint_invitations","joint_invitations_accepted","joint_participations",
+                          "demonstrations_witnessed","demonstrations_received","joint_reproductions","pursuit_steps","capture_attempts","captures")}}
         return {"day":self.model.day,"local_second":round(self.frame_time,3),
                 "date":self.model.calendar_time(self.model.day+self.frame_time/DAY_SECONDS).isoformat(),
                 "development":{"initial_population":len(self.people),"alive":len(alive),
@@ -2156,7 +2391,7 @@ class Population:
                                "adults_alive":sum(not p.child for p in alive),
                                "children_alive":sum(p.child for p in alive),
                                "deaths_by_cause":dict(Counter(p.death or "unknown" for p in self.people if not p.body.alive)),
-                               "decisions":sum(p.bot.decisions for p in self.people),"research":research,"foresight":foresight},
+                               "decisions":sum(p.bot.decisions for p in self.people),"research":research,"foresight":foresight,"cognition":cognition_report},
                 "water":self.materials.water_report(self.people)|{
                     "direct_drunk_l":round(self.ledger["water_l_drunk"]-self.ledger["vessel_water_l_drunk"],6),
                     "critical_person_hours":round(sum(p.counters["critical_thirst_seconds"] for p in self.people)/3600.,3),
@@ -2223,7 +2458,7 @@ class Population:
                                 "wrapped_material":self.materials.worn(p).kind if self.materials.worn(p) else None,
                                 "material_trials":[{"action":k[0],"observed_materials":list(k[1]),"result":k[2],"count":n} for k,n in sorted(p.material_trials.items())],
                                 "peer_affinity":p.peer_affinity,"warmth_memory_c":dict(p.warmth_memory),"warmth_trials":dict(p.warmth_trials),
-                                "counters":dict(p.counters),
+                                "cognition":p.cognition.snapshot(details=True),"counters":dict(p.counters),
                                 "observed_peer_successes":dict(p.witnessed),"damage":dict(p.body.cumulative_damage),
                                 "carried_food_kg":float(p.carried.sum()),"skills":[{"cue":k[0],"action":POP_ACTIONS[k[1]],"trials":n,
                                                                               "relief":p.skill_relief[k]} for k,n in sorted(p.skill_trials.items())]}
@@ -2253,6 +2488,7 @@ class Population:
         return {"version":VERSION,"seed":self.model.seed,
                 "distinct_observed_signatures":sum(row["observations"]>0 and row["result"]!=NO_EFFECT for row in rows),
                 "distinct_reproduced_signatures":sum(row["reproductions"]>0 for row in rows),
+                "cognition":self.progress()["development"]["cognition"],"individual_cognition":{p.name:p.cognition.snapshot() for p in self.people},
                 "findings":rows}
 
     def save(self,directory,elapsed_seconds=None,*,detailed=False):
@@ -2275,7 +2511,7 @@ class Population:
             snapshot=p.bot.snapshot() | {"spatial_memory":p.body.memory.snapshot(),"known_cells":[list(c) for c in sorted(p.known_cells)],
                                          "known_shelter":[list(c) for c in sorted(p.known_shelter)],"warmth_memory_c":dict(p.warmth_memory),"peer_affinity":p.peer_affinity,"family":[self.people[i].name for i in p.family],
                                          "peer_memories":{self.people[i].name:{"cell":list(c),"tick":tick} for i,(c,tick) in p.peer_memories.items()},
-                                         "affinities":{self.people[i].name:v for i,v in p.affinities.items()},"observed_materials":[[i,list(c)] for i,c in sorted(p.material_seen.items())],"known_fire_cells":[list(c) for c in sorted(p.known_fires)],"observed_peer_successes":dict(p.witnessed)}
+                                         "affinities":{self.people[i].name:v for i,v in p.affinities.items()},"observed_materials":[[i,list(c)] for i,c in sorted(p.material_seen.items())],"known_fire_cells":[list(c) for c in sorted(p.known_fires)],"observed_peer_successes":dict(p.witnessed),"cognition":p.cognition.snapshot(details=True)}
             (directory/(p.name.lower()+"-world-model.json")).write_text(json.dumps(snapshot,allow_nan=False),encoding="utf-8")
         return path
 
@@ -2293,7 +2529,8 @@ def compact_progress_line(progress):
             f"community {c['contact_encounters']} encounters, {c['food_shares']} shares, "
             f"{c['successful_imitations']} successful imitations | "
             f"research {d.get('research',{}).get('intentional_tests',0)} tests, "
-            f"{d.get('research',{}).get('reproduced_results',0)} repeated findings")
+            f"{d.get('research',{}).get('reproduced_results',0)} repeated findings | "
+            f"{d.get('cognition',{}).get('joint_reproductions',0)} joint, {d.get('cognition',{}).get('captures',0)} captures")
 
 
 def run_headless(world,output,days,seed=None):

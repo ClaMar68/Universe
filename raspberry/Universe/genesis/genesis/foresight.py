@@ -5,6 +5,7 @@ HORIZON=360
 PRACTICE_LIMIT=48
 TRANSITION_LIMIT=48
 PLACE_LIMIT=32
+CONSOLIDATED_LIMIT=24
 
 
 def signature(context):
@@ -33,6 +34,7 @@ class Foresight:
         self.transitions=deque(maxlen=TRANSITION_LIMIT)
         self.warm_places=OrderedDict()
         self.pending=None
+        self.consolidated=OrderedDict()
         self.active=None
         self.active_steps=0
         self.cooldowns={}
@@ -62,12 +64,13 @@ class Foresight:
         if not result or result=="no_effect":
             return None
         key=(action,signature(context),result)
-        item=self.practices.get(key)
+        item=self.practice(key)
         if item is None:
             if len(self.practices)>=PRACTICE_LIMIT:
                 victim=min(self.practices,key=lambda k:(self.practices[k].heat_gain>0. or max(self.practices[k].need_relief)>.03,
                             self.practices[k].successes/(1+self.practices[k].failures),self.practices[k].tick))
-                self.practices.pop(victim)
+                removed=self.practices.pop(victim)
+                self._consolidate(victim,removed)
                 self.cooldowns.pop(victim,None)
             item=self.practices[key]=Practice(action,signature(context),result,cell,tick,required=required)
             self.stats["practices_learned"]+=1
@@ -75,11 +78,54 @@ class Foresight:
             item.successes+=1
             item.location=cell
             item.tick=tick
-            self.practices.move_to_end(key)
+            if key in self.practices:
+                self.practices.move_to_end(key)
+            else:
+                self.consolidated.move_to_end(key)
         if heat_gain>.15:
             item.heat_gain=max(item.heat_gain,min(20.,heat_gain))
         item.need_relief=tuple(max(a,min(1.,b)) for a,b in zip(item.need_relief,need_relief))
+        if key in self.practices and item.successes>=2 and (item.heat_gain>.15 or max(item.need_relief)>.03):
+            self._consolidate(key,self.practices.pop(key))
         return key
+
+    def _consolidate(self,key,item):
+        if item.successes<2 or not (item.heat_gain>.15 or max(item.need_relief)>.03):
+            return
+        if len(self.consolidated)>=CONSOLIDATED_LIMIT and key not in self.consolidated:
+            victim=min(self.consolidated,key=lambda k:(self.consolidated[k].successes/(1+self.consolidated[k].failures),
+                                                       self.consolidated[k].tick))
+            self.consolidated.pop(victim)
+            self.cooldowns.pop(victim,None)
+        self.consolidated[key]=item
+        self.stats["consolidated_practices"]+=1
+
+    def practice(self,key):
+        return self.practices.get(key) or self.consolidated.get(key)
+
+    def _sequence(self,current,target,required,allowed):
+        graph={}
+        for action,before,after in self.transitions:
+            start,end=before[:4],after[:4]
+            if start!=end:
+                graph.setdefault(start,[]).append((action,end))
+        start=current[:4]
+        queue=deque([(start,None,0)])
+        seen={start}
+        while queue and len(seen)<=64:
+            state,first,depth=queue.popleft()
+            if depth and all(state[i]==target[i] for i in required):
+                if depth>1:
+                    self.stats["multi_step_plans"]+=1
+                return first
+            if depth>=4:
+                continue
+            for action,end in graph.get(state,()):
+                if end in seen or (first is None and not allowed[action]):
+                    continue
+                seen.add(end)
+                queue.append((end,action if first is None else first,depth+1))
+        return None
 
     def watch_effect(self,key,cell,heat,tick):
         if key is not None:
@@ -93,7 +139,7 @@ class Foresight:
             self.pending=None
             return
         if tick>when and heat-old>.5:
-            item=self.practices.get(key)
+            item=self.practice(key)
             if item is not None:
                 item.heat_gain=max(item.heat_gain,min(20.,heat-old))
                 self.stats["delayed_warmth_associations"]+=1
@@ -112,12 +158,13 @@ class Foresight:
     def useful_practice(self,context,allowed,tick,needs=(0.,0.,0.,1.,0.)):
         current=signature(context)
         choices=[]
-        for key,p in self.practices.items():
-            benefit=max(p.heat_gain*.2*needs[3],*(5.*a*b for a,b in zip(p.need_relief,needs)))
-            if benefit<=.025 or tick<self.cooldowns.get(key,0):
-                continue
-            mismatch=sum(x!=y for x,y in zip(current,p.context))
-            choices.append((benefit*(1.+min(4,p.successes)*.15)/(1.+.4*mismatch+.55*p.failures),p.tick,key,p))
+        for mapping in (self.practices,self.consolidated):
+            for key,p in mapping.items():
+                benefit=max(p.heat_gain*.2*needs[3],*(5.*a*b for a,b in zip(p.need_relief,needs)))
+                if benefit<=.025 or tick<self.cooldowns.get(key,0):
+                    continue
+                mismatch=sum(x!=y for x,y in zip(current,p.context))
+                choices.append((benefit*(1.+min(4,p.successes)*.15)/(1.+.4*mismatch+.55*p.failures),p.tick,key,p))
         if not choices:
             return None
         _,_,key,p=max(choices,key=lambda a:(a[0],a[1]))
@@ -134,6 +181,9 @@ class Foresight:
         direct=all(current[i]==p.context[i] for i in required)
         if direct and allowed[p.action]:
             return key,"repeat",p.action,None
+        sequence=self._sequence(current,p.context,required,allowed)
+        if sequence is not None:
+            return key,"prepare",sequence,None
         distance=sum(current[i]!=p.context[i] for i in required)
         useful=[]
         for action,before,after in self.transitions:
@@ -152,11 +202,13 @@ class Foresight:
             self.active,self.active_steps=key,0
         self.active_steps+=1
         self.stats["practical_"+kind]+=1
+        if kind=="repeat" and key in self.consolidated:
+            self.stats["durable_recalls"]+=1
         if kind=="repeat":
             self.cooldowns[key]=tick+2
 
     def outcome(self,key,success,tick,useful=False):
-        item=self.practices.get(key)
+        item=self.practice(key)
         if item is not None:
             if success:
                 self.stats["practical_reproductions"]+=1

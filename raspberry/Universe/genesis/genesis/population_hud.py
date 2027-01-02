@@ -48,7 +48,7 @@ def resident_snapshot(population,person):
                     "changed_condition_tests","reproduced_results","repeated_contrasts","effects_lost",
                     "preparation_steps","animal_observations","peer_examples","targeted_peer_examples")},
         "forecast":p.anticipated or population._needs(p),
-        "practices":len(p.foresight.practices),"reproduced_practices":p.foresight.stats["practical_reproductions"],
+        "cognition":p.cognition.snapshot(),"practices":len(p.foresight.practices)+len(p.foresight.consolidated),"reproduced_practices":p.foresight.stats["practical_reproductions"],
         "forecast_choices":p.foresight.stats["choices_with_forecast"],
         "questions":q,"contexts":sum(len(v) for v in p.inquiry.evidence.values()),
         "weights":len(p.bot.weights),"experience_states":len(p.bot.observations),
@@ -60,6 +60,7 @@ def resident_snapshot(population,person):
 def resident_panels(f,d):
     c=d["counters"]
     r=d["research"]
+    learning=d.get("cognition",{})
     survival,curiosity,sexual_drive,children,attachment=d["drives"]
     intimate,offspring,bond=d["needs"]
     hours=lambda seconds:seconds/3600.
@@ -104,6 +105,8 @@ def resident_panels(f,d):
         f"Goal {goal if goal is not None else 'none'} | route {d['route']} steps",
         f"Known cells {f.learned_cells:,} | food {d['food_sites']} | water {d['water_sites']} | barriers {d['blocked']}",
         f"Learning: {d['weights']:,} weights | {d['experience_states']:,} observed states",
+        f"Confidence {learning.get('confidence',.5):.0%} | progress {learning.get('learning_progress',0):.0%} | frustration {learning.get('frustration',0):.0%}",
+        f"Joint results {learning.get('joint_reproductions',0)} | captures {learning.get('captures',0)}/{learning.get('capture_attempts',0)} | persistence {learning.get('persistence',.5):.0%}",
         f"Threat: {threat if threat is not None else 'none'} | fires seen {f.fires_seen} | fire cue {f.fire_cue or 'none'}",
         f"Animal sighting: {(GUILDS[animal[0]].replace('_',' ')+' | '+('moving' if animal[1] else 'still')) if animal else 'none'}",
         f"Peer: {f.peer_name or 'none'} | affinity {f.peer_affinity:.0%} | known peers {d['known_peers']}",

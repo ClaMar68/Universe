@@ -496,6 +496,32 @@ class LocalWildlife:
                 self.model.food[9 if g==5 else 8,self.home[g]]+=mass
         self.events["death"]+=1
 
+    def human_capture(self,identity,seconds,position,ability,random_value,can_reach):
+        index=next((i for i,v in enumerate(self.agents) if v["id"]==identity and v["g"] in (2,3)),None)
+        if index is None:
+            return False
+        animal=self.agents[index]
+        location=animal["pos"]
+        moving=False
+        if self.plan is not None:
+            start,end,heading,actions,food,patch,duration=self.plan
+            fraction=float(np.clip((seconds-self.time)/duration[index],0.,1.))
+            location=start[index]+(end[index]-start[index])*fraction
+            moving=fraction<1. and np.linalg.norm(end[index]-start[index])>.05
+        gap=float(np.linalg.norm(location-np.asarray(position)))
+        chance=(.32 if animal["g"]==2 else .12)*ability*(.40 if moving else 1.)*(1.-.4*gap/1.5)
+        if gap>1.5 or not can_reach(location) or random_value>=chance:
+            return False
+        animal["pos"]=np.asarray(location).copy()
+        self._die(animal,"human_capture")
+        self.agents.pop(index)
+        if self.plan is not None:
+            keep=np.arange(len(start))!=index
+            self.plan=(start[keep],end[keep],heading[keep],[a for i,a in enumerate(actions) if i!=index],
+                       food[keep],patch[keep],duration[keep]) if self.agents else None
+        self.events["human_capture"]=self.events.get("human_capture",0)+1
+        return True
+
     def _complete(self):
         if self.plan is None:
             return

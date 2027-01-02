@@ -116,7 +116,7 @@ class InquiryMemory:
     def _finding(self,action,materials,outcome):
         return self.findings.setdefault((action,tuple(materials),outcome),Counter())
 
-    def record(self,action,context,outcome,location,tick,*,study=None,verify_novel=False,materials=()):
+    def record(self,action,context,outcome,location,tick,*,study=None,verify_novel=False,materials=(),test_limit=TEST_LIMIT,retry_delay=RETRY_DELAY,allow_question=True):
         if outcome is None:
             return
         finding=self._finding(action,materials,outcome)
@@ -131,7 +131,7 @@ class InquiryMemory:
         entry=self._evidence(action,context,location,tick)
         entry.results[outcome]+=1
         q=self.questions.get(action)
-        if q is None:
+        if q is None and allow_question:
             if outcome==NO_EFFECT and (known_result is not None or entry.count>=2):
                 self._open(action,context,outcome,known_result,"failure",tick)
             elif verify_novel and outcome!=NO_EFFECT and new_result and not previously_seen:
@@ -162,14 +162,14 @@ class InquiryMemory:
                 q.reproduced=True
                 self.stats["reproduced_results"]+=1
                 finding["reproductions"]+=1
-        if q.compared or (q.reproduced and (q.reason=="novel_result" or q.reason=="failure" and changed and outcome==q.expected)):
+        if q.compared or (q.reproduced and (q.reason in ("novel_result","observed_example") or q.reason=="failure" and changed and outcome==q.expected)):
             self.questions.pop(action,None)
             self.stats["questions_with_evidence"]+=1
-        elif q.attempts>=TEST_LIMIT:
+        elif q.attempts>=test_limit:
             self.questions.move_to_end(action)
             q.attempts=0
             q.prepared=0
-            q.next_test=tick+RETRY_DELAY
+            q.next_test=tick+retry_delay
             self.stats["deferred_questions"]+=1
 
     def observe_effects(self,context,location,tick):
@@ -200,8 +200,11 @@ class InquiryMemory:
             self.witnessed.append((*item,tick))
             self.stats["peer_examples"]+=1
 
-    def propose(self,context,allowed,location,tick):
-        for action,q in list(self.questions.items()):
+    def propose(self,context,allowed,location,tick,priority=None):
+        questions=list(self.questions.items())
+        if priority is not None:
+            questions.sort(key=lambda pair:priority(pair[0]),reverse=True)
+        for action,q in questions:
             if tick<q.next_test:
                 continue
             entries=self.evidence.get(action,{})

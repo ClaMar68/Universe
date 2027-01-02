@@ -25,7 +25,7 @@ class PopulationProgressTests(unittest.TestCase):
         with TemporaryDirectory() as output:
             path=p.save(output,1.25)
             report=json.loads(path.read_text())
-            self.assertEqual(list(Path(output).iterdir()),[path])
+            self.assertEqual({f.name for f in Path(output).iterdir()},{path.name,"research_report.json"})
             self.assertEqual(report["development"]["alive"],1)
             self.assertEqual(report["development"]["dead"],1)
             self.assertEqual(report["development"]["deaths_by_cause"],{"test":1})

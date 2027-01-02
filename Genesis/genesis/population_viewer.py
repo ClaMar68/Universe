@@ -734,6 +734,8 @@ class PopulationViewer(EcosystemViewer):
         rows.append(f"Experience: {foresight.get('remembered_practices',0)} remembered | {foresight.get('practical_reproductions',0)} reproduced | {foresight.get('choices_with_forecast',0)} forecast choices")
         research=d.get("research",{})
         rows.append(f"Research: {research.get('open_questions',0)} open | {research.get('intentional_tests',0)} tests | {research.get('reproduced_results',0)} repeated | {research.get('repeated_contrasts',0)} contrasts")
+        cognition=d.get("cognition",{})
+        rows.append(f"Learning: {cognition.get('confirmed_successes',0)} confirmed | {cognition.get('joint_reproductions',0)} joint | {cognition.get('captures',0)} captures")
         display,scale=fit_panel("\n".join(rows),aspect,top=.68,bottom=.15,maximum=.030,columns=74)
         self.human_info.setText(display)
         self.human_info.setScale(scale)
