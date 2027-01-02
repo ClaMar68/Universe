@@ -1,4 +1,4 @@
-# Genesis Population 1.11 – Simulationsleistung und Energiesparen
+# Genesis Population 1.12 – Nahrung, Feuer und Forschung
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -10,6 +10,15 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 ```
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
+
+## Neuerungen in Population 1.12
+
+- Feuer wirkt abhängig von Abstand, Intensität, Dauer und Masse auf lebende Tiere und auf abgelegte oder gehaltene Nahrung. Verendete geeignete Wildtiere hinterlassen ausschließlich ihren endlichen, bilanzierten Kadaver. Fleisch kann in mäßiger Wärme garen; zu starke oder lange Hitze kann die essbaren Bestandteile zerstören. Es gibt keine Garantie für essbare Überreste nach einem Waldbrand.
+- Früchte und Beeren können von vorhandenen Futterstellen als tragbare Materialien abgenommen werden. Die entnommene Masse wird vom Pflanzenbestand abgezogen. Hitze, Einweichen in Flusswasser oder einem gefüllten Gefäß und Verzehr verändern diese Gegenstände. Mehrere Einweichversuche und tatsächliches Wasser sind nötig. Die simulierte weichere Konsistenz verändert die pro Handlung essbare Menge. Garen, Einweichen und vollständiges Verbrennen werden durch unterschiedliche Ergebnisse im individuellen Lernmodell dargestellt. Es wird kein Rezept, keine sichere Zubereitung oder automatisch erworbenes Kochwissen vorgegeben. Die Temperaturübertragung, Bissgrößen und Einweichraten sind illustrative Parameter, keine kalibrierten Lebensmittelmodelle; die Welt bildet nicht alle Fruchtsorten, Krankheitserreger oder Kochverfahren ab.
+- Die Bewohner können nach eigenen Essversuchen bekannte essbare Materialien in der Umgebung wiedererkennen. Sind sie zu heiß oder vollständig verbrannt, gelten sie nicht als verfügbare Nahrung. Die Nahrung bleibt endlich; Material-, Pflanzen- und Wasserbilanzen sind getrennt nachprüfbar.
+- Lebensbedrohlicher Durst oder Hunger kann den Schlaf unterbrechen. Die weiteren Schlaf-, Temperatur- und Wegregeln bleiben bestehen; dies garantiert kein Überleben.
+- `research_report.json` ist ein separater kompakter Bericht nach Handlung, beteiligten Materialien und beobachtetem Resultat. Er unterscheidet erste eigene Beobachtung (Tick/Person), Beobachtungen, gezielte Tests, erfolgreiche Tests, Reproduktionen, beobachtete Beispiele anderer Personen und tatsächliche praktische Wiederanwendungen. Personenlisten erlauben, Wiederholungen durch dasselbe Individuum und Beobachtungen durch mehrere Individuen zu unterscheiden. Ein beobachtetes Beispiel ist kein Beweis für Verständnis oder erfolgreich übermitteltes Wissen; eine unterschiedliche Signatur ist keine wissenschaftlich bewiesene eigenständige Entdeckung.
+- `population_report.json` ergänzt die Mengen und Anzahlen der Nahrungsverarbeitung (`food_processing`) sowie die kumulierten Schäden, letzte Handlung und, soweit verfügbar, Schäden des letzten Schritts pro verstorbenem Bewohner (`death_diagnostics`). Die primäre Todesursache bleibt der stärkste Schadensfaktor im letzten Schritt und ersetzt nicht die Gesamtbetrachtung.
 
 ## Neuerungen in Population 1.11
 
@@ -164,7 +173,7 @@ Der Beobachter bewegt keine Gegenstände, erzeugt kein Futter, steuert keine Per
 
 Unter `Genesis/output/population/<UTC-Lauf-ID>/`:
 
-- `population_report.json`: einziger standardmäßiger Bericht. Fünf kumulierte Bereiche:
+- `population_report.json`: kompakter Standardbericht (ergänzt durch research_report.json). Fünf kumulierte Bereiche:
   - Entwicklung: Bevölkerungszahl, Überlebende, Verstorbene und Todesursachen, Erwachsene/Kinder, Entscheidungen.
   - Feuer: tatsächlich durch eine Handlung entzündete Materialien; getrennt nach Funken und Feuerübertragung. Ein bloßer Funke, Blitz oder automatisch weiterlaufender Brand zählt nicht als neue erfolgreiche Handlung.
   - Werkzeuge: scharfe Abschläge, verschiedene hergestellte und tatsächlich erfolgreich benutzte Werkzeuge, erfolgreiche Werkzeugverwendungen (einschließlich natürlich scharfer Werkzeuge).

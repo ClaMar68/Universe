@@ -158,7 +158,7 @@ class HumanVisual:
             if cover_key in self.wrap_mesh:
                 self.covering=self.accessory.attachNewNode(self.wrap_mesh[cover_key].makeCopy())
                 self.covering.setTwoSided(True)
-        hand_key=(frame.material_hands,frame.vessel_shapes)
+        hand_key=(frame.material_hands,frame.vessel_shapes,frame.food_states)
         if hand_key!=self.hand_kinds:
             for node in self.hand_nodes:
                 node.removeNode()
@@ -170,6 +170,9 @@ class HumanVisual:
                 node.setScale(.75)
                 shape=i<len(frame.vessel_shapes) and frame.vessel_shapes[i]
                 node.attachNewNode((self.cavity_mesh.get(kind,self.hand_mesh[kind]) if shape else self.hand_mesh[kind]).makeCopy()).setTwoSided(True)
+                condition=frame.food_states[i] if i<len(frame.food_states) else 0
+                if condition:
+                    node.setColorScale(*({1:(1.,1.,1.,1.),2:(.85,.88,.90,1.),3:(.70,.57,.40,1.),4:(.16,.14,.12,1.)}[condition]))
                 if fire:
                     flame=node.attachNewNode(self.hand_flame.makeCopy())
                     flame.setColorScaleOff(10)

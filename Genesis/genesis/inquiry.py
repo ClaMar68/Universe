@@ -69,6 +69,7 @@ class InquiryMemory:
         self.last_opened={}
         self.witnessed=deque(maxlen=32)
         self.stats=Counter()
+        self.findings={}
 
     def _open(self,action,context,result,expected,reason,tick):
         if action in self.questions:
@@ -112,9 +113,16 @@ class InquiryMemory:
         if transition not in recent:
             recent.append(transition)
 
-    def record(self,action,context,outcome,location,tick,*,study=None,verify_novel=False):
+    def _finding(self,action,materials,outcome):
+        return self.findings.setdefault((action,tuple(materials),outcome),Counter())
+
+    def record(self,action,context,outcome,location,tick,*,study=None,verify_novel=False,materials=()):
         if outcome is None:
             return
+        finding=self._finding(action,materials,outcome)
+        if not finding["observations"]:
+            finding["first_tick"]=tick
+        finding["observations"]+=1
         entries=self.evidence.get(action,{})
         entry=entries.get(context)
         new_result=entry is None or not entry.results[outcome]
@@ -135,6 +143,7 @@ class InquiryMemory:
         self.questions.move_to_end(action)
         q.next_test=tick+3
         self.stats["intentional_tests"]+=1
+        finding["tests"]+=1
         changed=difference(q.context,context)
         if changed:
             self.stats["changed_condition_tests"]+=1
@@ -148,9 +157,11 @@ class InquiryMemory:
             q.expected=outcome
         if q.expected and outcome==q.expected:
             self.stats["successful_tests"]+=1
+            finding["successful_tests"]+=1
             if entry.results[outcome]>=2 and not q.reproduced:
                 q.reproduced=True
                 self.stats["reproduced_results"]+=1
+                finding["reproductions"]+=1
         if q.compared or (q.reproduced and (q.reason=="novel_result" or q.reason=="failure" and changed and outcome==q.expected)):
             self.questions.pop(action,None)
             self.stats["questions_with_evidence"]+=1
@@ -182,7 +193,8 @@ class InquiryMemory:
                 if not any(t.action==action and t.index==i and t.location==location for t in self.effects):
                     self.effects.append(e)
 
-    def hear_example(self,action,outcome,location,tick):
+    def hear_example(self,action,outcome,location,tick,*,materials=()):
+        self._finding(action,materials,outcome)["witnessed"]+=1
         item=(action,outcome,location)
         if not any(v[:3]==item for v in self.witnessed):
             self.witnessed.append((*item,tick))

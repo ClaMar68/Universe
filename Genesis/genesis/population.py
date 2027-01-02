@@ -16,13 +16,13 @@ from .learning import (ACTIONS, DIRECTIONS, Body, Drives, Learner, SharedHabitat
 from .solar import calendar_time, sun_state, DAY_SECONDS
 from .ecosystem import Ecosystem, FOOD_DECAY, new_run_directory
 from .local_weather import LocalWeather, SUMMER_START
-from .materials import MaterialWorld, CODE, water_band
+from .materials import MaterialWorld, CODE, FOOD_KINDS, water_band
 from .inquiry import InquiryMemory, Study, NO_EFFECT
 from .foresight import Foresight
 from .physical_space import lying_extent
 from .system_awake import SystemAwake
 
-VERSION = "1.11"
+VERSION = "1.12"
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")
@@ -291,6 +291,8 @@ class Individual:
     warmth_trials: Counter = field(default_factory=Counter)
     material_kinds: dict = field(default_factory=dict)
     last_material_result: str = ""
+    last_material_signature: tuple = ()
+    death_factors: dict = field(default_factory=dict)
     wake_until: int = 0
     sex: str = "male"
     child: bool = False
@@ -387,6 +389,8 @@ class WorldLearner(Learner):
             result+=((group,"held_water",state[40]),(group,"local_water",state[41]))
         if len(state)>44 and action in (PICK_MATERIAL,SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL,TASTE_MATERIAL):
             result+=((group,"cavity",state[42],state[43],state[44]),)
+        if len(state)>48 and action>=PICK_MATERIAL:
+            result+=((group,"food_condition",*state[45:49]),)
         return result+((group,"light",light),(group,"shelter",cave,cold),
                        (group,"inventory",carrying,cache),(group,"fear",fear),
                        (group,"affect",mood),(group,"demonstration",peer_demo),(group,"heat",hot),(group,"smoke",smoke),(group,"fire",fire)) + (((group,"material",here,first,second),(group,"wrap",wrapped,cold,hot),(group,"material_heat",hot_source)) if action>=PICK_MATERIAL else ((group,"wrapped",bool(wrapped),cold),))
@@ -415,11 +419,13 @@ class WorldLearner(Learner):
         here,first,second,wrapped,ground,hot_source,carcass,pickable=state[31:39]
         allowed=(bool(pickable and not second),bool(first),bool(first and (second or ground)),
                  bool(first and (second or ground)),bool(first and not wrapped),bool(wrapped),
-                 bool(first and hot_source),bool(first or (len(state)>41 and state[41])),
-                 bool(first),bool(first and state[4]),bool(first and (second or ground)))
+                 bool(first and hot_source),bool(first or (len(state)>41 and state[41]) or (len(state)>48 and state[48])),
+                 bool(first),bool(first and (state[4] or (len(state)>48 and (state[40] or state[41]) and (state[46] in (1,2,3) or state[47] in (1,2,3))))),bool(first and (second or ground)))
         curiosity=self.drives.curiosity*(1-.65*max(h,t))
         for action,valid in zip(range(PICK_MATERIAL,len(POP_ACTIONS)),allowed):
             weights[action]=(.18+1.15*curiosity) if valid else 0.
+        if len(state)>48 and state[48]:
+            weights[TASTE_MATERIAL]+=.55*self.drives.curiosity
         if len(state)>41:
             if state[40] or state[41]:
                 weights[TASTE_MATERIAL]+=.55*self.drives.curiosity
@@ -482,6 +488,7 @@ class HumanFrame:
     child: bool = False
     peer_name: str = ""
     vessel_shapes: tuple = ()
+    food_states: tuple = ()
 
 
 class Population:
@@ -496,6 +503,7 @@ class Population:
         self.materials=MaterialWorld(model,self.nav,self.weather)
         self.wildlife.enable_population_species()
         self.wildlife.carcass_sink=self.materials.add_carcass
+        self.wildlife.fire_exposure=self.materials.food_heat_at
         self.rng=Random(model.seed^0x905E51)
         self.people=[]
         entrance=tuple(map(float,self.region.xy(0.,0.)))
@@ -758,10 +766,15 @@ class Population:
         p.last_visible=visible
         p.remember_cells(visible)
         p.remember_cell(b.position)
-        b.memory.remember(b.position,self._food_at(b.position)>.0005,self.nav.drinkable(b.position),self.ticks)
+        known_material_food=bool(p.counters["meat_kg_eaten"] or p.counters["fruit_kg_eaten"])
+        known_food_cells=set()
+        if known_material_food:
+            known_food_cells={c for c in visible if c in self.materials.cells and
+                              self.materials.recognized_food(p,self.materials.ground_items(c)) is not None}
+        b.memory.remember(b.position,self._food_at(b.position)>.0005 or b.position in known_food_cells,self.nav.drinkable(b.position),self.ticks)
         water_visible,shelter_visible,plant_visible=self.nav.visible_resources(b.position,b.heading,p.light_band)
         food_candidates=plant_visible.union(c for c in self.cache if c in visible)
-        food_visible={c for c in food_candidates if self._food_at(c)>.0005}
+        food_visible={c for c in food_candidates if self._food_at(c)>.0005}|known_food_cells
         tick=self.ticks
         b.memory.cells.update(dict.fromkeys(visible,(False,False,tick)))
         b.memory.cells.update(dict.fromkeys(water_visible,(False,True,tick)))
@@ -787,7 +800,8 @@ class Population:
             cell=min(known,key=lambda c:(c not in visible,distance(b.position,c),c))
             d=distance(b.position,cell)
             return SharedHabitat.bearing(b.position,cell),1 if d<=4 else 2 if d<=12 else 3,CUE_SEEN if cell in visible else CUE_REMEMBERED
-        food_here=bool(p.carried.sum()>.0005 or self._food_at(b.position)>.0005)
+        food_here=bool(p.carried.sum()>.0005 or self._food_at(b.position)>.0005 or b.position in known_food_cells or
+                       (known_material_food and self.materials.recognized_food(p,self.materials.hands(p)) is not None))
         water_here=self.nav.drinkable(b.position)
         food=cue(b.memory.food,food_here)
         water=cue(b.memory.water,water_here)
@@ -826,13 +840,16 @@ class Population:
         water_material=(water_band(sum(v.water_l for v in held)),water_band(local_water.water_l if local_water else 0.),
                         int(bool(held and held[0].capacity_l>0.)),int(bool(len(held)>1 and held[1].capacity_l>0.)),
                         int(bool(local and local.capacity_l>0.)))
+        food_object=self.materials.accessible_food(p,held)
+        food_material=(local.food_state if local else 0,held[0].food_state if held else 0,
+                       held[1].food_state if len(held)>1 else 0,food_object.food_state if food_object else 0)
         p.state=(need_band(b.hunger),need_band(b.thirst),need_band(b.fatigue),
                  int(food_here),int(water_here),food[0],water[0],*contact,
                  need_band(b.intimacy_need),need_band(b.offspring_need),need_band(b.attachment_need),
                  offer,food[1],water[1],food[2],water[2],need_band(1-b.health),walls,
                  int(sheltered),p.light_band,int(min(4,p.carried.sum()/p.carry_capacity*4+.99)),need_band(p.cold),
                  need_band(p.fear),int((p.mood+1)*2),int(b.position in self.cache),
-                 int(bool(p.witnessed)),need_band(p.hot),need_band(p.smoke),fire_visible,*material,int(adult_contact),*water_material)
+                 int(bool(p.witnessed)),need_band(p.hot),need_band(p.smoke),fire_visible,*material,int(adult_contact),*water_material,*food_material)
         visible_animals=[]
         for identity,guild,x,y,moving in nearby:
             cell=self.nav.cell(x,y)
@@ -854,7 +871,7 @@ class Population:
                 state[22],state[31],state[32],state[33],state[34],state[36],state[30],
                 int(bool(local and local.burning) or any(v.burning for v in held) or any(v.burning for v in self.materials.ground_items(p.body.position))),
                 wet(local),wet(held[0] if held else None),wet(held[1] if len(held)>1 else None),wet(worn),
-                p.animal_seen[2]+1 if p.animal_seen else 0,int(p.animal_seen[4]) if p.animal_seen else 0,state[19],*state[40:45])
+                p.animal_seen[2]+1 if p.animal_seen else 0,int(p.animal_seen[4]) if p.animal_seen else 0,state[19],*state[40:49])
 
     def _needs(self,p):
         b=p.body
@@ -1126,6 +1143,11 @@ class Population:
                         action=p.bot.rng.choices(choices,weights=[1./(1+p.visits[offset(b.position,a)]) for a in choices])[0]
                         return action,MAX_STRIDE
             elif kind=="food":
+                edible=self.materials.accessible_food(p)
+                if edible is not None:
+                    product="meat" if edible.kind in ("meat","carcass") else "fruit"
+                    if p.counters[product+"_kg_eaten"]>0:
+                        return self._goal_action(p,b.position,"experienced_food",TASTE_MATERIAL)
                 if state[3]:
                     return self._goal_action(p,b.position,"food",4)
                 for target in nsmallest(3,b.memory.food,key=lambda c:(distance(b.position,c),c)):
@@ -1200,7 +1222,12 @@ class Population:
         p.practical_choice=None
         p.anticipated=p.foresight.forecast(self._needs(p))
         b=p.body
-        if p.sleep_ticks>0 or b.fatigue>.985 and self.ticks>=p.wake_until:
+        if p.sleep_ticks>0 and (b.thirst>=.84 or b.hunger>=.96):
+            p.sleep_ticks=0
+            p.rest_ticks=0
+            p.wake_until=self.ticks+20
+            p.counters["critical_need_wakeups"]+=1
+        if p.sleep_ticks>0 or b.fatigue>.985 and self.ticks>=p.wake_until and b.thirst<.84 and b.hunger<.96:
             if p.sleep_ticks<=0:
                 p.sleep_ticks=30
                 p.counters["involuntary_sleep"]+=1
@@ -1480,6 +1507,7 @@ class Population:
             planned.append((action,count,origin,dest,state,mandatory))
             p.last_action=POP_ACTIONS[action]
             p.last_material_result=""
+            p.last_material_signature=()
         self.plan=tuple(planned)
         self.end=min(DAY_SECONDS,self.time+STEP)
 
@@ -1524,6 +1552,15 @@ class Population:
             p.counters["food_kg_eaten"]+=total
             p.counters["food_eaten"]+=1
             self.event("ate",p.name,list(p.body.position))
+        if total<=0.:
+            item=self.materials.recognized_food(p,(*self.materials.hands(p),*self.materials.ground_items(p.body.position)))
+            if item is not None:
+                before=item.mass
+                result=self.materials._taste_food(p,item)
+                if result!="no_effect":
+                    p.last_material_result=result
+                    p.last_material_signature=(item.kind,)
+                    total=before-item.mass
         return total
 
     def _drink(self,p):
@@ -1548,6 +1585,11 @@ class Population:
         p.body.signaling=False
         p.body.offer=0
         p.death=cause
+        p.death_factors={"actor":p.name,"day":self.model.day,"second":self.time,"primary_cause":cause,
+                         "cumulative_damage":dict(p.body.cumulative_damage),
+                         "hunger":round(p.body.hunger,4),"thirst":round(p.body.thirst,4),
+                         "fatigue":round(p.body.fatigue,4),"cold_load":round(p.thermal_load,4),
+                         "heat_load":round(p.heat_load,4),"last_action":p.last_action,"last_mode":p.last_mode}
         if cause=="thirst":
             b=p.body
             p.death_diagnostic={"actor":p.name,"day":self.model.day,"second":self.time,"thirst":round(b.thirst,4),
@@ -1687,7 +1729,7 @@ class Population:
             elif action==6:
                 kind="shelter" if self.nav.sheltered(b.position) else "rest"
                 p.rest_ticks+=1
-                if b.fatigue>.47 and p.rest_ticks>=2 and p.sleep_ticks==0 and self.ticks>=p.wake_until and p.sleep_allowed:
+                if b.fatigue>.47 and p.rest_ticks>=2 and p.sleep_ticks==0 and self.ticks>=p.wake_until and p.sleep_allowed and b.thirst<.84 and b.hunger<.96:
                     p.sleep_ticks=30
                     if p.sleep_heading is not None:
                         b.heading=p.sleep_heading
@@ -1872,13 +1914,14 @@ class Population:
                 p.counters["sheltered_seconds"]+=elapsed
             if b.health<=0:
                 self._death(p,max(damage,key=damage.get))
+                p.death_factors["last_step_damage"]=damage
             elif p.age_days>=MAX_AGE_DAYS:
                 self._death(p,"natural_age_limit")
             result=None
             if action>=PICK_MATERIAL:
                 result=p.last_material_result or NO_EFFECT
             elif action in (4,5,GATHER,DROP,SHARE):
-                result="resource_changed" if amount>0. else NO_EFFECT
+                result=p.last_material_result or ("resource_changed" if amount>0. else NO_EFFECT)
             elif action<4 and (p.research_study is not None and p.research_study.kind=="test" or not count):
                 result="moved" if count else NO_EFFECT
             elif action==6:
@@ -1912,7 +1955,7 @@ class Population:
                 p.witnessed[POP_ACTIONS[other_action]]+=1
                 witnessed_result=research_results[i]
                 if witnessed_result not in (None,NO_EFFECT):
-                    p.inquiry.hear_example(other_action,witnessed_result,peer.body.position,self.ticks)
+                    p.inquiry.hear_example(other_action,witnessed_result,peer.body.position,self.ticks,materials=peer.last_material_signature)
                     if p.last_mode=="research_observe_peer":
                         p.inquiry.stats["targeted_peer_examples"]+=1
                 if p.demonstration is None or self.ticks-p.demonstration[2]>150 or observed_material and p.demonstration[0]!=other_action:
@@ -1960,9 +2003,15 @@ class Population:
                 if p.practical_choice is not None and p.practical_choice[1]=="repeat":
                     key=p.practical_choice[0]
                     item=p.foresight.practices.get(key)
-                    p.foresight.outcome(key,item is not None and result==item.result,self.ticks,useful=warmth_gains[p.number]>.15 or max(practice_relief[p.number])>.03)
+                    useful=warmth_gains[p.number]>.15 or max(practice_relief[p.number])>.03
+                    success=item is not None and result==item.result
+                    p.foresight.outcome(key,success,self.ticks,useful=useful)
+                    if success and result not in (None,NO_EFFECT):
+                        p.inquiry._finding(action,p.last_material_signature,result)["practical_reproductions"]+=1
+                        if useful:
+                            p.inquiry._finding(action,p.last_material_signature,result)["useful_reproductions"]+=1
                 p.inquiry.record(action,context_before,result,b.position,self.ticks,study=study,
-                                 verify_novel=action in (STRIKE_MATERIAL,SCRAPE_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,WRAP_MATERIAL,SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL,WATCH))
+                                 verify_novel=action in (STRIKE_MATERIAL,SCRAPE_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,WRAP_MATERIAL,SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL,WATCH),materials=p.last_material_signature)
                 if study is not None and study.kind in ("prepare","seek"):
                     p.inquiry.mark_preparation(study,self.ticks)
                 if action>=PICK_MATERIAL or action in (GATHER,DROP):
@@ -2072,7 +2121,7 @@ class Population:
                                      tuple((v.kind,v.burning) for v in self.materials.hands(p)),
                                      self.materials.worn(p).kind if self.materials.worn(p) else "",
                                      self.materials.worn(p).area if self.materials.worn(p) else 0.,
-                                     p.insulation,p.shivering,len(p.material_seen),p.fire_cue,p.peer_affinity,p.child,self.people[p.peer_id].name if p.peer_id is not None else "",tuple(v.capacity_l>0. for v in self.materials.hands(p))))
+                                     p.insulation,p.shivering,len(p.material_seen),p.fire_cue,p.peer_affinity,p.child,self.people[p.peer_id].name if p.peer_id is not None else "",tuple(v.capacity_l>0. for v in self.materials.hands(p)),tuple(v.food_state for v in self.materials.hands(p))))
         return tuple(result)
 
     def summary(self):
@@ -2113,6 +2162,10 @@ class Population:
                     "critical_person_hours":round(sum(p.counters["critical_thirst_seconds"] for p in self.people)/3600.,3),
                     "source_empty_attempts":sum(p.counters["water_source_empty"] for p in self.people),
                     "failed_paths":sum(p.counters["water_paths_failed"] for p in self.people)},
+                "food_processing":{k:round(float(stats[k]),6) for k in (
+                    "carcasses_from_fire","harvested_fruit_kg","food_cooked_meat","food_cooked_carcass","food_cooked_fruit","food_cooked_berries",
+                    "food_burned_items","food_burned_kg","cooked_then_burned","fruit_softened","food_soaked_l",
+                    "meat_raw_kg_eaten","meat_cooked_kg_eaten","fruit_raw_kg_eaten","fruit_cooked_kg_eaten","fruit_softened_kg_eaten")},
                 "fire":{"successful_ignitions":int(stats["human_ignitions"]),
                         "spark_ignitions":int(stats["spark_ignitions"]),
                         "fire_transfer_ignitions":int(stats["contact_ignitions"])},
@@ -2143,7 +2196,7 @@ class Population:
         return {"version":VERSION,"seed":self.model.seed,
                 "world_fingerprint":self.model.world["meta"]["fingerprint"],
                 "start_date":self.model.calendar_time(0).isoformat(),
-                **final,"thirst_death_diagnostics":[p.death_diagnostic for p in self.people if p.death_diagnostic],"history":history,"performance":{key:round(value,3) for key,value in self.performance.items()}}
+                **final,"death_diagnostics":[p.death_factors for p in self.people if p.death_factors],"thirst_death_diagnostics":[p.death_diagnostic for p in self.people if p.death_diagnostic],"history":history,"performance":{key:round(value,3) for key,value in self.performance.items()}}
 
     def report(self):
         result=self.summary() | {"version":VERSION,"seed":self.model.seed,"world_fingerprint":self.model.world["meta"]["fingerprint"],
@@ -2151,6 +2204,8 @@ class Population:
                                 "mutual_bond_offers":self.bond_agreements,"mutual_offspring_offers":self.offspring_agreements,
                                 "events":list(self.events),"key_events":list(self.key_events),"first_events":list(self.milestones.values()),"start_date":self.model.calendar_time(0).isoformat(),"weather":self.weather.report(),"materials":self.materials.report()}
         result["water"]=self.progress()["water"]
+        result["food_processing"]=self.progress()["food_processing"]
+        result["death_diagnostics"]=[p.death_factors for p in self.people if p.death_factors]
         result["thirst_death_diagnostics"]=[p.death_diagnostic for p in self.people if p.death_diagnostic]
         result["food_caches"]=[{"x_m":self.nav.xy(cell)[0],"y_m":self.nav.xy(cell)[1],
                                 "kg_by_food":{str(f):float(stock[f]) for f in range(1,5)}} for cell,stock in sorted(self.cache.items())]
@@ -2175,6 +2230,31 @@ class Population:
                                for p in self.people]
         return result
 
+    def research_report(self):
+        combined={}
+        for p in self.people:
+            for (action,materials,result),entry in p.inquiry.findings.items():
+                key=(action,materials,result)
+                row=combined.setdefault(key,{"action":POP_ACTIONS[action],"materials":list(materials),"result":result,
+                    "first_tick":None,"first_observer":None,"observations":0,"tests":0,"successful_tests":0,
+                    "reproductions":0,"witnessed":0,"practical_reproductions":0,"useful_reproductions":0,"observing_people":[],"reproducing_people":[],"witnessing_people":[]})
+                if entry["observations"]:
+                    row["observing_people"].append(p.name)
+                    if row["first_tick"] is None or entry["first_tick"]<row["first_tick"]:
+                        row["first_tick"]=entry["first_tick"]
+                        row["first_observer"]=p.name
+                if entry["reproductions"]:
+                    row["reproducing_people"].append(p.name)
+                if entry["witnessed"]:
+                    row["witnessing_people"].append(p.name)
+                for k in ("observations","tests","successful_tests","reproductions","witnessed","practical_reproductions","useful_reproductions"):
+                    row[k]+=entry[k]
+        rows=sorted(combined.values(),key=lambda row:(-row["reproductions"],-row["tests"],row["action"],row["result"],row["materials"]))
+        return {"version":VERSION,"seed":self.model.seed,
+                "distinct_observed_signatures":sum(row["observations"]>0 and row["result"]!=NO_EFFECT for row in rows),
+                "distinct_reproduced_signatures":sum(row["reproductions"]>0 for row in rows),
+                "findings":rows}
+
     def save(self,directory,elapsed_seconds=None,*,detailed=False):
         directory=Path(directory)
         directory.mkdir(parents=True,exist_ok=True)
@@ -2185,6 +2265,10 @@ class Population:
         temporary=path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         temporary.replace(path)
+        findings=directory/"research_report.json"
+        temporary=findings.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(self.research_report(),indent=2,allow_nan=False),encoding="utf-8")
+        temporary.replace(findings)
         if not detailed:
             return path
         for p in self.people:

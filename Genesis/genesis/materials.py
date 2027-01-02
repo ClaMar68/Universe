@@ -34,9 +34,13 @@ SUBSTANCES = {
     "seed_shell": Substance(.43,.28,.10,0.,.70,.006,(.44,.27,.12)),
     "gourd_husk": Substance(.32,.33,.15,0.,.65,.008,(.68,.51,.25)),
     "hollow_wood": Substance(.25,.16,.22,.12,.95,.003,(.38,.26,.15)),
+    "fruit": Substance(.10,.02,.30,0.,.04,.12,(.57,.35,.15)),
+    "berries": Substance(.025,.01,.45,0.,.02,.17,(.43,.13,.19)),
 }
 KINDS = tuple(SUBSTANCES)
 CODE = {kind:i+1 for i,kind in enumerate(KINDS)}
+FOOD_KINDS = {"fruit","berries","meat","carcass"}
+FRUIT_KINDS = {"fruit","berries"}
 COARSE = {"stone","flint","pyrite","bone"}
 MASS_LIMIT=7.0
 NATURAL_CAVITIES={"seed_shell":(1.7,.008),"gourd_husk":(3.4,.004),"hollow_wood":(.85,.025)}
@@ -73,6 +77,29 @@ class Material:
     firing_seconds: float = 0.
     fired: bool = False
     carved_kg: float = 0.
+    temperature_c: float = 20.
+    cooking_dose: float = 0.
+    char_dose: float = 0.
+    soaked: float = 0.
+    charred: bool = False
+
+    @property
+    def food_state(self):
+        if self.kind not in FOOD_KINDS:
+            return 0
+        if self.charred:
+            return 4
+        if self.cooked:
+            return 3
+        if self.soaked>=.65:
+            return 2
+        return 1
+
+    @property
+    def edible_mass(self):
+        if self.charred or self.burning or self.kind not in FOOD_KINDS:
+            return 0.
+        return self.parts.get("meat",0.) if self.kind=="carcass" else self.mass
 
     @property
     def load_kg(self):
@@ -104,6 +131,7 @@ class MaterialFrame:
     guild: int
     capacity_l: float=0.
     stack_z: float=0.
+    food_state: int=0
 
 class MaterialWorld:
     def __init__(self,model,nav,weather):
@@ -131,6 +159,8 @@ class MaterialWorld:
         self.formed_vessels=set()
         self.handled_vessels=set()
         self.heated_clay=set()
+        self.food_items=set()
+        self.warm_food=set()
         self._generate()
 
     def _add(self,kind,mass,cell,**kwargs):
@@ -138,6 +168,8 @@ class MaterialWorld:
             return None
         item=Material(self.next_id,kind,float(mass),tuple(cell),**kwargs)
         self.items[item.identity]=item
+        if kind in FOOD_KINDS:
+            self.food_items.add(item.identity)
         if kind in NATURAL_CAVITIES and item.capacity_l<=0.:
             factor,leak=NATURAL_CAVITIES[kind]
             self._make_cavity(item,min(1.6,item.mass*factor),leak)
@@ -193,6 +225,8 @@ class MaterialWorld:
         self.wet_vessels.discard(item.identity)
         self.heated_clay.discard(item.identity)
         self.items.pop(item.identity,None)
+        self.food_items.discard(item.identity)
+        self.warm_food.discard(item.identity)
         self.burning.discard(item.identity)
         self.revision+=1
 
@@ -261,9 +295,175 @@ class MaterialWorld:
         parts={"hide":mass*.18,"meat":mass*.52,"bone":mass*.23,"sinew":mass*.07} if g in (2,4,6) else {"meat":mass*.66,"bone":mass*.34}
         item=self._add("carcass",mass,cell,wet=.60,species=animal.get("species",""),guild=g,parts=parts)
         self.stats["carcasses_created"]+=1
+        if cause=="fire":
+            self.stats["carcasses_from_fire"]+=1
         self.stats["carcass_kg_added"]+=mass
         self.events.append({"kind":"animal_death","day":self.model.day,"identity":item.identity,"species":item.species,"guild":g,"cause":cause,"mass":mass,"cell":list(cell)})
         return True
+
+    def available_fruit(self,cell):
+        if not self.nav.plants.get(cell):
+            return None
+        budget=self.model.wildlife.food_budget[0]
+        i=self.model.wildlife.home[0]
+        return next(((j,self.model.wildlife.food_sites[j].food) for j in self.nav.plants.get(cell,())
+                     if self.model.wildlife.food_sites[j].food in (1,2)
+                     and min(budget[j,self.model.wildlife.food_sites[j].food],
+                             self.model.food[self.model.wildlife.food_sites[j].food,i])>.008),None)
+
+    def harvest_fruit(self,p):
+        found=self.available_fruit(p.body.position)
+        if found is None:
+            return None
+        j,f=found
+        i=self.model.wildlife.home[0]
+        stock=self.model.wildlife.food_budget[0]
+        space=MASS_LIMIT*p.food_scale-sum(v.load_kg for v in self.hands(p))
+        amount=min(.12,space,float(stock[j,f]),float(self.model.food[f,i]))
+        if amount<=.008:
+            return None
+        stock[j,f]-=amount
+        self.model.food[f,i]-=amount
+        self.model.wildlife.food_reference[0][f]-=amount
+        item=self._add("fruit" if f==1 else "berries",amount,p.body.position,wet=.60)
+        self.stats["harvested_fruit_kg"]+=amount
+        return item
+
+    def accessible_food(self,p,held=None,local=None):
+        held=self.hands(p) if held is None else held
+        local=self.ground_items(p.body.position) if local is None else local
+        return next((v for v in (*held,*local) if v.edible_mass>.002 and v.temperature_c<60.),None)
+
+    def recognized_food(self,p,items):
+        return next((v for v in items if v.edible_mass>.002 and v.temperature_c<60.
+                     and p.counters["meat_kg_eaten" if v.kind in ("meat","carcass") else "fruit_kg_eaten"]>0),None)
+
+    def food_heat_at(self,x,y):
+        heat=20.
+        for fx,fy,strength in self.weather.fire_frame if not self.nav.sheltered(self.nav.cell(x,y)) else ():
+            d=hypot(x-fx,y-fy)
+            if d<25.:
+                heat=max(heat,20.+max(0.,strength)*700./max(1.,d/3.)**2)
+        for fx,fy,strength in self.weather.material_fires:
+            d=hypot(x-fx,y-fy)
+            if d<10.:
+                heat=max(heat,20.+max(0.,strength)*650./max(.65,d)**2)
+        return min(1000.,heat)
+
+    def _heat_food(self,item,temperature,elapsed):
+        if item.charred or item.edible_mass<=0.:
+            return "no_effect"
+        scale=max(.4,min(6.,(item.mass/.12)**(1/3)))
+        item.temperature_c+=(temperature-item.temperature_c)*(1-exp(-elapsed/(180.*scale)))
+        if item.temperature_c>20.1:
+            self.warm_food.add(item.identity)
+        else:
+            self.warm_food.discard(item.identity)
+        result="heated_food"
+        if item.temperature_c>55.:
+            item.cooking_dose+=elapsed*min(3.,(item.temperature_c-55.)/25.)/scale
+        if temperature>165.:
+            item.char_dose+=elapsed*(temperature-165.)/130./scale
+        if item.char_dose>=900.:
+            was_cooked=item.cooked
+            item.charred=True
+            self.warm_food.discard(item.identity)
+            item.cooked=False
+            loss=item.mass-item.parts.get("bone",0.) if item.kind=="carcass" else item.mass
+            self.stats["food_burned_kg"]+=loss
+            self.stats["material_kg_burned"]+=loss
+            self.stats["food_burned_items"]+=1
+            if was_cooked:
+                self.stats["cooked_then_burned"]+=1
+            if item.kind=="carcass":
+                item.mass-=loss
+                item.parts={k:(v if k=="bone" else 0.) for k,v in item.parts.items()}
+            else:
+                self._remove(item)
+            self.revision+=1
+            return "burned_food"
+        if not item.cooked and item.cooking_dose>=360.:
+            item.cooked=True
+            self.stats["food_cooked_"+item.kind]+=1
+            self.revision+=1
+            result="cooked" if item.kind in ("meat","carcass") else "baked_fruit"
+        return result
+
+    def _food_cycle(self,elapsed,people):
+        active=bool(self.weather.fire_frame or self.weather.material_fires)
+        if not (self.food_items if active else self.warm_food):
+            return
+        positions={p.name:p.body.position for p in people}
+        heating={p.hands[0] for p in people if p.last_action=="heat_material" and p.hands}
+        for i in sorted(self.food_items if active else self.warm_food):
+            item=self.get(i)
+            if item is None or item.charred or i in heating:
+                continue
+            if not active and item.temperature_c<=20.1:
+                continue
+            cell=positions.get(item.owner,item.cell)
+            x,y=self.nav.xy(cell)
+            place=self.ground_places.get(i)
+            if place is not None:
+                x+=place.x
+                y+=place.y
+            temperature=self.food_heat_at(x,y) if active else 20.
+            self._heat_food(item,temperature,elapsed)
+
+    def _soak_fruit(self,p,item,vessel):
+        if item.soaked>=1. or item.charred or item.temperature_c>=60.:
+            return "no_effect"
+        amount=min(item.mass*.08,item.mass*(1.-item.soaked)*.20)
+        if vessel is None:
+            amount=self.draw_water(amount)
+            self.stats["water_filled_l"]+=amount
+            self.stats["water_absorbed_l"]+=amount
+        else:
+            amount=self._lose_water(vessel,amount,"absorbed")
+        if amount<=0.:
+            return "no_effect"
+        previous=item.soaked
+        item.soaked=min(1.,item.soaked+amount/(item.mass*.20))
+        item.wet=min(1.,item.wet+amount/item.mass)
+        self.stats["food_soaked_l"]+=amount
+        self.revision+=1
+        if previous<.65<=item.soaked:
+            self.stats["fruit_softened"]+=1
+            return "softened_fruit"
+        return "soaked_fruit"
+
+    def _taste_food(self,p,item):
+        if item.edible_mass<=.002:
+            return "no_effect"
+        if item.temperature_c>=60.:
+            damage=.003
+            p.body.health=max(0.,p.body.health-damage)
+            p.body.cumulative_damage["food_heat"]+=damage
+            return "too_hot_to_eat"
+        meat=item.kind in ("meat","carcass")
+        state="cooked" if item.cooked else "softened" if item.soaked>=.65 else "raw"
+        bite=(.075 if item.cooked else .035) if meat else (.10 if state!="raw" else .075)
+        amount=min(item.edible_mass,bite*p.food_scale,p.body.hunger*.55*p.food_scale)
+        if amount<=.002:
+            return "no_effect"
+        item.mass-=amount
+        if item.kind=="carcass":
+            item.parts["meat"]-=amount
+        p.body.hunger=max(0.,p.body.hunger-amount/(.55*p.food_scale))
+        key="meat" if meat else "fruit"
+        p.counters[key+"_kg_eaten"]+=amount
+        self.stats[key+"_kg_eaten"]+=amount
+        self.stats[key+"_"+state+"_kg_eaten"]+=amount
+        if meat and (item.age>1.5 or (not item.cooked and self.rng.random()<.08)):
+            damage=min(.05,.007+.006*item.age)
+            p.body.health=max(0.,p.body.health-damage)
+            p.body.cumulative_damage["food_contamination"]+=damage
+        if item.mass<.002:
+            self._detritus(item.mass)
+            self.stats["decayed_kg"]+=item.mass
+            self._remove(item)
+        self.revision+=1
+        return "tasted_"+state+"_"+key
 
     def get(self,identity):
         return self.items.get(identity)
@@ -310,7 +510,7 @@ class MaterialWorld:
                 held[1].perception() if len(held)>1 else 0,
                 worn.perception() if worn else 0,
                 int(bool(local)),int(p.fire_heat>2.),int(bool(here and here.kind=="carcass")),
-                int(bool(here and here.kind!="carcass" and here.load_kg+sum(h.load_kg for h in held)<=MASS_LIMIT*getattr(p,"food_scale",1.))))
+                int(bool((here and here.kind!="carcass" and here.load_kg+sum(h.load_kg for h in held)<=MASS_LIMIT*getattr(p,"food_scale",1.)) or (here is None and self.available_fruit(cell)))))
 
     def insulation(self,p):
         item=self.worn(p)
@@ -498,7 +698,7 @@ class MaterialWorld:
                 else:
                     carried+=item.water_l
         s=self.stats
-        lost=sum(s["water_"+k+"_l"] for k in ("spilled","leaked","evaporated","destroyed"))
+        lost=sum(s["water_"+k+"_l"] for k in ("spilled","leaked","evaporated","destroyed","absorbed"))
         return {"natural_initial":sum(s["initial_"+k] for k in NATURAL_CAVITIES),
                 "formed":len(self.formed_vessels),"clay_fired":s["clay_fired"],"filled_by_people":len(self.filled_vessels),
                 "people_discovering_fill":sum(bool(p.water_fills) for p in people),
@@ -509,7 +709,7 @@ class MaterialWorld:
                 "drunk_l":round(s["water_drunk_l"],6),"carried_l":round(carried,6),"stored_l":round(stored,6),
                 "stored_in_handled_vessels_l":round(placed,6),"deposited_l":round(s["water_deposited_l"],6),
                 "transferred_l":round(s["water_transferred_l"],6),"transport_l_m":round(s["water_l_m"],6),
-                **{k+"_l":round(s["water_"+k+"_l"],6) for k in ("spilled","leaked","evaporated","destroyed")},
+                **{k+"_l":round(s["water_"+k+"_l"],6) for k in ("spilled","leaked","evaporated","destroyed","absorbed")},
                 "balance_error_l":round(s["water_filled_l"]+s["water_rain_l"]-s["water_drunk_l"]-lost-carried-stored,8)}
 
     def _pair(self,p,held,here):
@@ -521,6 +721,9 @@ class MaterialWorld:
 
     def _log(self,p,action,result,items):
         p.last_material_result=result
+        p.last_material_signature=tuple(x.kind for x in items if x is not None)
+        if action=="strike_material":
+            p.last_material_signature=tuple(sorted(p.last_material_signature))
         signature=(action,tuple(x.kind for x in items if x is not None),result)
         p.material_trials[signature]+=1
         p.counters["material_"+action+"_attempts"]+=1
@@ -547,7 +750,15 @@ class MaterialWorld:
         result="no_effect"
         a,b=self._pair(p,held,here)
         contacted=[]
-        if action=="pick_material" and here:
+        if action=="pick_material" and here is None and len(held)<2:
+            item=self.harvest_fruit(p)
+            if item is not None:
+                self._remove_from_ground(item)
+                item.owner=p.name
+                p.hands.append(item.identity)
+                contacted=[item]
+                result="picked_fruit"
+        elif action=="pick_material" and here:
             contacted=[here]
             p.material_attempts[here.identity]+=1
             if len(held)<2 and here.kind!="carcass" and sum(v.load_kg for v in held)+here.load_kg<=MASS_LIMIT*getattr(p,"food_scale",1.):
@@ -619,7 +830,10 @@ class MaterialWorld:
                         target.parts[part]-=qty
                         target.mass-=qty
                         area=qty*1.6 if part=="hide" else qty*.25
-                        self._add(part,qty,p.body.position,wet=target.wet,age=target.age,area=area)
+                        self._add(part,qty,p.body.position,wet=target.wet,age=target.age,area=area,
+                                  cooked=target.cooked if part=="meat" else False,
+                                  temperature_c=target.temperature_c,cooking_dose=target.cooking_dose if part=="meat" else 0.,
+                                  char_dose=target.char_dose if part=="meat" else 0.)
                         result="separated_"+part
                         self.stats["harvested_"+part+"_kg"]+=qty
                 elif target.kind=="wood" and target.mass>.045:
@@ -646,9 +860,8 @@ class MaterialWorld:
             contacted=[item]
             item.wet=max(0.,item.wet-.045)
             item.heat+=p.fire_heat*30.
-            if item.kind=="meat" and item.heat>1800 and not item.cooked:
-                item.cooked=True
-                result="cooked"
+            if item.kind in FOOD_KINDS:
+                result=self._heat_food(item,self.food_heat_at(*self.nav.xy(p.body.position)),30.)
             elif p.fire_heat>8. and self.rng.random()<.22 and self._ignite(item,human=True):
                 result="ignited_by_contact"
                 self.stats["human_ignitions"]+=1
@@ -660,6 +873,11 @@ class MaterialWorld:
             if shaped is not None:
                 item,result=shaped
                 contacted=[item]
+        elif action=="dip_material" and held and any(v.kind in FRUIT_KINDS and v.soaked<1. for v in held) and (self.nav.drinkable(p.body.position) or self.accessible_water(p,held,candidates)):
+            item=next(v for v in held if v.kind in FRUIT_KINDS and v.soaked<1.)
+            vessel=None if self.nav.drinkable(p.body.position) else self.accessible_water(p,held,candidates)
+            contacted=[item] if vessel is None else [item,vessel]
+            result=self._soak_fruit(p,item,vessel)
         elif action=="dip_material" and held and self.nav.drinkable(p.body.position):
             item=next((v for v in held if v.capacity_l>v.water_l and not v.burning),held[0])
             contacted=[item]
@@ -695,29 +913,16 @@ class MaterialWorld:
                 else:
                     self._lose_water(item,item.water_l,"spilled")
                     result="poured_out"
-        elif action=="taste_material" and self.accessible_water(p,held,candidates) is not None:
+        elif action=="taste_material" and self.accessible_water(p,held,candidates) is not None and (p.body.thirst>=p.body.hunger or self.accessible_food(p,held,candidates) is None):
             item=self.accessible_water(p,held,candidates)
             contacted=[item]
             if self._drink_vessel(p,item):
                 result="drank_retained_water"
-        elif action=="taste_material" and held:
-            item=held[0]
-            contacted=[item]
-            if item.kind=="meat" and item.mass>.002 and not item.burning:
-                amount=min(.075,item.mass)
-                item.mass-=amount
-                p.body.hunger=max(0.,p.body.hunger-amount/.55)
-                p.counters["meat_kg_eaten"]+=amount
-                self.stats["meat_kg_eaten"]+=amount
-                if not item.cooked and (item.age>1.5 or self.rng.random()<.08):
-                    damage=min(.05,.007+.006*item.age)
-                    p.body.health=max(0.,p.body.health-damage)
-                    p.body.cumulative_damage["food_contamination"]+=damage
-                result="tasted_meat"
-                if item.mass<.002:
-                    self._detritus(item.mass)
-                    self.stats["decayed_kg"]+=item.mass
-                    self._remove(item)
+        elif action=="taste_material":
+            item=next((v for v in (*held,*candidates) if v.edible_mass>.002),None)
+            if item is not None:
+                contacted=[item]
+                result=self._taste_food(p,item)
         if result not in ("no_effect","picked","placed","wrapped","unwrapped") and here is not None:
             p.material_attempts[here.identity]+=1
         return self._log(p,action,result,contacted)
@@ -770,6 +975,7 @@ class MaterialWorld:
 
     def advance(self,second,elapsed,people):
         self._water_cycle(second,elapsed,people)
+        self._food_cycle(elapsed,people)
         if self.weather.fire_frame or self.weather.material_fires or self.heated_clay:
             self._fire_clay(elapsed)
         for fx,fy,intensity in self.weather.fire_frame:
@@ -784,6 +990,7 @@ class MaterialWorld:
         if not self.burning:
             self.weather.material_fires=()
             self.human_ground_fires=()
+            self.model.wildlife.fire_positions=tuple((x,y) for x,y,_ in self.weather.fire_frame)
             return
         positions={p.name:p.body.position for p in people}
         rain=self.weather.atmosphere(second)[1]
@@ -848,7 +1055,7 @@ class MaterialWorld:
                 if place is None:
                     self._place(v)
                     place=self.ground_places[v.identity]
-                frames.append(MaterialFrame(v.identity,v.kind,x+place.x,y+place.y,v.mass,v.area,v.burning,v.sharpness,v.species,v.guild,v.capacity_l,place.z))
+                frames.append(MaterialFrame(v.identity,v.kind,x+place.x,y+place.y,v.mass,v.area,v.burning,v.sharpness,v.species,v.guild,v.capacity_l,place.z,v.food_state))
             self.cached_frame=tuple(frames)
             self.cached_revision=self.revision
         return self.cached_frame
@@ -858,7 +1065,7 @@ class MaterialWorld:
         for v in self.items.values():
             inventory[v.kind]+=1
         remaining=sum(v.mass for v in self.items.values())
-        balance=self.stats["initial_total_kg"]+self.stats["carcass_kg_added"]-remaining-self.stats["decayed_kg"]-self.stats["material_kg_burned"]-self.stats["meat_kg_eaten"]
+        balance=self.stats["initial_total_kg"]+self.stats["carcass_kg_added"]+self.stats["harvested_fruit_kg"]-remaining-self.stats["decayed_kg"]-self.stats["material_kg_burned"]-self.stats["meat_kg_eaten"]-self.stats["fruit_kg_eaten"]
         return {"statistics":dict(self.stats),"remaining_objects":dict(inventory),"remaining_kg":remaining,
                 "material_balance_error_kg":balance,
                 "remaining_carcasses":[{"id":v.identity,"species":v.species,"guild":v.guild,"cell":list(v.cell),"age_days":v.age,"kg_dry":v.mass,"parts":dict(v.parts)} for v in self.items.values() if v.kind=="carcass"],

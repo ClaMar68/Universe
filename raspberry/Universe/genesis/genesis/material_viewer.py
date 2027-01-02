@@ -149,6 +149,11 @@ class MaterialVisual:
                     node.setScale(max(.27,min(1.,(v.mass/(8. if v.guild==4 else .25))**.333)))
                 else:
                     node.setScale(max(.30,min(2.4,(v.mass/.24)**.333)))
+                food_state=getattr(v,"food_state",0)
+                if food_state:
+                    node.setColorScale(*({1:(1.,1.,1.,1.),2:(.85,.88,.90,1.),3:(.70,.57,.40,1.),4:(.16,.14,.12,1.)}[food_state]))
+                else:
+                    node.clearColorScale()
                 flame.show() if v.burning else flame.hide()
         for node,flame in self.nodes.values():
             if not flame.isHidden():

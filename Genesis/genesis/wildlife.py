@@ -147,6 +147,7 @@ class LocalWildlife:
                     weights=.08+1.1*np.exp(-np.maximum(0.,bank-half)/40.)+6.5*food_density
                 self.habitat_weights[g]=weights/weights.sum()
         self.carcass_sink=None
+        self.fire_exposure=None
         self.population_species=False
         self.agents=[]
         self.human_positions=()
@@ -485,6 +486,8 @@ class LocalWildlife:
 
     def _die(self,v,cause,carcass=True,remaining=None):
         g=v["g"]
+        if cause not in self.model.deaths:
+            self.model.deaths[cause]=np.zeros(len(self.specs))
         self.model.deaths[cause][g]+=1
         if carcass or remaining is not None:
             mass=self.mass(v)*.7 if remaining is None else remaining
@@ -550,8 +553,14 @@ class LocalWildlife:
             stress=max(0.,v["hunger"]-1.)*.3+max(0.,v["thirst"]-1.)*.65
             cold=max(0.,-float(self.model.temperature[self.home[g]])-6)/35
             v["health"]=float(np.clip(v["health"]+elapsed*(.10 if stress==0 else -stress)-elapsed*cold*.03,0.,1.))
+            fire_damage=0.
+            if g!=5 and getattr(self,"fire_exposure",None) and self.fire_positions:
+                temperature=self.fire_exposure(*v["pos"])
+                fire_damage=max(0.,temperature-65.)/120.*elapsed*DAY_SECONDS/900.
+                v["health"]=max(0.,v["health"]-fire_damage)
             if v["health"]<=0:
-                self._die(v,"thirst" if v["thirst"]>v["hunger"] else "hunger")
+                cause="fire" if fire_damage>0. and fire_damage>elapsed*(stress+cold*.03) else "thirst" if v["thirst"]>v["hunger"] else "hunger"
+                self._die(v,cause)
             elif v["age"]>spec.juvenile_days+spec.adult_days+spec.old_days:
                 self._die(v,"natural")
             else:
