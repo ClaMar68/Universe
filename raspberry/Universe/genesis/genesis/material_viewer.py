@@ -1,5 +1,6 @@
 from math import cos, sin, pi, hypot
 import numpy as np
+from .observer_geometry import visual_ground, resting_heights
 from .materials import SUBSTANCES, NATURAL_CAVITIES, FOLDABLE
 from .inhabitant_viewer import SceneryBatch
 from .habitat_fauna import animal_geometry, articulated_parts, ANIMAL_SCALE
@@ -92,6 +93,7 @@ class MaterialVisual:
         self.cavity_prototypes={k:cavity_geometry(k) for k in (*NATURAL_CAVITIES,*FOLDABLE,"wood")}
         self.carcass_prototypes={}
         self.shapes={}
+        self.bounds={}
         self.nodes={}
         self.previous=None
         self.camera=None
@@ -126,6 +128,8 @@ class MaterialVisual:
             for i in set(self.nodes)-visible.keys():
                 self.nodes.pop(i)[0].removeNode()
                 self.shapes.pop(i,None)
+                self.bounds.pop(i,None)
+            layout=[]
             for i,v in visible.items():
                 shape=(v.kind,v.capacity_l>0.)
                 if i in self.nodes and self.shapes.get(i)!=shape:
@@ -137,24 +141,32 @@ class MaterialVisual:
                         self._carcass(v,node)
                     else:
                         node.attachNewNode((self.cavity_prototypes.get(v.kind,self.prototypes[v.kind]) if v.capacity_l>0. else self.prototypes[v.kind]).makeCopy()).setTwoSided(True)
+                    lower,upper=node.getTightBounds(node)
+                    self.bounds[i]=(max(hypot(a,b) for a in (lower.x,upper.x) for b in (lower.y,upper.y)),lower.z,upper.z)
                     flame=node.attachNewNode(self.flame.makeCopy())
                     flame.setColorScaleOff(10)
                     flame.hide()
                     self.nodes[i]=(node,flame)
                 node,flame=self.nodes[i]
                 angle=(i*71)%360
-                node.setPos(v.x,v.y,float(self.region.ground(v.x,v.y))+.018+v.stack_z)
+                node.setPos(v.x,v.y,0.)
                 node.setH(angle)
                 if v.kind=="carcass":
                     node.setScale(max(.27,min(1.,(v.mass/(8. if v.guild==4 else .25))**.333)))
                 else:
                     node.setScale(max(.30,min(2.4,(v.mass/.24)**.333)))
+                radius,bottom,top=self.bounds[i]
+                scale=node.getSx()
+                layout.append((i,v.x,v.y,v.stack_z,radius*scale,bottom*scale,top*scale))
                 food_state=getattr(v,"food_state",0)
                 if food_state:
                     node.setColorScale(*({1:(1.,1.,1.,1.),2:(.85,.88,.90,1.),3:(.70,.57,.40,1.),4:(.16,.14,.12,1.)}[food_state]))
                 else:
                     node.clearColorScale()
                 flame.show() if v.burning else flame.hide()
+            heights=resting_heights(layout,lambda x,y:visual_ground(self.region,x,y))
+            for i,z in heights.items():
+                self.nodes[i][0].setZ(z+.002)
         for node,flame in self.nodes.values():
             if not flame.isHidden():
                 flame.setSz(1.+.23*sin(second*11+node.getX()))

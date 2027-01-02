@@ -12,6 +12,7 @@ from .population import COMMUNITY_RADIUS, Population, population_directory
 from .population_hud import resident_snapshot
 from .solar import DAY_SECONDS
 from .system_awake import SystemAwake
+from .localization import display
 
 SPEEDS = (1,60,600,3600,86400,259200,864000,2592000)
 
@@ -43,7 +44,7 @@ def frame_payload(model,population,second,full=False,material=False):
     return frame
 
 
-def _simulation_main(world,seed,days,directory,control,wake,queue):
+def _simulation_main(world,seed,days,directory,control,wake,queue,language="en"):
     started=perf_counter()
     model=population=None
     error=None
@@ -150,8 +151,8 @@ def _simulation_main(world,seed,days,directory,control,wake,queue):
             except Exception as exc:
                 error=(error+"; " if error else "")+str(exc)
             try:
-                path=population.save(directory,elapsed)
-                print("Final observation:",path,flush=True)
+                path=population.save(directory,elapsed,language=language)
+                print(display("Final observation",language)+":",path,flush=True)
             except Exception as exc:
                 error=(error+"; " if error else "")+str(exc)
         awake.close()
@@ -164,7 +165,7 @@ def _simulation_main(world,seed,days,directory,control,wake,queue):
 
 
 class PopulationWorker:
-    def __init__(self,world,output,days,seed):
+    def __init__(self,world,output,days,seed,language="en"):
         self.model,initial=make_population(world,seed)
         self.population=SimpleNamespace(people=tuple(SimpleNamespace(name=p.name,number=p.number,child=p.child) for p in initial.people))
         self.directory=population_directory(output)
@@ -182,7 +183,7 @@ class PopulationWorker:
         self.control=ctx.Array("q",[0,1,0,0,0,0,0],lock=True)
         self.wake=ctx.Event()
         self.queue=ctx.Queue(maxsize=1)
-        self.process=ctx.Process(target=_simulation_main,args=(world,self.model.seed,days,self.directory,self.control,self.wake,self.queue),name="genesis-population-simulation",daemon=True)
+        self.process=ctx.Process(target=_simulation_main,args=(world,self.model.seed,days,self.directory,self.control,self.wake,self.queue,language),name="genesis-population-simulation",daemon=True)
         self._lock=Lock()
         self._pending={}
         self.thread=Thread(target=self._receive,name="genesis-population-frames",daemon=True)

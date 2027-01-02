@@ -1,4 +1,4 @@
-# Genesis Population 1.13 – Individuelles und gemeinschaftliches Lernen
+# Genesis Population 1.14 – Beobachtung und Darstellung
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -10,6 +10,16 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 ```
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
+
+## Neuerungen in Population 1.14
+
+Die Simulationsregeln, Bedürfnisse, Lernmodelle und Zufallsentscheidungen aus 1.13 bleiben unverändert. Laufende 1.13-Versuche müssen nicht abgebrochen werden.
+
+- Deutsch ist beim Programmstart in `--population` voreingestellt. `--lang en` wählt Englisch, `--lang de` Deutsch. Die Anzeige des Ökosystems nutzt dieselbe Sprachwahl. Ältere unabhängige Labortests und technische Fehlermeldungen bleiben in ihrer bisherigen Sprache.
+- `population_report.txt` und `research_report.txt` werden zusätzlich zu den unveränderten maschinenlesbaren JSON-Berichten in der gewählten Sprache geschrieben. Nicht übersetzte technische Kennungen bleiben erhalten.
+- Sichtbare Materialmodelle und Bewohner verwenden die Höhe der tatsächlich dargestellten Geländedreiecke. Material-Modelle werden anhand ihrer skalierten Unter- und Obergrenzen aufgesetzt; virtuelle Stapel ohne sichtbare Unterstützung werden abgesenkt. Kontakt und Stapelung sind geometrische Näherungen, keine neue physikalische Simulation.
+- Fester synthetischer Sternenhimmel (4.600 Sterne auf der ganzen Himmelskugel, verschiedene Helligkeiten). Tageszeit, Horizont, Wolken und Mondlicht begrenzen die Sichtbarkeit. Keine realen Katalogkoordinaten.
+- Mond mit ungefähr 0,5° Durchmesser und 29,53 Tagen Phasenzyklus, angenäherter Bahnneigung und schwacher phasenabhängiger grafischer Beleuchtung. Quellen: [NASA – Moon in Motion](https://science.nasa.gov/moon/top-moon-questions/), [NASA – Daily Moon Guide](https://science.nasa.gov/moon/daily-moon-guide/). Die Startphase ist eine Modellannahme; es gibt noch keine exakten Ephemeriden, Mondentfernungsänderungen oder Finsternisse. Das Mondlicht verändert nicht die Wahrnehmung oder die Physik der KI.
 
 ## Neuerungen in Population 1.13
 

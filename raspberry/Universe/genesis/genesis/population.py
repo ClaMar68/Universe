@@ -23,7 +23,8 @@ from .cognition import Cognition, JointInquiry
 from .physical_space import lying_extent
 from .system_awake import SystemAwake
 
-VERSION = "1.13"
+VERSION = "1.14"
+from .localization import display,save_readable_reports
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
 CHILD_NAMES = ("Lio","Nia")
@@ -2491,7 +2492,7 @@ class Population:
                 "cognition":self.progress()["development"]["cognition"],"individual_cognition":{p.name:p.cognition.snapshot() for p in self.people},
                 "findings":rows}
 
-    def save(self,directory,elapsed_seconds=None,*,detailed=False):
+    def save(self,directory,elapsed_seconds=None,*,detailed=False,language="en"):
         directory=Path(directory)
         directory.mkdir(parents=True,exist_ok=True)
         path=directory/"population_report.json"
@@ -2503,8 +2504,10 @@ class Population:
         temporary.replace(path)
         findings=directory/"research_report.json"
         temporary=findings.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(self.research_report(),indent=2,allow_nan=False),encoding="utf-8")
+        research=self.research_report()
+        temporary.write_text(json.dumps(research,indent=2,allow_nan=False),encoding="utf-8")
         temporary.replace(findings)
+        save_readable_reports(directory,report,research,language)
         if not detailed:
             return path
         for p in self.people:
@@ -2533,13 +2536,13 @@ def compact_progress_line(progress):
             f"{d.get('cognition',{}).get('joint_reproductions',0)} joint, {d.get('cognition',{}).get('captures',0)} captures")
 
 
-def run_headless(world,output,days,seed=None):
+def run_headless(world,output,days,seed=None,language="en"):
     with SystemAwake() as awake:
         awake.set_active(True)
-        return _run_headless(world,output,days,seed)
+        return _run_headless(world,output,days,seed,language)
 
 
-def _run_headless(world,output,days,seed=None):
+def _run_headless(world,output,days,seed=None,language="en"):
     start=time.perf_counter()
     model=Ecosystem(world,seed,calendar_offset_days=SUMMER_START,habitat_radius=COMMUNITY_RADIUS)
     population=Population(model,community=True)
@@ -2547,23 +2550,23 @@ def _run_headless(world,output,days,seed=None):
     import os
     population.performance["simulation_pid"]=os.getpid()
     population.performance["startup_seconds"]=time.perf_counter()-start
-    print(f"Genesis Population {VERSION} | seed {model.seed} | {len(population.people)} independent learners in shared habitat",flush=True)
+    print(display(f"Genesis Population {VERSION} | seed {model.seed} | {len(population.people)} independent learners in shared habitat",language),flush=True)
     try:
         for _ in range(days):
             population.advance(DAY_SECONDS)
             if population.all_dead:
-                print(compact_progress_line(population.progress()),flush=True)
+                print(display(compact_progress_line(population.progress()),language),flush=True)
                 break
             phase=time.perf_counter()
             model.step()
             population.new_day()
             population.performance["daily_ecosystem_seconds"]+=time.perf_counter()-phase
-            print(compact_progress_line(population.progress()),flush=True)
+            print(display(compact_progress_line(population.progress()),language),flush=True)
             if population.all_dead:
                 break
     except KeyboardInterrupt:
         pass
     finally:
-        path=population.save(directory,time.perf_counter()-start)
-        print("Final observation:",path,flush=True)
+        path=population.save(directory,time.perf_counter()-start,language=language)
+        print(display("Final observation",language)+":",path,flush=True)
     return path

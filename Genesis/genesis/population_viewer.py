@@ -17,6 +17,8 @@ from .population_hud import resident_panels, nearest_resident
 from .hud_layout import fit_panel
 from .physical_space import separate_bodies, material_size, box_circle_clear
 from .graphics_standby import GraphicsStandby
+from .observer_geometry import visual_ground
+from .localization import display
 
 
 def prepare_people():
@@ -117,7 +119,7 @@ class HumanVisual:
 
     def update(self,frame,region,time_seconds,vector,offset=(0.,0.)):
         x,y=frame.x+offset[0],frame.y+offset[1]
-        z=float(region.ground(x,y))
+        z=visual_ground(region,x,y)
         self.node.setShaderInput("worldSun",*vector)
         self.node.setHpr(frame.heading,0.,0.)
         index=0
@@ -300,7 +302,8 @@ class WeatherVisual:
 class PopulationViewer(EcosystemViewer):
     worker_type=PopulationWorker
 
-    def __init__(self,world,output,days,seed):
+    def __init__(self,world,output,days,seed,language="en"):
+        self.language=language
         self.tracking=None
         self.human_visuals=[]
         self.cache_nodes={}
@@ -315,10 +318,10 @@ class PopulationViewer(EcosystemViewer):
         self._clock_state=None
         self._graphics_standby=None
         self._standby_log_at=0.
-        print("Genesis | preparing resident body models...",flush=True)
+        print(display("Genesis | preparing resident body models...",self.language),flush=True)
         people_data=prepare_people()
         children_data=(prepare_child(1.02,0),prepare_child(1.28,1))
-        super().__init__(world,output,days,seed)
+        super().__init__(world,output,days,seed,language=language)
         self.human_visuals=[HumanVisual(self.local_scene,p.name,
                                   children_data[p.number-20] if p.child else people_data[p.number%2],
                                   child=p.child,scale=1. if p.child else .95+.025*(p.number%5))
@@ -342,7 +345,7 @@ class PopulationViewer(EcosystemViewer):
         self.eco_labels.extend((self.human_info,self.resident_info))
         clock=ClockObject.getGlobalClock()
         self._clock_state=(clock.getMode(),ConfigVariableDouble("clock-frame-rate").getValue())
-        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 Adam | 2 Eva | Click resident / J next | [ / ] all | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | F9 graphics standby | H HUD | ESC save")
+        self.help.setText(display("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | 1 Adam | 2 Eva | Click resident / J next | [ / ] all | V free view\nG habitat | C cave | R river | T animals | P food | L fire | K objects | HOME continent | SPACE pause | F time | 0 real time | N next day | F1-F8 map | F9 graphics standby | H HUD | ESC save",self.language))
         self.accept("1",self.follow,[0])
         self.accept("2",self.follow,[1])
         self.accept("[",self.cycle_person,[-1])
@@ -356,7 +359,7 @@ class PopulationViewer(EcosystemViewer):
         for i in range(8):
             self.accept("f"+str(i+1),self._layer,[i])
         props=WindowProperties()
-        props.setTitle("Genesis | Population "+VERSION+" - Community")
+        props.setTitle(display("Genesis | Population "+VERSION+" - Community",self.language))
         if hasattr(self.win,"requestProperties"):
             self.win.requestProperties(props)
         self._normal_window_title=props.getTitle()
@@ -364,7 +367,7 @@ class PopulationViewer(EcosystemViewer):
         self.accept("f9",self._graphics_standby.toggle)
         self.follow(0)
         self.worker.pause()
-        print(f"Genesis Population {VERSION} | {len(self.human_visuals)} independent learners | seed {self.worker.model.seed}",flush=True)
+        print(display(f"Genesis Population {VERSION} | {len(self.human_visuals)} independent learners | seed {self.worker.model.seed}",self.language),flush=True)
 
     def _enter_local(self):
         self._graphics_refresh.clear()
@@ -485,7 +488,7 @@ class PopulationViewer(EcosystemViewer):
         angle=radians(f.heading)
         behind=(sin(angle),-cos(angle))
         sheltered=f.shelter
-        target_z=float(self.region.ground(x,y))+(.6 if f.sleeping or not f.alive else 1.12)
+        target_z=visual_ground(self.region,x,y)+(.6 if f.sleeping or not f.alive else 1.12)
         directions=(behind,(-behind[1],behind[0]),(behind[1],-behind[0]),(-behind[0],-behind[1]))
         for distance in ((2.8,1.7,.9) if sheltered else (4.,2.8,1.7,.9)):
             for ux,uy in directions:
@@ -569,7 +572,7 @@ class PopulationViewer(EcosystemViewer):
             if key not in self.cache_nodes:
                 self.cache_nodes[key]=self.local_scene.attachNewNode(self.cache_mesh.copySubgraph())
             node=self.cache_nodes[key]
-            node.setPos(x,y,float(self.region.ground(x,y)))
+            node.setPos(x,y,visual_ground(self.region,x,y))
             node.setScale(max(.35,min(2.4,(amount/.15)**.33)))
         for key in list(self.cache_nodes):
             if key not in wanted:
@@ -585,12 +588,14 @@ class PopulationViewer(EcosystemViewer):
             day,fraction=self.worker.clock
             _,elevation,_,_=sun_state(self.worker.model.calendar_time(day+fraction),float(self.worker.model.latitude[self.worker.model.start]))
             color,sky=light_colors(elevation)
+            color=tuple(min(1.,v+self.moon_light*tint) for v,tint in zip(color,(.82,.88,1.)))
             dark=1-.55*frame.cloud if frame.storm else 1-.27*frame.cloud
             flash=frame.flash is not None
             self.local_scene.setColorScale(*(min(1.3,v*dark+(.65 if flash else 0.)) for v in color),1.)
             if frame.storm or flash:
                 self.setBackgroundColor(*(min(1.,v*dark+(.55 if flash else 0.)) for v in sky),1.)
                 self.clouds.setShaderInput("skyColor",*(min(1.,v*dark+(.55 if flash else 0.)) for v in sky))
+                self.celestial.moon.setShaderInput("skyColor",*(min(1.,v*dark+(.55 if flash else 0.)) for v in sky))
             fast=SPEEDS[self.worker.speed_index]>=3600
             if self._graphics_due("weather",.20 if fast else 0.):
                 self.weather_visual.update(frame,(day+fraction)*DAY_SECONDS,self.camera)
@@ -621,7 +626,7 @@ class PopulationViewer(EcosystemViewer):
             self.keys.clear()
             if standby.sleeping:
                 title=self._normal_window_title+" | GRAPHICS STANDBY - F9"
-                print(f"Genesis | Graphics standby: {standby.reason}; simulation controls unchanged.",flush=True)
+                print(display(f"Genesis | Graphics standby: {standby.reason}; simulation controls unchanged.",self.language),flush=True)
                 self._standby_log_at=0.
             else:
                 title=self._normal_window_title
@@ -629,10 +634,10 @@ class PopulationViewer(EcosystemViewer):
                 self._hud_text_key=None
                 self._follow_key=None
                 self.last_map_key=None
-                print("Genesis | Graphics resumed; showing the current simulation.",flush=True)
+                print(display("Genesis | Graphics resumed; showing the current simulation.",self.language),flush=True)
             if hasattr(self.win,"requestProperties"):
                 props=WindowProperties()
-                props.setTitle(title)
+                props.setTitle(display(title,self.language))
                 self.win.requestProperties(props)
         if standby.sleeping:
             now=perf_counter()
@@ -640,7 +645,7 @@ class PopulationViewer(EcosystemViewer):
                 day,fraction=self.worker.clock
                 rate=0. if self.worker.paused or self.worker.done else self.worker.actual_rate*DAY_SECONDS
                 status="ERROR" if self.worker.error else "FINISHED" if self.worker.done else "PAUSED" if self.worker.paused else "RUNNING"
-                print(f"Genesis | Graphics standby | Day {day+fraction+1:.2f} | {status} | {rate:.1f}x measured",flush=True)
+                print(display(f"Genesis | Graphics standby | Day {day+fraction+1:.2f} | {status} | {rate:.1f}x measured",self.language),flush=True)
                 self._standby_log_at=now+15.
         return standby.sleeping
 
@@ -673,8 +678,8 @@ class PopulationViewer(EcosystemViewer):
         self._update_people()
         status="ERROR" if self.worker.error else "FINISHED" if self.worker.done else "INITIALIZING" if not self.worker.ready else "PAUSED" if self.worker.paused else "RUNNING"
         title=f"GENESIS / POPULATION {VERSION} | {status}"
-        if self.text.getText()!=title:
-            self.text.setText(title)
+        if self.text.getText()!=display(title,self.language):
+            self.text.setText(display(title,self.language))
         if self.local_mode:
             day,fraction=self.worker.clock
             rate=SPEEDS[self.worker.speed_index]
@@ -688,7 +693,7 @@ class PopulationViewer(EcosystemViewer):
                 lines.append("No active wildfire in the detailed habitat")
             if self.worker.error:
                 lines.append(self.worker.error[:150])
-            description="\n".join(lines)
+            description=display("\n".join(lines),self.language)
             if self.info.getText()!=description:
                 self.info.setText(description)
         if not self.hud:
@@ -699,7 +704,7 @@ class PopulationViewer(EcosystemViewer):
             key=("resident",self.tracking,id(frames),aspect)
             if key!=self._hud_text_key:
                 self._hud_text_key=key
-                left,right=resident_panels(frames[self.tracking],details[self.tracking])
+                left,right=resident_panels(frames[self.tracking],details[self.tracking],self.language)
                 text,scale=fit_panel(left,aspect,top=.47,bottom=.15,maximum=.030,columns=66)
                 self.human_info.setPos(.055,-.47)
                 self.human_info.setScale(scale)
@@ -736,7 +741,7 @@ class PopulationViewer(EcosystemViewer):
         rows.append(f"Research: {research.get('open_questions',0)} open | {research.get('intentional_tests',0)} tests | {research.get('reproduced_results',0)} repeated | {research.get('repeated_contrasts',0)} contrasts")
         cognition=d.get("cognition",{})
         rows.append(f"Learning: {cognition.get('confirmed_successes',0)} confirmed | {cognition.get('joint_reproductions',0)} joint | {cognition.get('captures',0)} captures")
-        display,scale=fit_panel("\n".join(rows),aspect,top=.68,bottom=.15,maximum=.030,columns=74)
-        self.human_info.setText(display)
+        summary_text,scale=fit_panel(display("\n".join(rows),self.language),aspect,top=.68,bottom=.15,maximum=.030,columns=74)
+        self.human_info.setText(summary_text)
         self.human_info.setScale(scale)
         return result

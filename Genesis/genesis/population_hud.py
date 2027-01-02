@@ -1,16 +1,17 @@
 from math import isfinite
 from .ecosystem import GUILDS
+from .localization import display,term
 
 DIRECTIONS=("N","E","S","W","here")
 SOURCES=("none","seen/touched","sensed","remembered")
 BANDS=("here","near","mid","far","unknown")
 
 
-def cue_text(cue):
+def cue_text(cue,language="en"):
     direction,band,source=cue
     if not source:
         return "none"
-    return f"{SOURCES[source]} {DIRECTIONS[direction]} ({BANDS[band]})"
+    return f"{SOURCES[source]} {'O' if language=='de' and DIRECTIONS[direction]=='E' else DIRECTIONS[direction]} ({BANDS[band]})"
 
 
 def resident_snapshot(population,person):
@@ -57,7 +58,7 @@ def resident_snapshot(population,person):
     }
 
 
-def resident_panels(f,d):
+def resident_panels(f,d,language="en"):
     c=d["counters"]
     r=d["research"]
     learning=d.get("cognition",{})
@@ -82,8 +83,8 @@ def resident_panels(f,d):
         f"Cold load {f.thermal_load:.0%} | heat load {f.heat_load:.0%} | smoke {f.smoke:.0%}",
         f"Fire warmth {f.fire_heat:.1f} C | shelter {'inside' if f.shelter else 'outside'}",
         f"Vision {d['sight']:.1f} m (nominal) | shelter places {d['shelter_sites']}",
-        f"Food cue: {cue_text(d['cues'][0])}",
-        f"Water cue: {cue_text(d['cues'][1])}",
+        f"Food cue: {cue_text(d['cues'][0],language)}",
+        f"Water cue: {cue_text(d['cues'][1],language)}",
         f"Eaten {c['food_kg_eaten']:.3f} kg | drunk {c['water_l_drunk']:.3f} L",
         f"Eat {c['food_eaten']}/{c['eat_attempts']} | drink {c['water_drunk']}/{c['drink_attempts']} successes",
         "Carried water: "+(", ".join(f"{kind} {amount:.2f}/{cap:.2f} L" for kind,amount,cap in d["water_vessels"]) or "none"),
@@ -100,7 +101,7 @@ def resident_panels(f,d):
             left.append("Cumulative damage: "+", ".join(injuries))
     right=[
         f"INDIVIDUAL LEARNING | {f.decisions:,} decisions",
-        f"Action: {f.action} | intent: {f.goals}",
+        f"Action: {term(f.action,language)} | intent: {term(f.goals,language)}",
         f"Position {f.x:+.1f}, {f.y:+.1f} m | heading {f.heading:.0f} deg",
         f"Goal {goal if goal is not None else 'none'} | route {d['route']} steps",
         f"Known cells {f.learned_cells:,} | food {d['food_sites']} | water {d['water_sites']} | barriers {d['blocked']}",
@@ -114,7 +115,7 @@ def resident_panels(f,d):
         f"Social contact {hours(c['social_contact_seconds']):.1f} h | family {hours(c['family_contact_seconds']):.1f} h | heard {hours(c['heard_peer_seconds']):.1f} h",
         f"Observed successes {c['observed_successes']} | imitation {c['imitation_successes']}/{c['imitation_attempts']}",
         f"Materials seen {f.materials_seen} | tests {d['material_trials']} | observed successes {c['observed_material_successes']}",
-        f"Hands: {hand} | last result: {d['last_material_result'] or '-'}",
+        f"Hands: {hand} | last result: {term(d['last_material_result'],language) or '-'}",
         f"Nearby material: {target[0]+' '+format(target[1],'.2f')+' kg' if target else 'none'}",
         f"Cover: {f.wrapped_material or 'none'} | area {f.wrapped_area:.2f} m2 | insulation {f.insulation:.0%}",
         f"Fire warmth {hours(c['fire_heat_seconds']):.1f} h | smoke {hours(c['smoke_seconds']):.1f} h | shivering {hours(c['shivering_seconds']):.1f} h",
@@ -127,7 +128,7 @@ def resident_panels(f,d):
     ]
     if d["questions"]:
         right.append("Open: "+", ".join(a+" ("+reason.replace("_"," ")+")" for a,reason,_ in d["questions"]))
-    return "\n".join(left),"\n".join(right)
+    return display("\n".join(left),language),display("\n".join(right),language)
 
 
 def ray_box_fraction(origin,end,lower,upper):

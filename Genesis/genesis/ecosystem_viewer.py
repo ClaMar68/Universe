@@ -13,6 +13,9 @@ from .habitat_fauna import HabitatFauna
 from .habitat_plants import HabitatPlants, FOOD_NAMES
 from .nature_render import water_shader, make_cloud_layer
 from .weather import atmosphere, river_speed
+from .celestial_render import CelestialVisual
+from .localization import display
+from .observer_geometry import visual_ground
 from .solar import calendar_time, sun_state, season_name, light_colors, year_phase, DAY_SECONDS
 
 
@@ -25,7 +28,8 @@ class EcosystemWorker:
     calendar_offset_days=0
     habitat_radius=256.
 
-    def __init__(self,world,output,days,seed):
+    def __init__(self,world,output,days,seed,language="en"):
+        self.language=language
         self.model=Ecosystem(world,seed,calendar_offset_days=self.calendar_offset_days,habitat_radius=self.habitat_radius)
         self.directory=new_run_directory(output)
         self.days=days
@@ -47,7 +51,7 @@ class EcosystemWorker:
 
     def _view_ground(self,x,y):
         if max(abs(x),abs(y))<=self.region.radius:
-            return float(self.region.ground(x,y))
+            return visual_ground(self.region,x,y)
         return float(self.region.elevation(x,y))
 
     def start(self):
@@ -114,7 +118,7 @@ class EcosystemWorker:
             self.elapsed=perf_counter()-started
             try:
                 self.path=self.model.save(self.directory,self.elapsed)
-                print("Final observation:",self.path,flush=True)
+                print(display("Final observation",self.language)+":",self.path,flush=True)
             except Exception as error:
                 self.error=(self.error+"; " if self.error else "")+str(error)
             self.done=True
@@ -159,8 +163,9 @@ def heatmap(snapshot,layer,selected):
 class EcosystemViewer(ContinentViewer):
     worker_type=EcosystemWorker
 
-    def __init__(self,world,output,days,seed):
-        self.worker=self.worker_type(world,output,days,seed)
+    def __init__(self,world,output,days,seed,language="en"):
+        self.language=language
+        self.worker=self.worker_type(world,output,days,seed,language=language)
         self.layer=0
         self.last_ecology=-100.
         self.last_map_key=None
@@ -169,9 +174,9 @@ class EcosystemViewer(ContinentViewer):
         self.local_scene=None
         self.region=self.worker.model.wildlife.region if self.worker.model.wildlife else None
         started=perf_counter()
-        print("Genesis | Preparing connected river valley, cave and living habitat...",flush=True)
+        print(display("Genesis | Preparing connected river valley, cave and living habitat...",language),flush=True)
         geography=prepare_geography(self.region) if self.region is not None else None
-        print(f"Genesis | Habitat geometry prepared in {perf_counter()-started:.2f} s | opening window",flush=True)
+        print(display(f"Genesis | Habitat geometry prepared in {perf_counter()-started:.2f} s | opening window",language),flush=True)
         self.wildlife_index=0
         self.inspected_animal=None
         self.inspected_plant=None
@@ -187,6 +192,8 @@ class EcosystemViewer(ContinentViewer):
         self.sun_disc.attachNewNode(sun.node("solar photosphere"))
         self.sun_disc.setLightOff()
         self.sun_disc.setFogOff()
+        self.celestial=CelestialVisual(self.render)
+        self.moon_light=0.
         if self.region is not None:
             self.local_scene=self.render.attachNewNode("detailed river and cave habitat")
             self.local_scene.setPos(*self.region.origin_km,self.region.origin_elevation/1000)
@@ -240,10 +247,10 @@ class EcosystemViewer(ContinentViewer):
             self.local_scene.hide()
 
         props=WindowProperties()
-        props.setTitle("Genesis | Ecosystem "+VERSION+(" - Shared living habitat" if hasattr(self.worker,"population") else " - Continent without humans"))
+        props.setTitle(display("Genesis | Ecosystem "+VERSION+(" - Shared living habitat" if hasattr(self.worker,"population") else " - Continent without humans"),language))
         if hasattr(self.win,"requestProperties"):
             self.win.requestProperties(props)
-        self.help.setText("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | Wheel +/- | G habitat | C cave | R river | T wildlife | P food | HOME continent\nSPACE pause | F time acceleration | N next day | 1-8 map layer | H HUD | ESC save and exit")
+        self.help.setText(display("WASD fly | Q/E height | Arrows look | Shift boost | Ctrl precision | Wheel +/- | G habitat | C cave | R river | T wildlife | P food | HOME continent\nSPACE pause | F time acceleration | N next day | 1-8 map layer | H HUD | ESC save and exit",language))
         self.overview=OnscreenText(text="",parent=self.a2dTopRight,pos=(-.055,-.065),scale=.031,
                                   align=TextNode.ARight,fg=(.96,.98,.95,1),shadow=(0,0,0,.94),mayChange=True)
         self.map_legend=OnscreenText(text="",parent=self.a2dTopRight,pos=(-.055,-.84),scale=.028,
@@ -276,7 +283,7 @@ class EcosystemViewer(ContinentViewer):
             self.start()
         self.worker.start()
         residents=f"{len(self.worker.population.people)} inhabitants" if hasattr(self.worker,"population") else "no humans"
-        print(f"Genesis Ecosystem {VERSION} | {self.worker.model.n:,} habitat cells | {residents} | seed {self.worker.model.seed}",flush=True)
+        print(display(f"Genesis Ecosystem {VERSION} | {self.worker.model.n:,} habitat cells | {residents} | seed {self.worker.model.seed}",language),flush=True)
 
     def movement_speed(self,altitude):
         boost=5. if "shift" in self.keys else .20 if "control" in self.keys else 1.
@@ -325,7 +332,7 @@ class EcosystemViewer(ContinentViewer):
 
     def _view_ground(self,x,y):
         if max(abs(x),abs(y))<=self.region.radius:
-            return float(self.region.ground(x,y))
+            return visual_ground(self.region,x,y)
         return float(self.region.elevation(x,y))
 
     def start(self):
@@ -445,6 +452,11 @@ class EcosystemViewer(ContinentViewer):
         display_date=date.replace(hour=12,minute=0,second=0,microsecond=0) if preview else date
         vector,elevation,azimuth,hours=sun_state(display_date,lat)
         color,sky=light_colors(elevation)
+        frame=getattr(self.worker,"weather_frame",None)
+        cloud=float(frame.cloud) if frame is not None else (getattr(self,"cloud_cover",.4) if self.local_mode else .0)
+        distance=9.8 if self.local_mode else min(1500.,self.camLens.getFar()*.72)
+        self.moon_light=self.celestial.update(display_date,lat,(x,y,z),vector,elevation,sky,distance,cloud)
+        color=tuple(min(1.,v+self.moon_light*tint) for v,tint in zip(color,(.82,.88,1.)))
         self.sunlight=float(max(color))
         target=self.local_scene if self.local_mode else self.scene
         target.setColorScale(*color,1.)
@@ -518,7 +530,7 @@ class EcosystemViewer(ContinentViewer):
         x,y,z=self.camera.getPos()
         selected=self.terrain.cell_index(x,y)
         status="ERROR" if self.worker.error else "FINISHED" if self.worker.done else "PAUSED" if self.worker.paused else "RUNNING"
-        self.text.setText(f"GENESIS / ECOSYSTEM {VERSION} | {status}")
+        self.text.setText(display(f"GENESIS / ECOSYSTEM {VERSION} | {status}",self.language))
         if task.time-self.last_ecology>.23:
             self.last_ecology=task.time
             i=int(self.worker.model.inverse[selected])
@@ -562,18 +574,18 @@ class EcosystemViewer(ContinentViewer):
                 lines.append(f"Error: {self.worker.error[:140]}")
             self._ecology_info="\n".join(lines)
             g=summary["animal_counts"]
-            self.overview.setText("CONTINENT | estimated population\n"+"\n".join(f"{label}: {g[key]:,.0f}" for label,key in
+            self.overview.setText(display("CONTINENT | estimated population\n"+"\n".join(f"{label}: {g[key]:,.0f}" for label,key in
                 (("Insects","insects"),("Aquatic invertebrates","aquatic_invertebrates"),("Small mammals","small_mammals"),("Birds","birds"),
-                 ("Large herbivores","large_herbivores"),("Fish","fish"),("Predators","predators"))))
+                 ("Large herbivores","large_herbivores"),("Fish","fish"),("Predators","predators"))),self.language))
             key=(day,self.layer,selected)
             if key!=self.last_map_key:
                 rgb,hi=heatmap(snap,self.layer,selected)
                 self.map_texture.setRamImageAs(np.ascontiguousarray(rgb[::-1]).tobytes(),"RGB")
                 unit="kg dry" if self.layer==0 else "L/day" if self.layer==7 else "estimated count"
-                self.map_legend.setText(f"{self.layer+1} {LAYERS[self.layer]}\nRelative density | bright >= {hi:,.0f} {unit}/cell\nWhite brackets: observer cell")
+                self.map_legend.setText(display(f"{self.layer+1} {LAYERS[self.layer]}\nRelative density | bright >= {hi:,.0f} {unit}/cell\nWhite brackets: observer cell",self.language))
                 self.last_map_key=key
         if hasattr(self,"_ecology_info"):
-            self.info.setText(self._ecology_info)
+            self.info.setText(display(self._ecology_info,self.language))
         return result
 
     def destroy(self):

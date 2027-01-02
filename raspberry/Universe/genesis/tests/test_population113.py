@@ -190,7 +190,7 @@ class Population113Tests(unittest.TestCase):
             p.save(d)
             pop=json.loads((Path(d)/"population_report.json").read_text())
             research=json.loads((Path(d)/"research_report.json").read_text())
-        self.assertEqual(pop["version"],"1.13")
+        self.assertEqual(pop["version"],"1.14")
         self.assertEqual(pop["development"]["cognition"],research["cognition"])
         self.assertEqual(set(research["individual_cognition"]),{"Adam","Eva"})
         self.assertGreater(sum(len(a.cognition.skills) for a in p.people),0)

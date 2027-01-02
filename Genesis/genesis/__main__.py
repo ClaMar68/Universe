@@ -24,6 +24,7 @@ def main():
     seed_mode = parser.add_mutually_exclusive_group()
     seed_mode.add_argument("--reference", action="store_true", help="Use the original fixed world and agent seeds")
     seed_mode.add_argument("--seed", type=int, help="Repeat a recorded master seed")
+    parser.add_argument("--lang", choices=("de","en"), default="de", help="Population observer and readable reports / Sprache: de oder en")
     args = parser.parse_args()
     if args.reference and not args.life_test:
         parser.error("--reference requires --life-test")
@@ -64,13 +65,13 @@ def main():
             if args.population:
                 if args.no_open:
                     from .population import run_headless
-                    run_headless(world,args.output,days,args.seed)
+                    run_headless(world,args.output,days,args.seed,language=args.lang)
                     return
                 try:
                     from .population_viewer import PopulationViewer
                 except ImportError as error:
                     parser.error(f"Population viewer requires Panda3D and NumPy: {error}")
-                observer=PopulationViewer(world,args.output,days,args.seed)
+                observer=PopulationViewer(world,args.output,days,args.seed,language=args.lang)
             elif args.ecosystem:
                 if args.no_open:
                     from .ecosystem import run_headless
@@ -80,7 +81,7 @@ def main():
                     from .ecosystem_viewer import EcosystemViewer
                 except ImportError as error:
                     parser.error(f"Ecosystem viewer requires Panda3D and NumPy: {error}")
-                observer=EcosystemViewer(world,args.output,days,args.seed)
+                observer=EcosystemViewer(world,args.output,days,args.seed,language=args.lang)
             elif args.inhabitant:
                 print(f"Genesis | Manual inhabitant | world {world['meta']['fingerprint']}",flush=True)
                 if args.no_open:

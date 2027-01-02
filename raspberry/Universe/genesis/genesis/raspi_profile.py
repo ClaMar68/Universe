@@ -4,9 +4,9 @@ import sys
 from pathlib import Path
 
 
-BUILD = "Raspberry 1.4"
-POPULATION_BASE = "1.13"
-BASE_COMMIT = "8b7d94b9ed18d753bded2dac9b9925a917b79f06"
+BUILD = "Raspberry 1.5"
+POPULATION_BASE = "1.14"
+BASE_COMMIT = "8ab9d65aa44d7d0b6a5c1f0dc3e3d40da91d4269"
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 720
 NORMAL_FPS = 30
@@ -82,6 +82,7 @@ def check_graphics():
     from panda3d.core import loadPrcFileData
     from direct.showbase.ShowBase import ShowBase
     from .nature_render import water_shader, cloud_shader
+    from .celestial_render import star_shader, moon_shader
     from .inhabitant_viewer import terrain_season_shader, cave_rock_shader, skin_shader
     configure_graphics("Genesis Raspberry | graphics check")
     loadPrcFileData("Genesis diagnostic", "win-size 320 180\nwindow-type offscreen")
@@ -96,7 +97,7 @@ def check_graphics():
         if any(name in gsg.getDriverRenderer().lower() for name in ("llvmpipe", "softpipe", "software rasterizer")):
             print("WARNING: CPU software rendering; 3D performance will be limited.", flush=True)
         failed = []
-        for factory in (terrain_season_shader, cave_rock_shader, skin_shader, water_shader, cloud_shader):
+        for factory in (terrain_season_shader, cave_rock_shader, skin_shader, water_shader, cloud_shader, star_shader, moon_shader):
             shader = factory()
             success = shader.prepareNow(gsg.getPreparedObjects(), gsg) is not None and not shader.getErrorFlag()
             print(f"{factory.__name__}: {'OK' if success else 'FAILED'}", flush=True)
