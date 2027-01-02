@@ -1,4 +1,4 @@
-# Genesis Population 1.14 – Beobachtung und Darstellung
+# Genesis Population 1.15 – Überprüfung von Lernen und Wärme
 
 Seit diesem Stand gibt es neben dem unveränderten Laborversuch (`--life-test`), der bewohnerlosen Ökologie (`--ecosystem`) und der manuellen Körperansicht (`--inhabitant`) den Experimentmodus `--population`. Er verwendet den gespeicherten Kontinent und das Habitat aus Ecosystem 2.1, nicht eine zusätzliche künstliche Testarena. Start: 01.07.2026, 08:00 lokale mittlere Sonnenzeit (Sommer am nördlichen Standardstandort). Der bewohnerlose Ökosystemmodus beginnt weiterhin am 01.01.2026. Die Kontinentdatei wird nicht verändert.
 
@@ -10,6 +10,14 @@ cmd.exe /d /c "..\.venv\Scripts\python.exe -m genesis --population --days 730 2>
 ```
 
 20 Erwachsene (zehn Männer und zehn Frauen) und zwei Kinder (Lio, vier Jahre; Nia, acht Jahre) starten als getrennte, eigenständig lernende Personen in derselben natürlichen Felshöhle. Adam und Eva sind die Eltern; die übrigen Erwachsenen erhalten keine vorgegebenen Partnerschaften. Es gibt keine bereitgestellten Vorräte, Werkzeuge, Häuser oder Tätigkeitszuweisungen. Der Standardseed der Ökologie bleibt reproduzierbar; `--seed` erlaubt andere Versuche. Eine laufende Welt kann noch nicht aus den Auswertungsdateien fortgesetzt werden.
+
+## Neuerungen in Population 1.15
+
+- Direkte Gesundheitsschäden durch kontaminierte oder zu heiße Nahrung werden bei der Todesursache berücksichtigt; eine tödliche Handlung kann nicht durch die gleichzeitige Erholungsrechnung aufgehoben werden. Die Felder last_action_damage, last_step_damage und action_fatal dokumentieren den letzten Schritt, nicht die alleinige langfristige Todesursache.
+- Feuer: Funken ohne geeigneten Brennstoff sind keine Zündung. Erfolgreich entzündetes Material wird mit der beobachteten Materialkombination gespeichert. Ein tatsächlicher Wärmeeffekt des gerade entzündeten Gegenstands kann im unmittelbar folgenden 30-Sekunden-Schritt gelernt werden, auch wenn ein kurzes Feuer danach erlischt. Fremde Wärme wird dieser Zündung nicht zugerechnet. Keine vorgegebenen Feuerrezepte oder zusätzlichen Ressourcen.
+- Bedeckungen: Erfahrungsgewinn aus direkter Isolationswirkung statt zufälliger Änderung des Wetters. Tragezeiten, mittlerer modellierter Temperaturgewinn, Exposition bei Kälte und unzureichende Wirkung werden separat berichtet. Die bisherige Isolationsformel und Kältegrenzen bleiben unverändert.
+- Praktische Wiederholungen werden vor dem Speichern der neuen Erfahrung ausgewertet. Das tatsächliche Ergebnis einschließlich Materialkombination muss übereinstimmen. Fehlschläge, unterbrochene Versuche und bereits verdrängte Erwartungen sowie erwartete/tatsächliche Resultate erscheinen im Bericht. Zufällige Bedürfnisentlastung durch Wetter oder Umgebung wird nicht als Nutzen einer Materialhandlung gespeichert.
+- Rauch, Brennstoffverbrauch, Nahrungsvorräte, Jahresablauf und 22 unabhängige Agenten bleiben erhalten. Die Regressionstests kontrollieren gezielte physische Situationen, nicht einen erfolgreichen vollständigen Winter. Ein neuer Versuch mit demselben Seed ist für den Vergleich notwendig.
 
 ## Neuerungen in Population 1.14
 

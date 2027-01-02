@@ -151,6 +151,7 @@ class MaterialWorld:
         self.burning=set()
         self.used_manufactured_tools=set()
         self.human_ground_fires=()
+        self.human_fire_sources={}
         self.vessels=set()
         self.wet_vessels=set()
         self.filled_vessels=set()
@@ -801,9 +802,13 @@ class MaterialWorld:
             if pair=={"flint","pyrite"}:
                 result="spark"
                 self.stats["sparks"]+=1
-                fuel=[v for v in candidates+held if v.identity not in (a.identity,b.identity) and v.substance.fuel>.45 and v.wet<.33 and not v.burning]
+                fuel=[v for v in candidates+held if v.identity not in (a.identity,b.identity) and v.substance.fuel>.45 and v.wet<.33 and not v.burning and v.water_l<=.002 and v.mass>.012]
+                self.stats["spark_with_suitable_fuel" if fuel else "spark_no_suitable_fuel"]+=1
                 if fuel and self.rng.random()<.10:
-                    if self._ignite(min(fuel,key=lambda v:v.mass),human=True):
+                    target=min(fuel,key=lambda v:v.mass)
+                    if self._ignite(target,human=True):
+                        contacted.append(target)
+                        p.last_ignition_id=target.identity
                         result="ignited_by_spark"
                         self.stats["human_ignitions"]+=1
                         self.stats["spark_ignitions"]+=1
@@ -866,6 +871,7 @@ class MaterialWorld:
                 result="ignited_by_contact"
                 self.stats["human_ignitions"]+=1
                 self.stats["contact_ignitions"]+=1
+                p.last_ignition_id=item.identity
             else:
                 result="heated"
         elif action=="shape_material":
@@ -990,12 +996,14 @@ class MaterialWorld:
         if not self.burning:
             self.weather.material_fires=()
             self.human_ground_fires=()
+            self.human_fire_sources={}
             self.model.wildlife.fire_positions=tuple((x,y) for x,y,_ in self.weather.fire_frame)
             return
         positions={p.name:p.body.position for p in people}
         rain=self.weather.atmosphere(second)[1]
         fires=[]
         ground_fires=[]
+        human_sources={}
         for i in sorted(self.burning.copy()):
             item=self.get(i)
             if not item:
@@ -1021,8 +1029,11 @@ class MaterialWorld:
             x,y=self.nav.xy(cell)
             strength=min(.8,.20+.25*item.mass)
             fires.append((x,y,strength))
-            if item.owner is None and item.human_lit:
-                ground_fires.append((i,x,y,strength))
+            if item.human_lit:
+                human_sources[i]=(x,y,strength)
+                self.stats["human_held_fire_seconds" if item.owner is not None else "human_ground_fire_seconds"]+=elapsed
+                if item.owner is None:
+                    ground_fires.append((i,x,y,strength))
             if item.owner is None and not self.nav.sheltered(cell):
                 a,b=self.weather.index(x,y)
                 if self.weather.inside(a,b) and self.weather.land[b,a] and self.weather.fuel[b,a]+self.weather.wood_fuel[b,a]>.4 and self.weather.moisture[b,a]<.26 and not self.weather.burning[b,a]:
@@ -1042,6 +1053,7 @@ class MaterialWorld:
                 self._remove(item)
         self.weather.material_fires=tuple(fires)
         self.human_ground_fires=tuple(ground_fires)
+        self.human_fire_sources=human_sources
         self.model.wildlife.fire_positions=tuple((x,y) for x,y,_ in (*self.weather.fire_frame,*self.weather.material_fires))
 
     def frame(self):

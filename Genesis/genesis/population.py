@@ -23,7 +23,7 @@ from .cognition import Cognition, JointInquiry
 from .physical_space import lying_extent
 from .system_awake import SystemAwake
 
-VERSION = "1.14"
+VERSION = "1.15"
 from .localization import display,save_readable_reports
 COMMUNITY_RADIUS = 896.
 ADULT_NAMES = ("Adam","Eva","Noah","Mira","Eli","Lea","Seth","Nora","Ari","Lina","Jon","Mara","Enos","Ruth","Amos","Ada","Ivo","Tara","Niko","Sara")
@@ -295,6 +295,7 @@ class Individual:
     material_kinds: dict = field(default_factory=dict)
     last_material_result: str = ""
     last_material_signature: tuple = ()
+    last_ignition_id: int|None = None
     death_factors: dict = field(default_factory=dict)
     wake_until: int = 0
     sex: str = "male"
@@ -896,7 +897,8 @@ class Population:
                 state[22],state[31],state[32],state[33],state[34],state[36],state[30],
                 int(bool(local and local.burning) or any(v.burning for v in held) or any(v.burning for v in self.materials.ground_items(p.body.position))),
                 wet(local),wet(held[0] if held else None),wet(held[1] if len(held)>1 else None),wet(worn),
-                p.animal_seen[2]+1 if p.animal_seen else 0,int(p.animal_seen[4]) if p.animal_seen else 0,state[19],*state[40:49])
+                p.animal_seen[2]+1 if p.animal_seen else 0,int(p.animal_seen[4]) if p.animal_seen else 0,state[19],*state[40:49],
+                tuple(sorted({(CODE[v.kind],wet(v)) for v in self.materials.ground_items(p.body.position)})))
 
     def _needs(self,p):
         b=p.body
@@ -945,6 +947,9 @@ class Population:
         if kind=="seek":
             practice=p.foresight.practice(key)
             desired=[code//3 for code in practice.context[:3] if code]
+            if practice.extra_context:
+                extra={CODE[k] for k in practice.materials if k in CODE}-set(desired)
+                desired.extend(v for v in extra if not any(c==v for c,_ in context[29]))
             held=[code//3 for code in context[7:9] if code]
             missing=[v for v in desired if v not in held]
             local=p.material_candidate
@@ -1696,6 +1701,7 @@ class Population:
             p.last_action=POP_ACTIONS[action]
             p.last_material_result=""
             p.last_material_signature=()
+            p.last_ignition_id=None
         self.plan=tuple(planned)
         self.end=min(DAY_SECONDS,self.time+STEP)
 
@@ -1807,10 +1813,19 @@ class Population:
 
     def _record_useful_warmth(self,p,worn,elapsed):
         cover_heat=10.*p.insulation
+        if worn is not None:
+            self.ledger["cover_worn_seconds"]+=elapsed
+            self.ledger["cover_heat_c_seconds"]+=cover_heat*elapsed
+            if p.felt-cover_heat<10.:
+                self.ledger["cover_worn_cold_seconds"]+=elapsed
+                if cover_heat<.15:
+                    self.ledger["cover_insufficient_cold_seconds"]+=elapsed
         if worn is not None and cover_heat>=.15 and p.felt-cover_heat<10.:
             self.effective_clothing.add(worn.identity)
             self.clothing_users.add(p.number)
             self.ledger["clothing_warm_person_seconds"]+=elapsed
+        if p.fire_heat>=2.:
+            self.ledger["all_fire_warm_seconds"]+=elapsed
         if p.fire_heat<2. or not self.materials.human_ground_fires:
             return
         x,y=self.nav.xy(p.body.position)
@@ -1822,6 +1837,8 @@ class Population:
                 if contribution>=2.:
                     qualifying.append((identity,contribution))
         heat=min(p.fire_heat,sum(v for _,v in qualifying))
+        if heat>=2.:
+            self.ledger["ground_fire_exposure_seconds"]+=elapsed
         if heat>=2. and p.felt-heat<10.:
             self.effective_ground_fires.update(i for i,_ in qualifying)
             self.ground_fire_users.add(p.number)
@@ -1860,6 +1877,7 @@ class Population:
                 continue
             before=(b.hunger,b.thirst,b.fatigue)
             old_health=b.health
+            prior_damage=b.cumulative_damage.copy()
             old_worn=self.materials.worn(p)
             old_load=p.thermal_load
             old_hot=p.heat_load
@@ -2053,7 +2071,7 @@ class Population:
             self._record_useful_warmth(p,worn,elapsed)
             thermal_feedback=0.
             if worn and action==WRAP_MATERIAL and worn is not old_worn:
-                gain=max(0.,p.felt-old_felt)
+                gain=max(0.,10.*(p.insulation-old_insulation))
                 n=p.warmth_trials[worn.kind]
                 if gain>0.:
                     p.warmth_memory[worn.kind]=(p.warmth_memory.get(worn.kind,0.)*n+gain)/(n+1)
@@ -2112,9 +2130,11 @@ class Population:
                     "fire":elapsed/3600.*max(0.,(p.fire_heat-17)/35.)*.45,
                     "smoke":elapsed/3600.*p.smoke*p.smoke*.10,
                     "contact_burn":elapsed/30.*.014*sum(bool(item.burning) for item in self.materials.hands(p))}
+            action_damage={k:v for k,v in (b.cumulative_damage-prior_damage).items() if v>0.}
+            action_fatal=b.health<=0.
             b.cumulative_damage.update(damage)
             recovery=elapsed/DAY_SECONDS*(.05 if p.sleep_ticks else .02)*(1-max(p.thermal_load,p.heat_load)) if max(b.hunger,b.thirst,b.fatigue)<.65 else 0.
-            b.health=clip(b.health-sum(damage.values())+recovery)
+            b.health=0. if action_fatal else clip(b.health-sum(damage.values())+recovery)
             relief=max(0.,before[0]-b.hunger,before[1]-b.thirst,before[2]-b.fatigue)
             p.mood=float(np.clip(p.mood*.998+relief*.7-max(0.,old_health-b.health)*3-(.004 if action in (4,5) and amount==0 else 0.),-1.,1.))
             if kind=="shelter":
@@ -2125,8 +2145,13 @@ class Population:
             if self.nav.sheltered(b.position):
                 p.counters["sheltered_seconds"]+=elapsed
             if b.health<=0:
-                self._death(p,max(damage,key=damage.get))
-                p.death_factors["last_step_damage"]=damage
+                terminal=Counter(damage)
+                terminal.update(action_damage)
+                causes=action_damage if action_fatal and action_damage else terminal
+                self._death(p,max(causes,key=causes.get))
+                p.death_factors["last_step_damage"]=dict(terminal)
+                p.death_factors["last_action_damage"]=action_damage
+                p.death_factors["action_fatal"]=action_fatal
             elif p.age_days>=MAX_AGE_DAYS:
                 self._death(p,"natural_age_limit")
             result=None
@@ -2139,11 +2164,23 @@ class Population:
             elif action==6:
                 result="relief" if b.fatigue<before[2] or p.thermal_load<old_load or p.heat_load<old_hot else NO_EFFECT
             research_results.append(result)
-            warmth_gains.append(max(0.,p.felt-old_felt) if PICK_MATERIAL<=action<CATCH else 0.)
-            practice_relief.append(tuple(max(0.,a-b) for a,b in zip((*before,old_load,old_hot),self._needs(p))))
+            warmth_gains.append(max(0.,10.*(p.insulation-old_insulation)) if action==WRAP_MATERIAL and worn is not old_worn else 0.)
+            relief_vector=[0.]*5
+            if (p.last_material_result or "").startswith("tasted_") or action==4 and amount>0.:
+                relief_vector[0]=max(0.,before[0]-b.hunger)
+            if p.last_material_result=="drank_retained_water" or action==5 and amount>0.:
+                relief_vector[1]=max(0.,before[1]-b.thirst)
+            practice_relief.append(tuple(relief_vector))
             p.foresight.observe_needs((*before,old_load,old_hot),self._needs(p))
             if b.alive:
-                p.foresight.observe_delayed(b.position,p.fire_heat,self.ticks)
+                source=self.materials.human_fire_sources.get(p.foresight.pending_source)
+                source_heat=0.
+                if source is not None:
+                    x,y=self.nav.xy(b.position)
+                    d=hypot(x-source[0],y-source[1])
+                    if d<=12.:
+                        source_heat=min(p.fire_heat,source[2]*min(36.,100./max(1.,d)**1.5))
+                p.foresight.observe_delayed(b.position,p.fire_heat,self.ticks+1,source_heat)
                 p.foresight.remember_warm_place(b.position,p.fire_heat,self.ticks)
             outcomes.append((thermal_feedback+old_deficit-b.deficit()+2*(b.health-old_health)+.25*(old_load-p.thermal_load)+.25*(old_hot-p.heat_load)+.16*(old_attachment-b.attachment_need),novelty,amount,mandatory))
         self.ticks+=1
@@ -2185,6 +2222,8 @@ class Population:
             context_before=p.inquiry_context or self._inquiry_context(p,state)
             after=self._sense(p,sun,animals,sightings[p.number]) if b.alive and not p.sleep_ticks else state
             cognition_bonus=0.
+            if p.practical_choice is not None and p.practical_choice[1]=="repeat" and (not b.alive or p.sleep_ticks or mandatory):
+                p.foresight.stats["practical_interrupted"]+=1
             if b.alive and not p.sleep_ticks and not mandatory:
                 context_after=p.inquiry_context
                 study=p.research_study
@@ -2204,6 +2243,16 @@ class Population:
                     result="peer_present" if after[7]!=4 and after[8]==0 else NO_EFFECT
                 p.inquiry.observe_effects(context_after,b.position,self.ticks)
                 p.inquiry.remember_transition(action,context_before,context_after)
+                if p.practical_choice is not None and p.practical_choice[1]=="repeat":
+                    key=p.practical_choice[0]
+                    item=p.foresight.practice(key)
+                    useful=warmth_gains[p.number]>.15 or max(practice_relief[p.number])>.03
+                    success=item is not None and action==item.action and result==item.result and (not item.materials or item.materials==p.last_material_signature)
+                    p.foresight.outcome(key,success,self.ticks,useful=useful,actual_result=result)
+                    if success and result not in (None,NO_EFFECT):
+                        p.inquiry._finding(action,p.last_material_signature,result)["practical_reproductions"]+=1
+                        if useful:
+                            p.inquiry._finding(action,p.last_material_signature,result)["useful_reproductions"]+=1
                 if PICK_MATERIAL<=action<CATCH:
                     p.foresight.observe_transition(action,context_before,context_after)
                     key=None
@@ -2211,20 +2260,10 @@ class Population:
                     if (warmth_gains[p.number]>.15 or max(direct_gain)>.03 or
                         (result and result.startswith("ignited"))):
                         required=(1,3) if action==WRAP_MATERIAL else (0,1,2,3)
-                        key=p.foresight.remember(action,context_before,result,b.position,self.ticks,warmth_gains[p.number],direct_gain,required=required)
+                        key=p.foresight.remember(action,context_before,result,b.position,self.ticks,warmth_gains[p.number],direct_gain,required=required,materials=p.last_material_signature)
 
-                    if key is not None and context_after[12]>context_before[12]:
-                        p.foresight.watch_effect(key,b.position,p.fire_heat,self.ticks)
-                if p.practical_choice is not None and p.practical_choice[1]=="repeat":
-                    key=p.practical_choice[0]
-                    item=p.foresight.practice(key)
-                    useful=warmth_gains[p.number]>.15 or max(practice_relief[p.number])>.03
-                    success=item is not None and result==item.result
-                    p.foresight.outcome(key,success,self.ticks,useful=useful)
-                    if success and result not in (None,NO_EFFECT):
-                        p.inquiry._finding(action,p.last_material_signature,result)["practical_reproductions"]+=1
-                        if useful:
-                            p.inquiry._finding(action,p.last_material_signature,result)["useful_reproductions"]+=1
+                    if key is not None and result and result.startswith("ignited"):
+                        p.foresight.watch_effect(key,b.position,p.fire_heat,self.ticks,source=p.last_ignition_id)
                 meaningful=(action in (STRIKE_MATERIAL,SCRAPE_MATERIAL,HEAT_MATERIAL,TASTE_MATERIAL,WRAP_MATERIAL,
                                           SHAPE_MATERIAL,DIP_MATERIAL,POUR_MATERIAL,CATCH) or study is not None and study.kind=="test")
                 useful=max(max(practice_relief[p.number]),min(1.,warmth_gains[p.number]/10.))
@@ -2374,7 +2413,7 @@ class Population:
             forecast.update(p.foresight.stats)
         foresight={k:int(forecast[k]) for k in ("practices_learned","delayed_warmth_associations","practical_seek","practical_prepare","practical_repeat","practical_reproductions","warm_place_returns","obsolete_places","plans_deferred","choices_with_forecast","useful_reproductions")}
         foresight["remembered_practices"]=sum(len(p.foresight.practices)+len(p.foresight.consolidated) for p in alive)
-        for k in ("consolidated_practices","durable_recalls","multi_step_plans"):
+        for k in ("consolidated_practices","durable_recalls","multi_step_plans","practical_failed","practical_missing_memory","practical_interrupted"):
             foresight[k]=int(forecast[k])
         cognition=Counter()
         for p in self.people:
@@ -2404,16 +2443,28 @@ class Population:
                     "meat_raw_kg_eaten","meat_cooked_kg_eaten","fruit_raw_kg_eaten","fruit_cooked_kg_eaten","fruit_softened_kg_eaten")},
                 "fire":{"successful_ignitions":int(stats["human_ignitions"]),
                         "spark_ignitions":int(stats["spark_ignitions"]),
-                        "fire_transfer_ignitions":int(stats["contact_ignitions"])},
+                        "fire_transfer_ignitions":int(stats["contact_ignitions"]),
+                        "sparks":int(stats["sparks"]),
+                        "spark_no_suitable_fuel":int(stats["spark_no_suitable_fuel"]),
+                        "spark_with_suitable_fuel":int(stats["spark_with_suitable_fuel"]),
+                        "human_ground_fire_hours":round(stats["human_ground_fire_seconds"]/3600.,4),
+                        "human_held_fire_hours":round(stats["human_held_fire_seconds"]/3600.,4)},
                 "tools":{"sharp_flakes_produced":int(stats["flakes_created"]),
                          "distinct_manufactured_tools_used":len(self.materials.used_manufactured_tools),
                          "successful_tool_uses":int(stats["successful_tool_uses"])},
                 "warmth":{"clothing":{"effective_items":len(self.effective_clothing),
                                       "people_warmed":len(self.clothing_users),
-                                      "person_hours":round(self.ledger["clothing_warm_person_seconds"]/3600.,3)},
+                                      "person_hours":round(self.ledger["clothing_warm_person_seconds"]/3600.,3),
+                                      "wrapped_actions":sum(p.counters["material_wrapped"] for p in self.people),
+                                      "worn_person_hours":round(self.ledger["cover_worn_seconds"]/3600.,3),
+                                      "worn_cold_person_hours":round(self.ledger["cover_worn_cold_seconds"]/3600.,3),
+                                      "insufficient_cold_person_hours":round(self.ledger["cover_insufficient_cold_seconds"]/3600.,3),
+                                      "mean_worn_heat_gain_c":round(self.ledger["cover_heat_c_seconds"]/max(1.,self.ledger["cover_worn_seconds"]),3)},
                           "ground_fire":{"effective_sources":len(self.effective_ground_fires),
                                          "people_warmed":len(self.ground_fire_users),
-                                         "person_hours":round(self.ledger["ground_fire_warm_person_seconds"]/3600.,3)}},
+                                         "person_hours":round(self.ledger["ground_fire_warm_person_seconds"]/3600.,3),
+                                         "exposure_person_hours":round(self.ledger["ground_fire_exposure_seconds"]/3600.,3),
+                                         "all_fire_exposure_person_hours":round(self.ledger["all_fire_warm_seconds"]/3600.,3)}},
                 "community":{"distinct_contact_pairs":len(self.social_pairs),
                              "contact_encounters":int(self.ledger["social_encounters"]),
                              "contact_pair_hours":round(self.ledger["social_pair_seconds"]/3600.,3),
@@ -2485,11 +2536,16 @@ class Population:
                     row["witnessing_people"].append(p.name)
                 for k in ("observations","tests","successful_tests","reproductions","witnessed","practical_reproductions","useful_reproductions"):
                     row[k]+=entry[k]
+        repeat_results=Counter()
+        for p in self.people:
+            repeat_results.update(p.foresight.repeat_results)
         rows=sorted(combined.values(),key=lambda row:(-row["reproductions"],-row["tests"],row["action"],row["result"],row["materials"]))
         return {"version":VERSION,"seed":self.model.seed,
                 "distinct_observed_signatures":sum(row["observations"]>0 and row["result"]!=NO_EFFECT for row in rows),
                 "distinct_reproduced_signatures":sum(row["reproductions"]>0 for row in rows),
                 "cognition":self.progress()["development"]["cognition"],"individual_cognition":{p.name:p.cognition.snapshot() for p in self.people},
+                "planned_repetition_results":[{"action":POP_ACTIONS[a],"expected":expected,"actual":actual,"matched":matched,"count":n}
+                    for (a,expected,actual,matched),n in repeat_results.most_common()],
                 "findings":rows}
 
     def save(self,directory,elapsed_seconds=None,*,detailed=False,language="en"):

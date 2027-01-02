@@ -1,6 +1,6 @@
-# Genesis Raspberry 1.5
+# Genesis Raspberry 1.6
 
-Eigenständige Linux-/ARM64-Ausgabe von Genesis Population 1.14 für Raspberry Pi 5 mit 8 GB RAM. Die Ausgabe unter `Genesis/` bleibt ein eigenständiges Windows-Projekt. Welt, 22 unabhängige Lernagenten, Flora, Fauna, Naturgesetze, Materialien, Wassertransport und Lernverfahren entsprechen Population 1.14 unter Windows. Beide Editionen enthalten dieselben Rechenoptimierungen; der Raspberry behält seine eigenen Grafikeinstellungen und Energieverwaltung.
+Eigenständige Linux-/ARM64-Ausgabe von Genesis Population 1.15 für Raspberry Pi 5 mit 8 GB RAM. Die Ausgabe unter `Genesis/` bleibt ein eigenständiges Windows-Projekt. Welt, 22 unabhängige Lernagenten, Flora, Fauna, Naturgesetze, Materialien, Wassertransport und Lernverfahren entsprechen Population 1.15 unter Windows. Beide Editionen enthalten dieselben Rechenoptimierungen; der Raspberry behält seine eigenen Grafikeinstellungen und Energieverwaltung.
 
 ## Voraussetzungen
 

@@ -24,6 +24,8 @@ class Practice:
     failures: int=0
     need_relief: tuple=(0.,0.,0.,0.,0.)
     required: tuple=(0,1,2,3)
+    materials: tuple=()
+    extra_context: tuple=()
 
 
 class Foresight:
@@ -34,11 +36,13 @@ class Foresight:
         self.transitions=deque(maxlen=TRANSITION_LIMIT)
         self.warm_places=OrderedDict()
         self.pending=None
+        self.pending_source=None
         self.consolidated=OrderedDict()
         self.active=None
         self.active_steps=0
         self.cooldowns={}
         self.stats=Counter()
+        self.repeat_results=Counter()
 
     def observe_needs(self,before,after):
         for i,(a,b) in enumerate(zip(before,after)):
@@ -60,10 +64,10 @@ class Foresight:
             if value not in self.transitions:
                 self.transitions.append(value)
 
-    def remember(self,action,context,result,cell,tick,heat_gain=0.,need_relief=(0.,0.,0.,0.,0.),required=(0,1,2,3)):
+    def remember(self,action,context,result,cell,tick,heat_gain=0.,need_relief=(0.,0.,0.,0.,0.),required=(0,1,2,3),materials=()):
         if not result or result=="no_effect":
             return None
-        key=(action,signature(context),result)
+        key=(action,signature(context),result,tuple(materials)) if materials else (action,signature(context),result)
         item=self.practice(key)
         if item is None:
             if len(self.practices)>=PRACTICE_LIMIT:
@@ -72,7 +76,8 @@ class Foresight:
                 removed=self.practices.pop(victim)
                 self._consolidate(victim,removed)
                 self.cooldowns.pop(victim,None)
-            item=self.practices[key]=Practice(action,signature(context),result,cell,tick,required=required)
+            extra=context[29] if result=="ignited_by_spark" and len(context)>29 else ()
+            item=self.practices[key]=Practice(action,signature(context),result,cell,tick,required=required,materials=tuple(materials),extra_context=extra)
             self.stats["practices_learned"]+=1
         else:
             item.successes+=1
@@ -127,23 +132,27 @@ class Foresight:
                 queue.append((end,action if first is None else first,depth+1))
         return None
 
-    def watch_effect(self,key,cell,heat,tick):
+    def watch_effect(self,key,cell,heat,tick,source=None):
         if key is not None:
             self.pending=(key,cell,heat,tick)
+            self.pending_source=source
 
-    def observe_delayed(self,cell,heat,tick):
+    def observe_delayed(self,cell,heat,tick,source_heat=None):
         if self.pending is None:
             return
         key,where,old,when=self.pending
         if where!=cell or tick-when>3:
             self.pending=None
+            self.pending_source=None
             return
-        if tick>when and heat-old>.5:
+        gain=heat-old if self.pending_source is None else (source_heat or 0.)
+        if tick>when and gain>.5:
             item=self.practice(key)
             if item is not None:
-                item.heat_gain=max(item.heat_gain,min(20.,heat-old))
+                item.heat_gain=max(item.heat_gain,min(20.,gain))
                 self.stats["delayed_warmth_associations"]+=1
             self.pending=None
+            self.pending_source=None
 
     def remember_warm_place(self,cell,heat,tick):
         if heat>=2.:
@@ -178,7 +187,20 @@ class Foresight:
         here,first,second,wrap=current[:4]
         want_here,want_first,want_second,want_wrap=p.context[:4]
         required=p.required if p.required!=(0,1,2,3) else tuple(i for i in p.required if (i!=0 or not second) and (i!=3 or want_wrap))
-        direct=all(current[i]==p.context[i] for i in required)
+        available=context[29] if len(context)>29 else ()
+        if p.extra_context:
+            # A third contacted material was present in the successful trial.
+            # Only the material actually involved is required, not the entire scene.
+            from .materials import CODE
+            participants={v//3 for v in p.context[1:3] if v}
+            if not p.context[2] and p.context[0]:
+                participants.add(p.context[0]//3)
+            extra={CODE[k] for k in p.materials if k in CODE}-participants
+            expected={v for v in p.extra_context if v[0] in extra}
+            matching=not expected or any(v in available for v in expected)
+        else:
+            matching=True
+        direct=matching and all(current[i]==p.context[i] for i in required)
         if direct and allowed[p.action]:
             return key,"repeat",p.action,None
         sequence=self._sequence(current,p.context,required,allowed)
@@ -207,8 +229,10 @@ class Foresight:
         if kind=="repeat":
             self.cooldowns[key]=tick+2
 
-    def outcome(self,key,success,tick,useful=False):
+    def outcome(self,key,success,tick,useful=False,actual_result=None):
         item=self.practice(key)
+        if actual_result is not None:
+            self.repeat_results[key[0],key[2],actual_result,bool(success)]+=1
         if item is not None:
             if success:
                 self.stats["practical_reproductions"]+=1
@@ -217,6 +241,9 @@ class Foresight:
                 item.failures=max(0,item.failures-1)
                 self.active_steps=0
             else:
+                self.stats["practical_failed"]+=1
                 item.failures+=1
                 if item.failures%3==0:
                     self.cooldowns[key]=tick+30
+        else:
+            self.stats["practical_missing_memory"]+=1
